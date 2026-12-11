@@ -11,7 +11,7 @@ Regenerate after adding migrations; for later updates run only the new migration
 
 ## Hosting status (handoff)
 - Supabase project ref: `xmjoqkuelerctfjqmsqo` (`https://xmjoqkuelerctfjqmsqo.supabase.co`) — created, database still EMPTY.
-- The Supabase connector must be authorized for the organization that owns this project (claude.ai/customize/connectors → Supabase → reconnect → pick that organization), then a new session.
+- The Supabase connector must be authorized for the organization that owns this project (reconnect it and pick that organization).
 - Next steps for the session:
   1. Apply part1 → part4 (each in one run; e.g. a notebook with one cell per part, run in order) and check 111 public tables / 191 functions.
   2. Auth: disable "Confirm email" for the pilot; set Site URL to the Cloudflare Pages URL.
