@@ -6,3 +6,13 @@ Run the four files in **SQL Editor → New query**, in order, each with **Run**:
 They are the 29 migrations in `supabase/migrations`, split where an enum value added in one migration is used by the next
 (PostgreSQL does not allow that inside one transaction). Each part was tested as a single transaction on a fresh database.
 Regenerate after adding migrations; for later updates run only the new migration files.
+
+## Hosting status (handoff)
+- Supabase project ref: `xmjoqkuelerctfjqmsqo` (`https://xmjoqkuelerctfjqmsqo.supabase.co`) — created, database still EMPTY.
+- The Supabase connector must be authorized for the organization that owns this project (reconnect it and pick that organization).
+- Next steps for the session:
+  1. Apply part1 → part4 (each in one run; e.g. a notebook with one cell per part, run in order) and check 111 public tables / 191 functions.
+  2. Auth: disable "Confirm email" for the pilot; set Site URL to the Cloudflare Pages URL.
+  3. Frontend: Cloudflare Pages from GitHub `Mustafa-BaM/ztrust`, branch `z-trust-mvp`, root `app`, build `npm ci && npm run build`, output `dist`,
+     env `VITE_SUPABASE_URL=https://xmjoqkuelerctfjqmsqo.supabase.co`, `VITE_SUPABASE_ANON_KEY=<publishable key>`, `VITE_PUBLIC_APP_URL=<pages URL>`.
+  4. GitHub Actions: nightly `pg_dump` backup to a private repo, daily keep-alive query (free projects pause after 7 days idle).
