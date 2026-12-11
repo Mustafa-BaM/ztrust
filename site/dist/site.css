@@ -1,0 +1,54 @@
+/* Z Trust marketing site · same identity as the app: cobalt ink, amber highlighter, torn-receipt edge. */
+:root { --bg: #F3F5F9; --surface: #fff; --ink: #0E1626; --muted: #566178; --line: #DCE1EA; --accent: #2346D8; --soft: #E7ECFD; --amber: #F2B53A; --good: #12805C;
+  --display: "Archivo", "Segoe UI", system-ui, sans-serif; --body: "IBM Plex Sans", "IBM Plex Sans Arabic", "Segoe UI", system-ui, sans-serif }
+* { box-sizing: border-box } html { scroll-behavior: smooth }
+body { margin: 0; font: 16px/1.6 var(--body); color: var(--ink); background: var(--surface); -webkit-font-smoothing: antialiased }
+[dir="rtl"] body { font-family: "IBM Plex Sans Arabic", var(--body) }
+h1, h2, h3 { font-family: var(--display); font-stretch: 112%; line-height: 1.12; margin: 0; text-wrap: balance }
+[dir="rtl"] h1, [dir="rtl"] h2, [dir="rtl"] h3 { font-family: "Noto Kufi Arabic", var(--display); line-height: 1.35 }
+img { max-width: 100%; height: auto; display: block } a { color: inherit }
+.wrap { width: min(100% - 32px, 1160px); margin-inline: auto } .narrow { max-width: 760px }
+.btn { display: inline-flex; align-items: center; justify-content: center; padding: 10px 18px; border-radius: 10px; font-weight: 600; text-decoration: none; border: 1px solid transparent; white-space: nowrap; transition: transform .15s, box-shadow .15s }
+.btn:hover { transform: translateY(-1px) } .btn:focus-visible, summary:focus-visible, button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px }
+.btn.primary { background: var(--accent); color: #fff } .btn.ghost { border-color: var(--line); background: var(--surface) }
+.btn.amber { background: var(--amber); color: #2B1E00; box-shadow: 0 14px 30px -14px var(--amber) } .btn.line { border-color: rgba(255,255,255,.4); color: #fff }
+.btn.big { padding: 14px 26px; font-size: 1.05rem; border-radius: 12px }
+.top { position: sticky; top: 0; z-index: 5; background: rgba(255,255,255,.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line) }
+.top .wrap { display: flex; align-items: center; gap: 20px; min-height: 64px }
+.brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none } .brand b { font-family: var(--display); font-stretch: 112%; font-size: 1.2rem } .brand span { font-family: "Noto Kufi Arabic", sans-serif; color: var(--accent); font-weight: 700; font-size: .85rem }
+.top nav { display: flex; gap: 18px; margin-inline-start: 12px; flex: 1 } .top nav a { text-decoration: none; color: var(--muted); font-weight: 500 } .top nav a:hover { color: var(--ink) }
+.top-act { display: flex; gap: 8px; align-items: center } .lang { text-decoration: none; font-weight: 600; padding: 8px 10px; color: var(--accent) }
+.hero { position: relative; color: #fff; padding: 72px 0 96px; overflow: hidden;
+  background: radial-gradient(circle at 88% 8%, rgba(242,181,58,.32), transparent 36%), radial-gradient(circle at 6% 96%, rgba(138,160,255,.35), transparent 42%), linear-gradient(160deg, #142A8C, #2346D8 55%, #0E1626) }
+.hero::after { content: ''; position: absolute; inset-inline: 0; bottom: -1px; height: 16px; background: conic-gradient(from -45deg at 50% 100%, var(--surface) 90deg, transparent 0) 0 0 / 22px 16px repeat-x }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 44px; align-items: center }
+.hero h1 { font-size: clamp(2.1rem, 4.6vw, 3.7rem); font-weight: 800 } .lead { font-size: 1.18rem; color: rgba(255,255,255,.86); max-width: 46ch; margin: 18px 0 26px }
+.hero-cta { display: flex; gap: 12px; flex-wrap: wrap; margin: 0 } .hero-note { color: rgba(255,255,255,.72); font-size: .92rem; margin: 14px 0 0 }
+.shot { margin: 0; border-radius: 16px; overflow: hidden; box-shadow: 0 40px 80px -30px rgba(0,0,0,.6); border: 1px solid rgba(255,255,255,.2); transform: perspective(1400px) rotateY(-6deg) rotateX(2deg) }
+[dir="rtl"] .shot { transform: perspective(1400px) rotateY(6deg) rotateX(2deg) }
+.sec { padding: 84px 0 } .sec.alt { background: var(--bg) } .sec h2, .end h2 { font-size: clamp(1.6rem, 3vw, 2.4rem); font-weight: 800 } .sec-p { color: var(--muted); max-width: 68ch; margin: 12px 0 0; font-size: 1.05rem }
+.fam-food { --fam: #D9622B; --fs: #FCE9DF } .fam-retail { --fam: #2346D8; --fs: #E7ECFD } .fam-services { --fam: #7A4CE0; --fs: #EFE8FD }
+.fam { font-size: .82rem; text-transform: uppercase; letter-spacing: .08em; color: var(--fam); margin: 34px 0 12px } [dir="rtl"] .fam { letter-spacing: 0; font-size: .95rem }
+.types { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px }
+.types li { display: flex; align-items: center; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; font-weight: 600; background: var(--surface) }
+.types span { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: var(--fs); color: var(--fam); flex: none }
+.shows { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; margin-top: 32px }
+.shows figure { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden } .shows figcaption { padding: 16px 18px; color: var(--muted) } .shows b { display: block; color: var(--ink); font-size: 1.05rem }
+.feats { list-style: none; margin: 34px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px }
+.feats li { padding: 20px; border: 1px solid var(--line); border-radius: 16px } .feats span { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; background: var(--soft); color: var(--accent); margin-bottom: 12px }
+.feats b { font-size: 1.05rem } .feats p { margin: 6px 0 0; color: var(--muted) }
+.cycle { display: inline-flex; margin: 26px 0 30px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface) }
+.cycle button { font: inherit; font-weight: 600; padding: 10px 18px; border: 0; background: none; cursor: pointer; color: var(--ink) } .cycle button.on { background: var(--accent); color: #fff }
+.cycle em { font-style: normal; font-size: .74rem; background: var(--amber); color: #2B1E00; padding: 1px 7px; border-radius: 99px; margin-inline-start: 6px }
+.plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; min-height: 320px }
+.plan { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 26px 20px 20px; display: grid; gap: 8px; grid-template-rows: auto auto auto auto 1fr auto }
+.plan.popular { border-color: var(--accent); box-shadow: 0 24px 50px -30px var(--accent) } .flag { position: absolute; top: -12px; inset-inline-start: 18px; background: var(--accent); color: #fff; font-size: .74rem; font-weight: 700; padding: 3px 12px; border-radius: 99px }
+.plan p { margin: 0 } .tag, .note { color: var(--muted) } .note { font-size: .84rem } .price { display: flex; align-items: baseline; gap: 6px } .price b { font-family: var(--display); font-stretch: 112%; font-size: 2.7rem; font-weight: 800; line-height: 1 } .price span { color: var(--muted) }
+.plan ul { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 8px; align-content: start } .plan li { padding-inline-start: 24px; position: relative }
+.plan li::before { content: '✓'; position: absolute; inset-inline-start: 0; color: var(--good); font-weight: 700 }
+details { border-bottom: 1px solid var(--line); padding: 16px 0 } summary { cursor: pointer; font-weight: 600; font-size: 1.08rem } details p { color: var(--muted); margin: 10px 0 0 } #faq h2 { margin-bottom: 18px }
+.end { text-align: center; color: #fff; padding: 84px 0; background: linear-gradient(160deg, #142A8C, #2346D8 60%, #0E1626) } .end h2 { margin-bottom: 26px }
+footer { padding: 26px 0; color: var(--muted); font-size: .92rem } footer .wrap { display: flex; gap: 18px; justify-content: space-between; align-items: center; flex-wrap: wrap }
+@media (max-width: 860px) { .top nav, .top-act .ghost { display: none } .top .wrap { justify-content: space-between } .hero { padding: 44px 0 70px } .hero-grid { grid-template-columns: 1fr } .shot, [dir="rtl"] .shot { transform: none } .sec { padding: 56px 0 } .top-act .primary { padding: 8px 12px; font-size: .9rem } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } .btn { transition: none } }
+@media (max-width: 520px) { .top .brand span { display: none } .top .wrap { gap: 8px } .top-act { gap: 2px } .top-act .primary { padding: 8px 10px; font-size: .82rem } .lang { padding: 8px 6px } }
