@@ -1,0 +1,25 @@
+# Nightly backup of the Supabase database (the free plan has no automatic backups).
+# Needs the repository secret SUPABASE_DB_URL (Supabase → Connect → Session pooler URI, with the database password).
+# Each dump is kept as a workflow artifact for 30 days; download it from the Actions tab.
+name: db-backup
+on:
+  schedule: [{ cron: '43 0 * * *' }]   # nightly
+  workflow_dispatch: {}
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+      - name: Dump schema and data
+        env: { DB_URL: '${{ secrets.SUPABASE_DB_URL }}' }
+        run: |
+          stamp=$(date -u +%Y-%m-%d)
+          /usr/lib/postgresql/17/bin/pg_dump "$DB_URL" --no-owner --no-privileges --schema=public --schema=auth -Fc -f ztrust-$stamp.dump
+          ls -lh ztrust-$stamp.dump
+      - uses: actions/upload-artifact@v4
+        with: { name: 'ztrust-db-backup', path: 'ztrust-*.dump', retention-days: 30 }
