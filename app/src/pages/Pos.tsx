@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Banknote, Bike, ChefHat, CreditCard, Gift, Hand, Inbox, Keyboard, LayoutGrid, Minus, MonitorSmartphone, PauseCircle, Plus, Save, ScanLine, Search, StickyNote, Tag, Ticket, UserRound, UsersRound, X } from 'lucide-react'
+import { SCAN_FIRST } from '../lib/business'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { CustomerPicker } from '../components/CustomerPicker'
 import { methodsFor, PayDialog } from '../components/PayDialog'
@@ -46,7 +47,7 @@ export default function Pos() {
   const shiftId = getShift(s.branch?.id, s.session?.user.id)
 
   const [catalog, setCatalog] = useState<Catalog | null>(null)
-  const [mode, setMode] = useState<Mode>(() => ls.get<Mode>('zt.posmode', matchMedia('(pointer: coarse)').matches ? 'touch' : 'keys'))
+  const [mode, setMode] = useState<Mode>(() => ls.get<Mode>('zt.posmode', matchMedia('(pointer: coarse)').matches || !SCAN_FIRST.has(s.tenant?.business_profile ?? '') ? 'touch' : 'keys'))
   const [q, setQ] = useState('')
   const [cat, setCat] = useState<string | null>(null)
   const [lines, setLines] = useState<CartLine[]>([])

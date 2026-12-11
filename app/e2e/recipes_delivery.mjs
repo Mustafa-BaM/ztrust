@@ -26,8 +26,8 @@ await p.fill('#login-email', mail('own')); await p.fill('#login-password', PASS)
 await p.selectOption('#ob-country', 'KW'); await p.getByRole('button', { name: 'Next' }).click()
 await p.getByRole('button', { name: /^Restaurant/ }).click(); await p.getByRole('button', { name: 'Next' }).click()
 await p.fill('#ob-name', 'Shawarma Lab'); await p.fill('#ob-name-ar', 'معمل الشاورما'); await p.getByRole('button', { name: 'Next' }).click()
-await p.fill('#ob-display', 'Omar'); await p.fill('#ob-pin', '9999'); await p.getByRole('button', { name: 'Open my business' }).click()
-await p.getByText('Open a shift to start selling').waitFor()
+await p.fill('#ob-display', 'Omar'); await p.fill('#ob-pin', '9999'); await p.uncheck('#ob-sample').then(() => p.getByRole('button', { name: 'Open my business' }).click())
+await p.locator('.welcome').waitFor(); await p.goto(new URL('/pos', p.url()).href); await p.getByText('Open a shift to start selling').waitFor()
 const tenant = sql(`select tenant_id from memberships m join auth.users u on u.id=m.user_id where u.email='${mail('own')}'`)
 
 // receipt settings + photos on POS

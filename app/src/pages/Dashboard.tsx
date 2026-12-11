@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { AreaChart, Delta, Donut, HBars, Heatmap, Sparkline, type SeriesPoint, type Slice } from '../components/charts'
 import { tenderLabel } from '../components/Receipt'
 import { Empty } from '../components/ui'
+import Welcome from '../components/Welcome'
 import { useT } from '../lib/i18n'
 import { fmt } from '../lib/money'
 import * as R from '../lib/reports'
@@ -273,6 +274,7 @@ export default function Dashboard() {
 
   return (
     <div className="page dash-page">
+      <Welcome />
       <div className="filters-row">
         <div className="seg" role="group" aria-label={t('Period')}>
           {(['today', '7d', '30d', 'month', 'custom'] as Preset[]).map((p) => <button key={p} className={preset === p ? 'on' : ''} onClick={() => setPreset(p)}>{presetName[p]}</button>)}

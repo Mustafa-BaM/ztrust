@@ -1,11 +1,12 @@
 import { useState } from 'react'
+import AuthHero from '../components/AuthHero'
 import { Logo } from '../components/ui'
 import { useT } from '../lib/i18n'
 import { isConfigured, supabase } from '../lib/supabase'
 
 export default function Login() {
   const { t, lang, setLang } = useT()
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin')
+  const [mode, setMode] = useState<'signin' | 'signup'>(() => (new URLSearchParams(window.location.search).has('signup') ? 'signup' : 'signin'))
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -22,9 +23,10 @@ export default function Login() {
   }
 
   return (
-    <div className="auth">
+    <div className="auth split">
+      <AuthHero />
       <div className="auth-card">
-        <div className="auth-brand"><Logo size={64} tile /><div><h1 className="wordmark">Z Trust</h1><span className="kufi">زد ترست</span></div></div>
+        <div className="auth-brand"><Logo size={56} tile /><div><h1 className="wordmark">Z Trust</h1><span className="kufi">زد ترست</span></div></div>
         <p className="muted">{t('Every sale. Every shift. Trusted.')}</p>
         {!isConfigured && <p className="error">{t('Supabase is not configured. Copy .env.example to .env.local and add your project URL and anon key.')}</p>}
         <div className="tabs">
