@@ -19,6 +19,7 @@ export interface Tenant {
 }
 
 export interface TenantSettings {
+  demo_loaded?: boolean; demo_cleared?: boolean
   pos_show_images?: boolean
   receipt_phones?: string; receipt_address?: string; receipt_cr?: string; receipt_website?: string
   receipt_header?: string; receipt_footer?: string; receipt_terms?: string

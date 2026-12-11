@@ -19,6 +19,7 @@ import Purchasing from './pages/Purchasing'
 import Dashboard from './pages/Dashboard'
 import Login from './pages/Login'
 import Onboarding from './pages/Onboarding'
+import Subscription from './pages/Subscription'
 import PayLink from './pages/PayLink'
 import Pos from './pages/Pos'
 import Products from './pages/Products'
@@ -59,6 +60,7 @@ function Guarded() {
         <Route path="/reports" element={<Reports />} />
         <Route path="/accounting" element={<Accounting />} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/subscription" element={<Subscription />} />
         <Route path="*" element={<Navigate to={s.can('sale.create') ? '/pos' : s.can('kds.view') && s.has('kitchen') ? '/kds' : s.has('purchasing') && (s.can('purchase.create') || s.can('inventory.receive')) ? '/purchasing' : s.can('finance.view') || s.can('expenses.create') ? '/accounting' : '/dashboard'} replace />} />
       </Route>
     </Routes>

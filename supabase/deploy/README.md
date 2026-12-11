@@ -1,7 +1,9 @@
 # Deploying the database to a new Supabase project
 
 Run the four files in **SQL Editor → New query**, in order, each with **Run**:
-`part1.sql` → `part2.sql` → `part3.sql` → `part4.sql`.
+`part1.sql` → `part2.sql` → `part3.sql` → `part4.sql` → `part5.sql`.
+
+`part5.sql` (migrations 0030–0032: sample data per business type, gym calendar default, subscriptions and plans) can be applied on its own to a database that already has parts 1–4.
 
 They are the 29 migrations in `supabase/migrations`, split where an enum value added in one migration is used by the next
 (PostgreSQL does not allow that inside one transaction). Each part was tested as a single transaction on a fresh database.

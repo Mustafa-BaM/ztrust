@@ -1,4 +1,4 @@
-import { BarChart3, Bike, BookOpenCheck, Boxes, CalendarClock, CalendarDays, ChefHat, ClipboardList, Clock3, FileSignature, Fingerprint, IdCard, LayoutDashboard, Package, Receipt, Settings, ShoppingBag, Tag, Truck, Users, type LucideIcon } from 'lucide-react'
+import { BarChart3, Bike, BookOpenCheck, Boxes, CalendarClock, CalendarDays, ChefHat, ClipboardList, Clock3, CreditCard, FileSignature, Fingerprint, IdCard, LayoutDashboard, Package, Receipt, Settings, ShoppingBag, Tag, Truck, Users, type LucideIcon } from 'lucide-react'
 import { useSession } from './session'
 
 export interface NavItem { to: string; label: string; icon: LucideIcon; group: 'sell' | 'stock' | 'insight' | 'admin'; keys?: string }
@@ -29,6 +29,7 @@ export function useNav(): NavItem[] {
     { to: '/accounting', label: 'Accounting', icon: BookOpenCheck, group: 'insight', keys: 'ledger journal محاسبة قيود', show: any('finance.view', 'finance.journal', 'expenses.create', 'payables.pay') },
     { to: '/hr', label: 'HR & payroll', icon: IdCard, group: 'admin', keys: 'employees salaries leave رواتب موظفين إجازات', show: any('hr.manage', 'payroll.run') },
     { to: '/attendance', label: 'Attendance', icon: Fingerprint, group: 'admin', keys: 'clock حضور', show: s.has('attendance') },
+    { to: '/subscription', label: 'Subscription', icon: CreditCard, group: 'admin', keys: 'plan billing upgrade package اشتراك باقة ترقية', show: s.role === 'owner' },
     { to: '/settings', label: 'Settings', icon: Settings, group: 'admin', keys: 'إعدادات', show: s.role === 'owner' || any('staff.manage', 'settings.manage') },
   ]
   return all.filter((x) => x.show)

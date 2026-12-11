@@ -33,8 +33,8 @@ await page.fill('#ob-branch', 'Salmiya')
 await page.getByRole('button', { name: 'Next' }).click()
 await page.fill('#ob-display', 'Faisal')
 await page.fill('#ob-pin', '9999')
-await page.getByRole('button', { name: 'Open my business' }).click()
-await page.getByText('Open a shift to start selling').waitFor()
+await page.uncheck('#ob-sample').then(() => page.getByRole('button', { name: 'Open my business' }).click())
+await page.locator('.welcome').waitFor(); await page.goto(new URL('/pos', page.url()).href); await page.getByText('Open a shift to start selling').waitFor()
 log('business created (Kuwait, KWD 3 decimals)')
 
 // products

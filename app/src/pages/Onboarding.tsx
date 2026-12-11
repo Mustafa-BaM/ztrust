@@ -1,22 +1,20 @@
-import { CakeSlice, CalendarDays, Car, Coffee, Dumbbell, Flower2, Gift, Scissors, Shirt, ShoppingBasket, ShoppingCart, Sparkles, Store, UtensilsCrossed, WashingMachine, Waves, Zap, type LucideIcon } from 'lucide-react'
+import { CalendarDays, Database } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Logo } from '../components/ui'
 import { useT } from '../lib/i18n'
 import { useSession } from '../lib/session'
 import { rpc, supabase } from '../lib/supabase'
 import type { BusinessProfile, Country, FeatureModule } from '../lib/types'
 
-const ICON: Record<string, LucideIcon> = {
-  restaurant: UtensilsCrossed, cafe: Coffee, quick_service: Zap, grocery: ShoppingBasket, fashion: Shirt,
-  stationery: Gift, perfume: Sparkles, salon: Scissors, laundry: WashingMachine,
-  bakery: CakeSlice, florist: Flower2, spa: Waves, car_wash: Car, gym: Dumbbell, hypermarket: ShoppingCart,
-}
-const FAMILY: Record<string, string> = { food: 'Food & drinks', retail: 'Retail', services: 'Services', wholesale: 'Wholesale' }
+import AuthHero from '../components/AuthHero'
+import { FAMILY_LABEL as FAMILY, profileIcon } from '../lib/business'
 
 /** Four short steps; everything else has a sensible default and can be changed later in Settings. */
 export default function Onboarding() {
   const { t, lang } = useT()
   const s = useSession()
+  const nav = useNavigate()
   const [countries, setCountries] = useState<Country[]>([])
   const [profiles, setProfiles] = useState<BusinessProfile[]>([])
   const [mods, setMods] = useState<FeatureModule[]>([])
@@ -27,6 +25,7 @@ export default function Onboarding() {
     country_code: 'KW', business_profile: '', name: '', name_ar: '', tax_number: '',
     branch_name: '', display_name: '', pin: '', brand_color: '#2346D8', language: lang,
   })
+  const [sample, setSample] = useState(true)
   const set = (k: keyof typeof f, v: string) => setF((p) => ({ ...p, [k]: v }))
   const country = countries.find((c) => c.code === f.country_code)
   const nm = (x: { name_en: string; name_ar: string }) => (lang === 'ar' ? x.name_ar : x.name_en)
@@ -42,8 +41,10 @@ export default function Onboarding() {
   async function finish() {
     setBusy(true); setErr(null)
     try {
-      await rpc('create_tenant', { p: { ...f, language: lang } })
+      const id = await rpc<string>('create_tenant', { p: { ...f, language: lang } })
+      if (sample) await rpc('load_demo_data', { p_tenant: id }).catch(() => null)   // a hiccup here must not block the new business
       await s.reload()
+      nav('/dashboard', { replace: true })   // first stop: the welcome checklist
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
 
@@ -59,7 +60,8 @@ export default function Onboarding() {
   const canNext = [!!country, !!f.business_profile, f.name.trim().length > 1, f.display_name.trim().length > 0 && /^\d{4,6}$/.test(f.pin)][step]
 
   return (
-    <div className="auth">
+    <div className="auth split">
+      <AuthHero active={f.business_profile} />
       <div className={`auth-card wide ${step === 1 ? 'wider' : ''}`}>
         <div className="auth-brand"><Logo size={44} tile /><h1 className="wordmark">{t('Set up your business')}</h1></div>
         <ol className="steps">{steps.map((x, i) => <li key={x} className={i === step ? 'on' : i < step ? 'done' : ''}>{x}</li>)}</ol>
@@ -81,10 +83,10 @@ export default function Onboarding() {
                 <h3 className="fam-head">{t(FAMILY[fam])}</h3>
                 <div className="profile-grid">
                   {profiles.filter((p) => p.family === fam).map((p) => {
-                    const Icon = ICON[p.key] ?? Store
+                    const Icon = profileIcon(p.key)
                     const pr = promise(p)
                     return (
-                      <button key={p.key} className={`choice profile ${f.business_profile === p.key ? 'on' : ''}`} aria-pressed={f.business_profile === p.key} onClick={() => set('business_profile', p.key)}>
+                      <button key={p.key} className={`choice profile fam-${p.family} ${f.business_profile === p.key ? 'on' : ''}`} aria-pressed={f.business_profile === p.key} onClick={() => set('business_profile', p.key)}>
                         <span className="choice-ico"><Icon size={20} aria-hidden="true" /></span>
                         <b>{nm(p)}</b>
                         <span>{pr.ready}</span>
@@ -111,6 +113,9 @@ export default function Onboarding() {
             <label className="field"><span>{t('Approval PIN (4–6 digits)')}</span>
               <input id="ob-pin" type="password" inputMode="numeric" maxLength={6} value={f.pin} onChange={(e) => set('pin', e.target.value.replace(/\D/g, ''))} /></label>
             <p className="muted span2">{t('You will use this PIN to approve discounts, refunds and cancellations at the till.')}</p>
+            <label className="check-card span2"><input id="ob-sample" type="checkbox" checked={sample} onChange={(e) => setSample(e.target.checked)} />
+              <Database size={18} aria-hidden="true" />
+              <span><b>{t('Start with sample products')}</b><small>{t('A ready catalog for your business type so you can try a sale right away. Hide it later with one click.')}</small></span></label>
           </div>
         )}
 

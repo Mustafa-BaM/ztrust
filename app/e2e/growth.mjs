@@ -29,8 +29,8 @@ async function business(profile, name, who) {
   await p.selectOption('#ob-country', 'KW'); await p.getByRole('button', { name: 'Next' }).click()
   await p.getByRole('button', { name: new RegExp('^' + profile.replace(/[&]/g, '.')) }).click(); await p.getByRole('button', { name: 'Next' }).click()
   await p.fill('#ob-name', name); await p.getByRole('button', { name: 'Next' }).click()
-  await p.fill('#ob-display', who); await p.fill('#ob-pin', '9999'); await p.getByRole('button', { name: 'Open my business' }).click()
-  await p.getByText('Open a shift to start selling').waitFor()
+  await p.fill('#ob-display', who); await p.fill('#ob-pin', '9999'); await p.uncheck('#ob-sample').then(() => p.getByRole('button', { name: 'Open my business' }).click())
+  await p.locator('.welcome').waitFor(); await p.goto(new URL('/pos', p.url()).href); await p.getByText('Open a shift to start selling').waitFor()
   const tenant = sql(`select t.id from tenants t join memberships m on m.tenant_id=t.id join auth.users u on u.id=m.user_id where u.email='${email}'`)
   return { p, ctx, tenant }
 }
