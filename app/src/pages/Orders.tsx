@@ -104,7 +104,7 @@ export default function Orders() {
               </button>))}
           </div>))}
         </div>)}
-      {edit && <OrderForm init={edit} items={items} customers={customers} onClose={() => setEdit(null)} onCustomer={(c) => setCustomers((l) => [...l, c])} onItem={(x) => setItems((l) => [...l, x])}
+      {edit && <OrderForm init={edit} items={items} customers={customers} onClose={() => setEdit(null)} onCustomer={(c) => setCustomers((l) => [...l.filter((x) => x.id !== c.id), c])} onItem={(x) => setItems((l) => [...l, x])}
         onSaved={async (w) => { setEdit(null); await load(); setOpen(w) }} />}
       {open && <OrderDetail w={open} customer={cust(open.customer_id) ?? null} onClose={() => setOpen(null)} onChanged={async (w) => { await load(); setOpen(w) }}
         onCustomer={(c) => setCustomers((l) => l.map((x) => (x.id === c.id ? c : x)))}
