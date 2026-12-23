@@ -77,8 +77,8 @@ async function loadPlans() {
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
     const d = (await r.json()).filter((p) => p.is_public !== false)
     if (!d.length) throw new Error('no public plans')
-    // the texts on these pages describe the packages of migration 0038: never print them beside older prices
-    if (d[0].included_branches === undefined) { console.error('STOP the plans table does not have the branch prices yet: run supabase/deploy/part7.sql first, or build with PLANS=fallback'); process.exit(1) }
+    // the texts on these pages describe the packages of migration 0039: never print them beside older prices
+    if (d[0].included_branches === undefined) { console.error('STOP the plans table does not have the branch prices yet: run supabase/deploy/part8.sql first, or build with PLANS=fallback'); process.exit(1) }
     console.log(`plans: ${d.length} read from ${new URL(SB).host}`)
     return d
   } catch (e) {

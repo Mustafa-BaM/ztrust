@@ -1,7 +1,7 @@
--- Z Trust · migration 0038: packages priced by branch, new limits, credit for unused paid time.
--- Apply to a database that already has parts 1–6. Running it twice changes nothing more.
+-- Z Trust · migration 0039: packages priced by branch, new limits, credit for unused paid time.
+-- Apply to a database that already has parts 1–7. Running it twice changes nothing more.
 
--- ===== 20261118000038_branch_pricing.sql =====
+-- ===== 20261118000039_branch_pricing.sql =====
 -- Packages priced by branch. No package gives unlimited branches: a package includes some, and each further branch has a price.
 -- Upgrades are fair: unused paid time is credited, and a business already paying keeps everything it had.
 
