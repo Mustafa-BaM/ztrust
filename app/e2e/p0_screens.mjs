@@ -140,7 +140,7 @@ await p.getByText(/have a document expiring within 30 days/).waitFor()
 await p.getByRole('tab', { name: 'Payroll' }).click(); await p.getByRole('button', { name: 'Prepare payroll' }).click()
 await p.getByRole('button', { name: 'Post to accounts' }).waitFor()
 await p.screenshot({ path: `${SHOTS}/p0-7-payroll.png` })
-await p.getByRole('button', { name: 'Post to accounts' }).click(); await p.getByRole('button', { name: 'Mark as paid from the bank' }).click()
+await p.click('#pay-post'); await p.click('#confirm-yes'); await p.getByRole('button', { name: 'Mark as paid from the bank' }).click()
 await p.getByText('paid', { exact: true }).waitFor()
 log('HR: employee with expiring civil ID flagged; payroll 350.000 prepared, posted and paid')
 

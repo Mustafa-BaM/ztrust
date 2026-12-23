@@ -141,6 +141,12 @@ log('KDS: Bar ticket → ready, Kitchen ticket → preparing; kitchen login sees
 // ---------- purchasing officer (Pari)
 const pur = await login(browser, mail('pari'))
 await pur.getByRole('heading', { name: 'Purchasing' }).waitFor()
+// a screen the menu does not offer is not opened by typing its address either
+for (const path of ['/hr', '/reports', '/subscription', '/pos']) {
+  await pur.goto(new URL(path, pur.url()).href); await pur.waitForFunction((x) => location.pathname !== x, path, { timeout: 8000 })
+}
+await pur.goto(new URL('/purchasing', pur.url()).href); await pur.getByRole('heading', { name: 'Purchasing' }).waitFor()
+log('purchasing officer: payroll, reports, subscription and the till do not open from a typed address')
 await pur.getByRole('button', { name: 'Suppliers' }).click()
 await pur.getByRole('button', { name: 'Add supplier' }).click()
 await pur.fill('#sup-name', 'Gulf Foods'); await pur.fill('#sup-phone', '+96522000000'); await pur.getByRole('button', { name: 'Save' }).click()

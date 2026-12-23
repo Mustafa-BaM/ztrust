@@ -127,6 +127,7 @@ function OrderForm({ init, items, customers, onClose, onSaved, onCustomer, onIte
   // the due time is typed and shown in the branch's time, whatever the device is set to
   const due0 = init.due_at ? partsIn(new Date(init.due_at), tz) : null
   const [f, setF] = useState({ due_at: due0 ? `${due0.date}T${due0.hhmm}` : '', reference: init.reference ?? '', tags: init.tags ?? '', note: init.note ?? '' })
+  const [pri, setPri] = useState<string>(init.priority ?? 'normal')
   const [q, setQ] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -145,6 +146,8 @@ function OrderForm({ init, items, customers, onClose, onSaved, onCustomer, onIte
       const w = await rpc<WorkOrder>('save_work_order', { p: { id: init.id ?? null, branch_id: init.branch_id ?? s.branch!.id, kind: init.kind, customer_id: customer?.id ?? null,
         due_at: dDate && dTime ? zoned(dDate, dTime.slice(0, 5), tz).toISOString() : null,
         reference: f.reference, tags: f.tags, note: f.note, lines: lines.map((l) => ({ item_id: l.item_id, qty: qtyOf(l.qty), note: l.note || null })) } })
+      // the priority is kept by its own call; an order that saved is not lost if that call fails
+      if (pri !== (w.priority ?? 'normal')) { try { await rpc('set_work_order_priority', { p_id: w.id, p_priority: pri }); w.priority = pri } catch { /* the order is saved; the priority can be set from the order itself */ } }
       onSaved(w)
     } catch (x) { const p = parseError(x); setErr(p.kind === 'message' ? t(p.message) : t('Not allowed')); setBusy(false) }
   }
@@ -155,6 +158,8 @@ function OrderForm({ init, items, customers, onClose, onSaved, onCustomer, onIte
         <label className="field"><span>{t(isJob ? 'Ready by' : 'For (date and time)')}</span><input id="wo-due" type="datetime-local" required={!isJob} value={f.due_at} onChange={(e) => setF({ ...f, due_at: e.target.value })} /></label>
         <label className="field"><span>{t(isJob ? 'Reference (plate, device, IMEI)' : 'Message / details (e.g. text on the cake)')}</span><input id="wo-ref" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></label>
         {isJob && <label className="field"><span>{t('Tag numbers')}</span><input id="wo-tags" placeholder="101-106" value={f.tags} onChange={(e) => setF({ ...f, tags: e.target.value })} /></label>}
+        <label className="field"><span>{t('Priority')}</span><select id="wo-new-priority" value={pri} onChange={(e) => setPri(e.target.value)}>
+          {PRIORITIES.map((p: Priority) => <option key={p} value={p}>{t(PRIORITY_LABEL[p])}</option>)}</select></label>
         <label className="field"><span>{t('Note')}</span><input id="wo-note" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></label>
         <div className="span2 stack">
           <div className="with-add"><input id="wo-item-q" placeholder={t('Add item or service…')} value={q} onChange={(e) => setQ(e.target.value)} />

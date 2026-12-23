@@ -349,6 +349,12 @@ function Payroll() {
     setBusy(false)
     if (r) await load()
   }
+  // posting writes the journal and recovers advances: the owner is asked once, with the amount, because it cannot be undone here
+  const post = async () => {
+    if (!run || busy) return
+    if (!(await confirm({ title: t('Post the payroll for {month}?', { month }), body: t('Net pay of {amount} goes to the accounts. Once posted, it cannot be changed or deleted here.', { amount: fmt(run.net, tn, lang) }), confirmLabel: t('Post to accounts') }))) return
+    await call('post_payroll', { p_run: run.id })
+  }
   async function prepare() {
     // preparing again rebuilds every line, so amounts typed into the draft would be lost without a word
     if (run && !(await confirm({ title: t('Recalculate this payroll?'), confirmLabel: t('Recalculate'),
@@ -404,7 +410,7 @@ function Payroll() {
       <div className="row wrap">
         <label className="field"><span>{t('Month')}</span><input id="pay-month" type="month" value={month} onChange={(e) => { approval.setError(null); setMonth(e.target.value) }} /></label>
         {(!run || draft) && <button disabled={busy || !month} onClick={() => void prepare()}>{run ? t('Recalculate') : t('Prepare payroll')}</button>}
-        {run && draft && <button className="primary" disabled={busy} onClick={() => void call('post_payroll', { p_run: run.id })}>{t('Post to accounts')}</button>}
+        {run && draft && <button className="primary" id="pay-post" disabled={busy} onClick={() => void post()}>{t('Post to accounts')}</button>}
         {run?.status === 'posted' && <><button className="primary" disabled={busy} onClick={() => void call('pay_payroll', { p_run: run.id, p_from: 'bank' })}>{t('Mark as paid from the bank')}</button>
           <button disabled={busy} onClick={() => void call('pay_payroll', { p_run: run.id, p_from: 'cash_safe' })}>{t('Paid in cash from the safe')}</button></>}
         {run && lines.length > 0 && <><button className="ghost" onClick={bankFile}><Download size={16} />{t('Bank transfer file (CSV)')}</button>

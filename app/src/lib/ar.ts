@@ -2611,4 +2611,6 @@ export const ar: Record<string, string> = {
   'App language with English': 'لغة التطبيق مع الإنجليزية',
   'Languages on receipts and printed documents': 'لغات الإيصالات والمستندات المطبوعة',
   'X report': 'تقرير X',
+  'Post the payroll for {month}?': 'ترحيل رواتب {month}؟',
+  'Net pay of {amount} goes to the accounts. Once posted, it cannot be changed or deleted here.': 'صافي الرواتب {amount} يُرحَّل إلى الحسابات. بعد الترحيل لا يمكن تعديله أو حذفه من هنا.',
 }
