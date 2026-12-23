@@ -142,7 +142,7 @@ export default function Calendar() {
           </div>
         </div>)}
       {create && <AppointmentForm init={create} staff={staff} services={services} customers={customers} onClose={() => setCreate(null)} onSaved={async () => { setCreate(null); await load() }}
-        onCustomerCreated={(c) => setCustomers((l) => [...l, c])} onServiceCreated={(x) => setServices((l) => [...l, x])} />}
+        onCustomerCreated={(c) => setCustomers((l) => [...l.filter((x) => x.id !== c.id), c])} onServiceCreated={(x) => setServices((l) => [...l, x])} />}
       {open && (
         <Modal title={`${who(open)} · ${hm(open.starts_at)}`} onClose={() => setOpen(null)}>
           <div className="stack">
