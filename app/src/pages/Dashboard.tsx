@@ -12,6 +12,7 @@ import { useSession } from '../lib/session'
 import { getShift } from '../lib/shift'
 import { usePrefs } from '../lib/prefs'
 import { rpc, supabase } from '../lib/supabase'
+import { daysAgo, shopTz, today } from '../lib/tz'
 
 export const WIDGETS: { id: string; label: string; perm?: string; feature?: string }[] = [
   { id: 'alerts', label: 'Needs attention' },
@@ -42,6 +43,7 @@ export const layoutFor = (role: string | null) => DEFAULT_LAYOUT[role ?? ''] ?? 
 
 type Preset = 'today' | '7d' | '30d' | 'month' | 'custom'
 type Metric = 'net' | 'orders' | 'avg' | 'refunds'
+const LOAD_FAILED = 'Could not load this. Check the connection and try again.'
 const ACTION_ICON: Record<string, string> = { 'sale.refund': '↩', 'sale.cancel': '✕', 'sale.discount': '%', 'shift.variance': '≠', 'drawer.no_sale': '⊡' }
 
 interface Data {
@@ -49,6 +51,8 @@ interface Data {
   items: R.ItemRow[]; cashiers: R.CashierRow[]; exceptions: R.ExceptionRow[]; stock: { name: string; qty: number }[]
   shift: { sales_total: number; invoices: number; refunds_total: number } | null
   profit: { gross: number; prevGross: number; net_sales: number; net: number | null } | null
+  /** widgets whose numbers could not be read: they show a message, never zeros */
+  failed: string[]
 }
 
 /** Interactive dashboard: the owner chooses widgets per role; every number respects the viewer's permissions. */
@@ -65,7 +69,9 @@ export default function Dashboard() {
   const [data, setData] = useState<Data | null>(null)
   const { prefs, set } = usePrefs()
   const [editing, setEditing] = useState(false)
-  const [custom, setCustom] = useState(() => { const d = new Date(); const f = new Date(d); f.setDate(f.getDate() - 13); return { from: f.toISOString().slice(0, 10), to: d.toISOString().slice(0, 10) } })
+  const [custom, setCustom] = useState(() => ({ from: daysAgo(13), to: today() }))
+  const [tick, setTick] = useState(0)
+  const tz = shopTz(s.branch?.timezone)
 
   useEffect(() => {
     if (!s.role) return
@@ -74,34 +80,49 @@ export default function Dashboard() {
   }, [tenant.id, s.role])
   const visible = (prefs.dashboard ? prefs.dashboard.order.filter((w) => !prefs.dashboard!.hidden.includes(w)) : widgets).filter((w) => { const def = WIDGETS.find((x) => x.id === w); return def && (!def.perm || s.can(def.perm)) })
 
-  const range = useMemo(() => (preset === 'custom' ? { from: custom.from, to: custom.to } : R.rangeFor(preset)), [preset, custom])
+  // tz and tick are here so the period is worked out again for another branch and on "Try again"
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const range = useMemo(() => (preset === 'custom' ? { from: custom.from, to: custom.to } : R.rangeFor(preset)), [preset, custom, tz, tick])
   const prevRange = useMemo(() => R.previousRange(range.from, range.to), [range])
 
   useEffect(() => {
     const branchId = allBranches ? null : s.branch?.id ?? null
-    const cur: R.Range = { ...range, branchId }, prv: R.Range = { from: prevRange.from, to: prevRange.to, branchId }
+    const cur: R.Range = { ...range, branchId, tenantId: tenant.id, tz }, prv: R.Range = { from: prevRange.from, to: prevRange.to, branchId, tenantId: tenant.id, tz }
+    // strict: a read that failed or came back incomplete throws, so its widget says so instead of showing zeros
+    const strict: R.LoadOpts = { strict: true }
     const shiftId = getShift(s.branch?.id, s.session?.user.id)
     const need = (w: string) => visible.includes(w)
     let live = true
     void (async () => {
       const wantProfit = need('profit') && s.can('reports.costs')
+      const today1 = preset === 'today'
+      // each loader fails on its own: the widgets it feeds say so, the others still show
+      const bad = new Set<string>()
+      const get = <T,>(ids: string[], on: boolean, f: () => Promise<T>, empty: T): Promise<T> =>
+        on ? Promise.resolve().then(f).catch(() => { ids.forEach((i) => bad.add(i)); return empty }) : Promise.resolve(empty)
       const [c, p, h, ph, tn, it, cs, ex, st, sh, pit, pprev, inc] = await Promise.all([
-        need('kpis') || need('hourly') ? R.daily(cur) : [], need('kpis') || need('hourly') ? R.daily(prv) : [],
-        need('hourly') || need('heatmap') ? R.hourlyByDay(cur) : [], need('hourly') && preset === 'today' ? R.hourlyByDay(prv) : [],
-        need('tenders') ? R.tenders(cur) : [], need('top_items') ? R.itemSales(cur) : [], need('cashiers') ? R.cashiers(cur) : [],
-        need('exceptions') ? R.exceptions(cur) : [], need('stock') && s.branch ? outOfStock(tenant.id, s.branch.id) : [],
-        need('my_shift') && shiftId ? rpc<Data['shift']>('shift_summary', { p_shift: shiftId }).catch(() => null) : null,
-        wantProfit ? R.itemSales(cur) : [], wantProfit ? R.itemSales(prv) : [],
-        wantProfit && s.can('finance.view') ? rpc<{ section: string; amount: number }[]>('fin_income_statement', { p_tenant: tenant.id, p_from: cur.from, p_to: cur.to, p_branch: branchId }).catch(() => null) : null,
+        get(['kpis', 'hourly'], need('kpis') || need('hourly'), () => R.daily(cur, strict), [] as R.DailyRow[]),
+        get(['kpis', 'hourly'], need('kpis') || need('hourly'), () => R.daily(prv, strict), [] as R.DailyRow[]),
+        get(today1 ? ['hourly', 'heatmap'] : ['heatmap'], need('hourly') || need('heatmap'), () => R.hourlyByDay(cur, strict), [] as R.HourDayRow[]),
+        get(['hourly'], need('hourly') && today1, () => R.hourlyByDay(prv, strict), [] as R.HourDayRow[]),
+        get(['tenders'], need('tenders'), () => R.tenders(cur, strict), [] as R.TenderRow[]),
+        get(['top_items'], need('top_items'), () => R.itemSales(cur, strict), [] as R.ItemRow[]),
+        get(['cashiers'], need('cashiers'), () => R.cashiers(cur, strict), [] as R.CashierRow[]),
+        get(['exceptions'], need('exceptions'), () => R.exceptions(cur, strict), [] as R.ExceptionRow[]),
+        get(['stock'], need('stock') && Boolean(s.branch), () => outOfStock(tenant.id, s.branch!.id), [] as { name: string; qty: number }[]),
+        get(['my_shift'], need('my_shift') && Boolean(shiftId), () => rpc<Data['shift']>('shift_summary', { p_shift: shiftId }), null),
+        get(['profit'], wantProfit, () => R.itemSales(cur, strict), [] as R.ItemRow[]),
+        get(['profit'], wantProfit, () => R.itemSales(prv, strict), [] as R.ItemRow[]),
+        get(['profit_net'], wantProfit && s.can('finance.view'), () => rpc<{ section: string; amount: number }[] | null>('fin_income_statement', { p_tenant: tenant.id, p_from: cur.from, p_to: cur.to, p_branch: branchId }), null),
       ])
       const gp = (rows: R.ItemRow[]) => rows.reduce((a, r) => a + Number(r.net) - Number(r.cost), 0)
       const profit = wantProfit ? { gross: gp(pit), prevGross: gp(pprev), net_sales: pit.reduce((a, r) => a + Number(r.net), 0),
         net: inc ? inc.reduce((a, r) => a + (['revenue', 'other_income'].includes(r.section) ? Number(r.amount) : -Number(r.amount)), 0) : null } : null
-      if (live) setData({ cur: c, prev: p, hours: h, prevHours: ph, tenders: tn, items: it, cashiers: cs, exceptions: ex, stock: st, shift: sh, profit })
+      if (live) setData({ cur: c, prev: p, hours: h, prevHours: ph, tenders: tn, items: it, cashiers: cs, exceptions: ex, stock: st, shift: sh, profit, failed: [...bad] })
     })()
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range, prevRange, allBranches, s.branch?.id, visible.join()])
+  }, [range, prevRange, allBranches, s.branch?.id, visible.join(), tick])
 
   const d = tenant.currency_decimals
   const nf = lang === 'ar' ? 'ar-u-nu-latn' : 'en'
@@ -209,6 +230,7 @@ export default function Dashboard() {
           <div><span>{t('Gross margin')}</span><b>{data.profit.net_sales ? `${Math.round((data.profit.gross / data.profit.net_sales) * 1000) / 10}%` : '—'}</b></div>
           {data.profit.net != null && <div><span>{t('Net profit (after expenses)')}</span><b className={data.profit.net < 0 ? 'bad' : ''}>{money(data.profit.net)}</b></div>}
         </div>
+        {data.failed.includes('profit_net') && <p className="error small" role="alert">{t('Net profit could not be loaded.')}</p>}
       </section>),
     hourly: (
       <section className="panel trend">
@@ -259,7 +281,7 @@ export default function Dashboard() {
               <span className="feed-ico" aria-hidden="true">{ACTION_ICON[r.action] ?? '•'}</span>
               <div><b>{t(R.ACTION_LABEL[r.action] ?? r.action)}</b>{r.amount != null && <span className="feed-amt">{money(r.amount)}</span>}
                 <p className="muted small">{r.user_name}{r.approver_name ? ` · ${t('Approved by')} ${r.approver_name}` : ''}{r.reason ? ` · ${r.reason}` : ''}</p></div>
-              <time className="muted small">{new Date(r.created_at).toLocaleTimeString(nf, { hour: '2-digit', minute: '2-digit' })}</time>
+              <time className="muted small">{new Date(r.created_at).toLocaleTimeString(nf, { hour: '2-digit', minute: '2-digit', timeZone: tz })}</time>
             </li>))}</ul>)}
       </section>),
     stock: (
@@ -271,6 +293,12 @@ export default function Dashboard() {
       </section>),
   }
   const label = (id: string) => t(WIDGETS.find((w) => w.id === id)?.label ?? id)
+  // a widget whose numbers could not be read says so and offers to try again
+  for (const id of data?.failed ?? []) if (blocks[id]) blocks[id] = (
+    <section className="panel" data-failed={id}>
+      <header><h2>{label(id)}</h2></header>
+      <p className="error" role="alert">{t(LOAD_FAILED)} <button className="ghost small" onClick={() => setTick((n) => n + 1)}>{t('Try again')}</button></p>
+    </section>)
 
   return (
     <div className="page dash-page">
@@ -326,6 +354,8 @@ function Alerts() {
   const s = useSession()
   const tn = s.tenant!
   const [rows, setRows] = useState<{ key: string; n: number; label: string; to: string; tone: 'bad' | 'warn' | 'info'; amount?: number }[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [tick, setTick] = useState(0)
   useEffect(() => {
     if (!s.branch) return
     // one server call returns only the counts (gated by modules and permissions)
@@ -344,13 +374,14 @@ function Alerts() {
         { key: 'docs', n: a.docs ?? 0, label: t('Employee documents expiring within 30 days'), to: '/hr', tone: 'warn' as const },
         { key: 'requests', n: a.requests ?? 0, label: t('Purchase requests waiting'), to: '/purchasing', tone: 'info' as const },
       ]
-      setRows(out.filter((x) => x.n > 0))
-    }).catch(() => setRows([]))
-  }, [s]) // eslint-disable-line react-hooks/exhaustive-deps
+      setRows(out.filter((x) => x.n > 0)); setFailed(false)
+    }).catch(() => setFailed(true))   // never "all clear" when the counts could not be read
+  }, [s, tick]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section className="panel alerts-panel">
       <header><h2>{t('Needs attention')}</h2>{rows && rows.length > 0 && <span className="badge-count">{rows.reduce((a, r) => a + r.n, 0)}</span>}</header>
-      {!rows ? <p className="muted">{t('Loading…')}</p> : rows.length === 0 ? <p className="success">{t('All clear. Nothing needs attention.')}</p> : (
+      {failed ? <p className="error" role="alert">{t(LOAD_FAILED)} <button className="ghost small" onClick={() => setTick((n) => n + 1)}>{t('Try again')}</button></p>
+        : !rows ? <p className="muted">{t('Loading…')}</p> : rows.length === 0 ? <p className="success">{t('All clear. Nothing needs attention.')}</p> : (
         <ul className="alert-list">{rows.map((r) => (
           <li key={r.key} className={`tone-${r.tone}`}><Link to={r.to}><b>{r.n}</b><span>{r.label}</span>{r.amount != null && <em>{fmt(r.amount, tn, lang)}</em>}<ArrowUpRight size={14} className="flip-rtl" aria-hidden="true" /></Link></li>))}</ul>)}
     </section>
@@ -358,10 +389,11 @@ function Alerts() {
 }
 
 async function outOfStock(tenantId: string, branchId: string) {
-  const [{ data: items }, { data: lv }] = await Promise.all([
+  const [{ data: items, error: e1 }, { data: lv, error: e2 }] = await Promise.all([
     supabase.from('items').select('id, name, name_ar').eq('tenant_id', tenantId).eq('track_stock', true).eq('is_active', true),
     supabase.from('v_stock_levels').select('item_id, qty').eq('branch_id', branchId),
   ])
+  if (e1 || e2) throw e1 ?? e2
   const q = new Map((lv ?? []).map((r) => [r.item_id as string, Number(r.qty)]))
   return (items ?? []).map((i) => ({ name: i.name as string, qty: q.get(i.id as string) ?? 0 })).filter((r) => r.qty <= 0)
 }
@@ -372,14 +404,19 @@ function KitchenNow({ branchId }: { branchId: string }) {
   const [open, setOpen] = useState<{ created_at: string; status: string; alert_minutes: number }[]>([])
   const [today, setToday] = useState<R.KitchenRow[]>([])
   const [now, setNow] = useState(Date.now())
+  const [failed, setFailed] = useState(false)
+  const [loaded, setLoaded] = useState(false)
   useEffect(() => {
     const load = async () => {
-      const day = new Date().toISOString().slice(0, 10)
-      const [o, k] = await Promise.all([
-        supabase.from('v_kitchen_times').select('created_at, status, alert_minutes').eq('branch_id', branchId).in('status', ['new', 'preparing']),
-        R.kitchenTimes({ from: day, to: day, branchId }),
-      ])
-      setOpen((o.data ?? []) as typeof open); setToday(k)
+      const day = today()   // the shop's day, so "today" does not end at midnight UTC
+      try {
+        const [o, k] = await Promise.all([
+          supabase.from('v_kitchen_times').select('created_at, status, alert_minutes').eq('branch_id', branchId).in('status', ['new', 'preparing']),
+          R.kitchenTimes({ from: day, to: day, branchId }, { strict: true }),
+        ])
+        if (o.error) throw o.error
+        setOpen((o.data ?? []) as typeof open); setToday(k); setFailed(false); setLoaded(true)
+      } catch { setFailed(true) }
     }
     void load()
     const a = window.setInterval(() => void load(), 15_000), b = window.setInterval(() => setNow(Date.now()), 1000)
@@ -391,14 +428,16 @@ function KitchenNow({ branchId }: { branchId: string }) {
   const sum = R.kitchenSummary(today)[0]
   return (
     <section className="panel shift-panel">
-      <header><h2>{t('Kitchen now')}</h2><Link to="/kds" className="link-more">{t('Open kitchen screen')} <ArrowUpRight size={14} /></Link></header>
-      <div className="live-kitchen">
+      <header><h2>{t('Kitchen now')}</h2><Link to="/kds" className="link-more">{t('Open kitchen screen')} <ArrowUpRight size={14} className="flip-rtl" /></Link></header>
+      {failed && <p className="error" role="alert">{t('Could not load this. It will try again shortly.')}</p>}
+      {/* no numbers until the first load worked: a zero here would read as "the kitchen is empty" */}
+      {!loaded ? (failed ? null : <p className="muted">{t('Loading…')}</p>) : <div className="live-kitchen">
         <div><span>{t('Open orders')}</span><b>{open.length}</b></div>
         <div className={oldest != null && lateNow ? 'bad' : ''}><span>{t('Oldest order')}</span><b>{R.mmss(oldest)}</b></div>
         <div className={lateNow ? 'bad' : ''}><span>{t('Late now')}</span><b>{lateNow}</b></div>
         <div><span>{t('Average order time today')}</span><b>{R.mmss(sum?.total)}</b></div>
         <div><span>{t('On time today')}</span><b>{sum?.onTime == null ? '—' : `${sum.onTime}%`}</b></div>
-      </div>
+      </div>}
     </section>
   )
 }

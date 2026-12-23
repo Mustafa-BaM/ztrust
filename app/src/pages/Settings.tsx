@@ -1,20 +1,24 @@
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Lock, Pencil, Trash2 } from 'lucide-react'
+import { useConfirm } from '../components/Confirm'
 import { Modal } from '../components/ui'
-import { useName, useT } from '../lib/i18n'
+import { countryName, currencyName, rn, useName, useT } from '../lib/i18n'
 import { useSession } from '../lib/session'
-import { rpc, supabase, supabaseUrl } from '../lib/supabase'
+import { friendly, parseError, rpc, supabase, supabaseUrl } from '../lib/supabase'
 import type { Category, DeliveryChannel, Membership, PermDef, RolePkg, RoleTemplate, Station } from '../lib/types'
 import { Receipt, type ReceiptData } from '../components/Receipt'
-import { num, toMinor } from '../lib/money'
+import { fmt, num, toMinor } from '../lib/money'
 import { WIDGETS, layoutFor } from './Dashboard'
 import { configureHub, detectHub, hubSettings, useHub } from '../lib/hub'
 import { prepareLogo } from '../lib/logo'
 import Modules from './settings/Modules'
 import Integrations from './settings/Integrations'
+import Branches from './settings/Branches'
 import { ModuleSettings, StaffExtras, TablesSetup } from './settings/ModuleSettings'
 import { RulesSettings } from './settings/Rules'
 import { ZonesAndChecklists } from './settings/Zones'
+import { Msg, badNote, copyText, failNote, okNote, refused, type Note } from './settings/shared'
 import { RECEIPT_FONTS } from '../components/Receipt'
 
 const MODULES: Record<string, string> = {
@@ -30,6 +34,7 @@ export default function Settings() {
     { id: 'modules' as const, label: 'Business type & modules', show: owner },
     { id: 'roles' as const, label: 'Roles & permissions', show: owner },
     { id: 'staff' as const, label: 'Staff', show: s.can('staff.manage') },
+    { id: 'branches' as const, label: 'Branches', show: owner || s.can('settings.manage') },
     { id: 'dash' as const, label: 'Dashboards', show: owner },
     { id: 'kitchen' as const, label: 'Kitchen stations', show: s.can('settings.manage') && s.has('kitchen') },
     { id: 'tables' as const, label: 'Tables', show: s.can('settings.manage') && s.has('tables') },
@@ -38,8 +43,10 @@ export default function Settings() {
     { id: 'integrations' as const, label: 'Integrations', show: s.can('settings.manage') },
     { id: 'device' as const, label: 'This device', show: true },
   ].filter((x) => x.show)
-  const [params] = useSearchParams()
-  const [tab, setTab] = useState<(typeof tabs)[number]['id']>(() => (tabs.find((x) => x.id === params.get('tab'))?.id ?? tabs[0].id))
+  // the open tab lives in the address, so a link such as /settings?tab=branches opens it from anywhere, also while Settings is on screen
+  const [params, setParams] = useSearchParams()
+  const tab = tabs.find((x) => x.id === params.get('tab'))?.id ?? tabs[0].id
+  const setTab = (id: (typeof tabs)[number]['id']) => setParams({ tab: id }, { replace: true })
   return (
     <div className="page">
       <h1>{t('Settings')}</h1>
@@ -47,6 +54,7 @@ export default function Settings() {
       {tab === 'modules' && <Modules />}
       {tab === 'roles' && <Roles />}
       {tab === 'staff' && <Staff />}
+      {tab === 'branches' && <Branches />}
       {tab === 'dash' && <Dashboards />}
       {tab === 'kitchen' && <Kitchen />}
       {tab === 'tables' && <TablesSetup />}
@@ -60,36 +68,49 @@ export default function Settings() {
 
 /** Role packages: pick a package on the left, tick its permissions and limits on the right. */
 function Roles() {
-  const { t, lang } = useT()
+  const { t } = useT()
   const s = useSession()
   const tn = s.tenant!
-  const unit = 10 ** tn.currency_decimals
+  const d = tn.currency_decimals
+  const unit = 10 ** d
+  const confirm = useConfirm()
+  const [params] = useSearchParams()
   const [roles, setRoles] = useState<RolePkg[]>([])
   const [catalog, setCatalog] = useState<PermDef[]>([])
   const [templates, setTemplates] = useState<RoleTemplate[]>([])
+  const [plans, setPlans] = useState<{ code: string; name_en: string; name_ar: string }[]>([])
   const [perms, setPerms] = useState<Record<string, number | null>>({})
   const [members, setMembers] = useState<Record<string, number>>({})
-  const [sel, setSel] = useState('cashier')
+  const [sel, setSel] = useState(() => params.get('role') || 'cashier')
   const [creating, setCreating] = useState(false)
-  const [msg, setMsg] = useState<string | null>(null)
-  const label = (r: { name_en: string; name_ar: string }) => (lang === 'ar' ? r.name_ar : r.name_en)
+  const [renaming, setRenaming] = useState(false)
+  const [saving, setSaving] = useState<string | null>(null)
+  const [note, setNote] = useState<Note | null>(null)
+  const label = (r: { name_en: string; name_ar: string }) => rn(r.name_en, r.name_ar)
+  const planName = (code: string) => { const p = plans.find((x) => x.code === code); return p ? label(p) : code }
 
   const load = useCallback(async () => {
-    const [r, c, tp, m] = await Promise.all([
+    const [r, c, tp, m, pl] = await Promise.all([
       supabase.from('roles').select('*').eq('tenant_id', tn.id).order('sort'),
       supabase.from('permission_catalog').select('*').order('sort'),
       supabase.from('role_templates').select('*').order('sort'),
       supabase.from('memberships').select('role').eq('tenant_id', tn.id),
+      supabase.from('plans').select('code, name_en, name_ar'),
     ])
-    setRoles((r.data ?? []) as RolePkg[]); setCatalog((c.data ?? []) as PermDef[]); setTemplates((tp.data ?? []) as RoleTemplate[])
+    const err = r.error ?? c.error ?? tp.error ?? m.error
+    if (err) setNote(failNote(t, err))
+    const list = (r.data ?? []) as RolePkg[]
+    setRoles(list); setCatalog((c.data ?? []) as PermDef[]); setTemplates((tp.data ?? []) as RoleTemplate[]); setPlans((pl.data ?? []) as typeof plans)
+    if (list.length) setSel((cur) => (list.some((x) => x.key === cur) ? cur : (list.find((x) => x.key === 'cashier') ?? list[0]).key))
     const cnt: Record<string, number> = {}; for (const x of m.data ?? []) cnt[x.role] = (cnt[x.role] ?? 0) + 1
     setMembers(cnt)
-  }, [tn.id])
+  }, [tn.id, t])
   const loadPerms = useCallback(async () => {
-    const { data } = await supabase.from('role_permissions').select('permission, limit_value').eq('tenant_id', tn.id).eq('role', sel)
+    const { data, error } = await supabase.from('role_permissions').select('permission, limit_value').eq('tenant_id', tn.id).eq('role', sel)
+    if (error) { setNote(failNote(t, error)); return }
     const p: Record<string, number | null> = {}; for (const x of data ?? []) p[x.permission] = x.limit_value
     setPerms(p)
-  }, [tn.id, sel])
+  }, [tn.id, sel, t])
   useEffect(() => { void load() }, [load])
   useEffect(() => { void loadPerms() }, [loadPerms])
 
@@ -99,24 +120,45 @@ function Roles() {
     for (const p of catalog) (g[p.module] ??= []).push(p)
     return g
   }, [catalog])
+  const pick = (key: string) => { setNote(null); setSel(key) }
 
   async function toggle(p: PermDef, on: boolean) {
+    if (saving) return
+    setSaving(p.key); setNote(null)
+    // tick at once; the reload below puts back what the database has if the save was refused
+    setPerms((cur) => { const next = { ...cur }; if (on) next[p.key] = null; else delete next[p.key]; return next })
     const r = on
-      ? await supabase.from('role_permissions').insert({ tenant_id: tn.id, role: sel, permission: p.key, limit_value: null })
-      : await supabase.from('role_permissions').delete().eq('tenant_id', tn.id).eq('role', sel).eq('permission', p.key)
-    setMsg(r.error ? r.error.message : null); await loadPerms()
+      ? await supabase.from('role_permissions').insert({ tenant_id: tn.id, role: sel, permission: p.key, limit_value: null }).select('permission')
+      : await supabase.from('role_permissions').delete().eq('tenant_id', tn.id).eq('role', sel).eq('permission', p.key).select('permission')
+    const bad = refused(r)
+    if (bad) setNote(failNote(t, bad))
+    await loadPerms(); setSaving(null)
   }
   async function setLimit(p: PermDef, raw: string) {
-    const v = raw.trim() === '' ? null : p.limit_kind === 'money' ? Math.round(parseFloat(raw) * unit) : parseFloat(raw)
-    if (v !== null && !Number.isFinite(v)) return
-    const r = await supabase.from('role_permissions').update({ limit_value: v }).eq('tenant_id', tn.id).eq('role', sel).eq('permission', p.key)
-    setMsg(r.error ? r.error.message : t('Saved')); await loadPerms()
+    const text = raw.trim()
+    let v: number | null = null
+    if (text !== '') {
+      v = p.limit_kind === 'money' ? toMinor(text, d) : Number(text.replace(',', '.'))
+      if (!Number.isFinite(v) || v < 0 || (p.limit_kind === 'pct' && v > 100)) {
+        setNote(badNote(t(p.limit_kind === 'money' ? 'Enter a valid amount' : 'Enter a percentage between 0 and 100.'))); return
+      }
+    }
+    if (v === (perms[p.key] ?? null)) return
+    const r = await supabase.from('role_permissions').update({ limit_value: v }).eq('tenant_id', tn.id).eq('role', sel).eq('permission', p.key).select('permission')
+    const bad = refused(r)
+    setNote(bad ? failNote(t, bad) : okNote(t('Saved'))); await loadPerms()
   }
   async function remove() {
     if (!role || role.is_system) return
-    const r = await supabase.from('roles').delete().eq('tenant_id', tn.id).eq('key', role.key)
-    if (r.error) setMsg(members[role.key] ? t('Move the staff in this role to another role first.') : r.error.message)
-    else { setSel('cashier'); await load(); await s.reload() }
+    setNote(null)
+    // the database keeps a role while anyone still has it
+    if (members[role.key]) { setNote(badNote(t('Move the staff in this role to another role first.'))); return }
+    if (!(await confirm({ title: t('Delete the role {name}?', { name: label(role) }), danger: true, confirmLabel: t('Yes, delete'),
+      body: t('Its permissions and its dashboard are deleted with it. This cannot be undone.') }))) return
+    const r = await supabase.from('roles').delete().eq('tenant_id', tn.id).eq('key', role.key).select('key')
+    const bad = refused(r)
+    if (bad) { setNote(failNote(t, bad, { inUse: t('Move the staff in this role to another role first.') })); await load(); return }
+    setSel('cashier'); await load(); await s.reload(); setNote(okNote(t('Role deleted')))
   }
 
   return (
@@ -124,7 +166,7 @@ function Roles() {
       <aside className="card role-list">
         <div className="row between"><h2>{t('Role packages')}</h2><button className="primary small" onClick={() => setCreating(true)}>{t('New role')}</button></div>
         <ul className="plain">{roles.map((r) => (
-          <li key={r.key}><button className={`role-item ${sel === r.key ? 'on' : ''}`} onClick={() => setSel(r.key)}>
+          <li key={r.key}><button className={`role-item ${sel === r.key ? 'on' : ''}`} onClick={() => pick(r.key)}>
             <b>{label(r)}</b><span className="muted small">{[members[r.key] ? t('{n} staff', { n: members[r.key] }) : '', !r.is_system ? t('custom') : ''].filter(Boolean).join(' · ')}</span>
           </button></li>))}</ul>
       </aside>
@@ -132,8 +174,12 @@ function Roles() {
         {role && (
           <>
             <div className="row between wrap">
-              <div><h2>{label(role)}</h2><p className="muted small">{lang === 'ar' ? role.description_ar : role.description_en}</p></div>
-              {!role.is_system && <button className="danger small" onClick={() => void remove()}>{t('Delete role')}</button>}
+              <div><h2>{label(role)}</h2><p className="muted small">{rn(role.description_en, role.description_ar)}</p></div>
+              {!role.is_system && (
+                <div className="row">
+                  <button id="role-rename" className="ghost small" onClick={() => { setNote(null); setRenaming(true) }}><Pencil size={14} />{t('Rename')}</button>
+                  <button id="role-delete" className="danger small" onClick={() => void remove()}>{t('Delete role')}</button>
+                </div>)}
             </div>
             {role.key === 'owner' ? <p className="muted">{t('The owner always has every permission.')}</p> : (
               <div className="perm-groups">
@@ -143,9 +189,13 @@ function Roles() {
                     {list.map((p) => {
                       const has = p.key in perms
                       const lim = perms[p.key]
+                      const need = s.needsPlan('perm', p.key)
                       return (
                         <div key={p.key} className="perm-row">
-                          <label className="check"><input id={`p-${p.key}`} type="checkbox" checked={has} onChange={(e) => void toggle(p, e.target.checked)} />{label(p)}</label>
+                          <div className="perm-name">
+                            <label className="check"><input id={`p-${p.key}`} type="checkbox" checked={has} disabled={saving === p.key} onChange={(e) => void toggle(p, e.target.checked)} />{label(p)}</label>
+                            {need && <span className="pill warn" data-plan={need}><Lock size={11} aria-hidden="true" /> {t('From the {plan} package', { plan: planName(need) })}</span>}
+                          </div>
                           {has && p.limit_kind && (
                             <span className="row">
                               <input key={`${sel}-${p.key}-${lim}`} id={`lim-${p.key}`} className="lim" inputMode="decimal" aria-label={t('Limit')} placeholder="∞"
@@ -159,35 +209,51 @@ function Roles() {
               </div>
             )}
             <p className="muted small">{t('Limits are checked by the database on every action. Above the limit, a manager with a higher limit approves with their PIN.')}</p>
-            {msg && <p className="muted">{msg}</p>}
           </>
         )}
+        <Msg note={note} />
       </div>
       {creating && <NewRole templates={templates} catalog={catalog} onClose={() => setCreating(false)}
-        onCreated={async (key) => { setCreating(false); await load(); await s.reload(); setSel(key) }} />}
+        onCreated={async (key) => { setCreating(false); setNote(null); await load(); await s.reload(); setSel(key) }} />}
+      {renaming && role && <RenameRole role={role} onClose={() => setRenaming(false)}
+        onSaved={async () => { setRenaming(false); await load(); await s.reload(); setNote(okNote(t('Saved'))) }} />}
+      {confirm.element}
     </section>
   )
 }
 
 function NewRole({ templates, catalog, onClose, onCreated }: { templates: RoleTemplate[]; catalog: PermDef[]; onClose: () => void; onCreated: (key: string) => void }) {
-  const { t, lang } = useT()
+  const { t } = useT()
   const s = useSession()
   const tn = s.tenant!
   const [f, setF] = useState({ name_en: '', name_ar: '', template: 'cashier' })
-  const [err, setErr] = useState<string | null>(null)
+  const [note, setNote] = useState<Note | null>(null)
+  const [busy, setBusy] = useState(false)
   async function save(e: React.FormEvent) {
-    e.preventDefault(); setErr(null)
-    const key = (f.name_en.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'role').replace(/^([^a-z])/, 'r_$1').slice(0, 28) + '_' + Math.random().toString(36).slice(2, 5)
+    e.preventDefault()
+    if (busy) return
+    const name = f.name_en.trim()
+    if (!name) { setNote(badNote(t('Enter the role name.'))); return }
+    setBusy(true); setNote(null)
+    const key = (name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'role').replace(/^([^a-z])/, 'r_$1').slice(0, 26) + '_' + Math.random().toString(36).slice(2, 5)
     const tpl = templates.find((x) => x.key === f.template)
-    const r = await supabase.from('roles').insert({ tenant_id: tn.id, key, name_en: f.name_en.trim(), name_ar: f.name_ar.trim() || f.name_en.trim(), template: f.template,
-      description_en: tpl ? `Based on ${tpl.name_en}` : null, description_ar: tpl ? `مبني على ${tpl.name_ar}` : null })
-    if (r.error) return setErr(r.error.message)
+    const r = await supabase.from('roles').insert({ tenant_id: tn.id, key, name_en: name, name_ar: f.name_ar.trim() || name, template: f.template,
+      description_en: tpl ? `Based on ${tpl.name_en}` : null, description_ar: tpl ? `مبني على ${tpl.name_ar}` : null }).select('key')
+    const bad = refused(r)
+    if (bad) { setBusy(false); setNote(failNote(t, bad)); return }
     const unit = 10 ** tn.currency_decimals
     const rows = Object.entries(tpl?.perms ?? {}).map(([permission, v]) => ({
       tenant_id: tn.id, role: key, permission,
       limit_value: v == null ? null : catalog.find((c) => c.key === permission)?.limit_kind === 'money' ? v * unit : v,
     }))
-    if (rows.length) { const p = await supabase.from('role_permissions').insert(rows); if (p.error) return setErr(p.error.message) }
+    if (rows.length) {
+      const p = await supabase.from('role_permissions').insert(rows)
+      if (p.error) {
+        // do not leave a role without its permissions behind: the next try starts clean
+        await supabase.from('roles').delete().eq('tenant_id', tn.id).eq('key', key)
+        setBusy(false); setNote(failNote(t, p.error)); return
+      }
+    }
     onCreated(key)
   }
   return (
@@ -197,89 +263,266 @@ function NewRole({ templates, catalog, onClose, onCreated }: { templates: RoleTe
         <label className="field"><span>{t('Name (Arabic)')}</span><input id="nr-ar" dir="rtl" value={f.name_ar} onChange={(e) => setF({ ...f, name_ar: e.target.value })} placeholder="كاشير ليلي" /></label>
         <label className="field"><span>{t('Start from')}</span>
           <select id="nr-tpl" value={f.template} onChange={(e) => setF({ ...f, template: e.target.value })}>
-            {templates.filter((x) => x.key !== 'owner').map((x) => <option key={x.key} value={x.key}>{lang === 'ar' ? x.name_ar : x.name_en}</option>)}
+            {templates.filter((x) => x.key !== 'owner').map((x) => <option key={x.key} value={x.key}>{rn(x.name_en, x.name_ar)}</option>)}
           </select></label>
-        {err && <p className="error">{err}</p>}
-        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary">{t('Create role')}</button></div>
+        <Msg note={note} />
+        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary" disabled={busy}>{t('Create role')}</button></div>
       </form>
     </Modal>
   )
 }
 
+function RenameRole({ role, onClose, onSaved }: { role: RolePkg; onClose: () => void; onSaved: () => void }) {
+  const { t } = useT()
+  const [f, setF] = useState({ name_en: role.name_en, name_ar: role.name_ar })
+  const [note, setNote] = useState<Note | null>(null)
+  const [busy, setBusy] = useState(false)
+  async function save(e: React.FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    const name = f.name_en.trim()
+    if (!name) { setNote(badNote(t('Enter the role name.'))); return }
+    setBusy(true); setNote(null)
+    const r = await supabase.from('roles').update({ name_en: name, name_ar: f.name_ar.trim() || name }).eq('tenant_id', role.tenant_id).eq('key', role.key).select('key')
+    const bad = refused(r)
+    if (bad) { setBusy(false); setNote(failNote(t, bad)); return }
+    onSaved()
+  }
+  return (
+    <Modal title={t('Rename role')} onClose={onClose}>
+      <form className="stack" onSubmit={save}>
+        <label className="field"><span>{t('Name (English)')}</span><input id="rr-en" required value={f.name_en} onChange={(e) => setF({ ...f, name_en: e.target.value })} /></label>
+        <label className="field"><span>{t('Name (Arabic)')}</span><input id="rr-ar" dir="rtl" value={f.name_ar} onChange={(e) => setF({ ...f, name_ar: e.target.value })} /></label>
+        <Msg note={note} />
+        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button id="rr-save" className="primary" disabled={busy}>{t('Save')}</button></div>
+      </form>
+    </Modal>
+  )
+}
+
+/** The roles the invitation service accepts; other roles are given after the person is added. */
+const INVITE_ROLES = ['manager', 'supervisor', 'cashier', 'accountant', 'staff']
+type LimitPerm = 'sale.discount' | 'sale.refund'
+
+/** The real reason a failed invitation gives is in the response body, not in the error message. */
+async function inviteError(error: unknown): Promise<string> {
+  const ctx = (error as { context?: unknown }).context
+  if (ctx instanceof Response) {
+    try { const b = await ctx.clone().json() as { error?: string }; if (b?.error) return b.error } catch { /* not JSON */ }
+  }
+  return 'The invitation could not be sent. Check the connection and try again.'
+}
+
 function Staff() {
   const { t, lang } = useT()
+  const nameOf = useName()
   const s = useSession()
   const tn = s.tenant!
+  const me = s.session?.user.id
+  const confirm = useConfirm()
   const [list, setList] = useState<Membership[]>([])
+  const [pins, setPins] = useState<Set<string>>(new Set())
+  const [limits, setLimits] = useState<Record<string, Partial<Record<LimitPerm, number | null>>>>({})
   const assignable = s.roles.filter((r) => r.key !== 'owner')
+  const invitable = assignable.filter((r) => INVITE_ROLES.includes(r.key))
   const [inv, setInv] = useState({ email: '', display_name: '', role: 'cashier' })
-  const [msg, setMsg] = useState<string | null>(null)
+  // one message for the list and one for the invitation: a save never reports in both places
+  const [note, setNote] = useState<Note | null>(null)
+  const [invNote, setInvNote] = useState<Note | null>(null)
+  const [editing, setEditing] = useState<Membership | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [inviting, setInviting] = useState(false)
+
   const load = useCallback(async () => {
-    const { data } = await supabase.from('memberships').select('tenant_id,user_id,role,display_name,branch_ids,is_active,bookable,commission_pct,is_driver').eq('tenant_id', tn.id).order('display_name')
-    setList((data ?? []) as Membership[])
-  }, [tn.id])
+    const [m, p, l] = await Promise.all([
+      supabase.from('memberships').select('tenant_id,user_id,role,display_name,branch_ids,is_active,bookable,commission_pct,is_driver').eq('tenant_id', tn.id).order('display_name'),
+      // who has a PIN, without reading the PIN itself
+      supabase.from('memberships').select('user_id').eq('tenant_id', tn.id).not('pin_hash', 'is', null),
+      supabase.from('role_permissions').select('role, permission, limit_value').eq('tenant_id', tn.id).in('permission', ['sale.discount', 'sale.refund']),
+    ])
+    if (m.error) { setNote(failNote(t, m.error)); return }
+    setList((m.data ?? []) as Membership[])
+    setPins(new Set((p.data ?? []).map((x) => x.user_id as string)))
+    const lim: typeof limits = {}
+    for (const x of l.data ?? []) (lim[x.role as string] ??= {})[x.permission as LimitPerm] = x.limit_value as number | null
+    setLimits(lim)
+  }, [tn.id, t])
   useEffect(() => { void load() }, [load])
 
   async function invite(e: React.FormEvent) {
-    e.preventDefault(); setMsg(null)
-    const { data, error } = await supabase.functions.invoke('invite-staff', { body: { tenant_id: tn.id, ...inv } })
-    setMsg(error ? error.message : (data as { message?: string })?.message ?? t('Invitation sent'))
-    if (!error) { setInv({ email: '', display_name: '', role: 'cashier' }); await load() }
+    e.preventDefault()
+    if (inviting) return
+    const email = inv.email.trim()
+    setInviting(true); setInvNote(null); setNote(null)
+    const { error } = await supabase.functions.invoke('invite-staff', { body: { tenant_id: tn.id, email, display_name: inv.display_name.trim(), role: inv.role } })
+    if (error) { const text = await inviteError(error); setInviting(false); setInvNote(failNote(t, text)); return }
+    setInviting(false); setInvNote(okNote(t('Invitation sent to {email}', { email })))
+    setInv({ email: '', display_name: '', role: inv.role }); await load()
   }
   async function update(m: Membership, patch: Partial<Membership>) {
-    const { error } = await supabase.from('memberships').update(patch).eq('tenant_id', tn.id).eq('user_id', m.user_id)
-    setMsg(error ? error.message : t('Saved')); await load()
+    if (busy) return
+    setBusy(true); setNote(null); setInvNote(null)
+    const r = await supabase.from('memberships').update(patch).eq('tenant_id', tn.id).eq('user_id', m.user_id).select('user_id')
+    const bad = refused(r)
+    setBusy(false); setNote(bad ? failNote(t, bad) : okNote(t('Saved')))
+    await load()
+    if (!bad && m.user_id === me) await s.reload()
   }
-  const roleOptions = assignable.map((r) => <option key={r.key} value={r.key}>{lang === 'ar' ? r.name_ar : r.name_en}</option>)
+  async function setActive(m: Membership, on: boolean) {
+    if (!on && !(await confirm({ title: t('Deactivate {name}?', { name: m.display_name }), danger: true, confirmLabel: t('Deactivate'),
+      body: t('They can no longer sign in to this business or approve with their PIN. Their sales and records are kept, and you can activate them again.') }))) return
+    await update(m, { is_active: on })
+  }
+  const roleOption = (r: { key: string; name_en: string; name_ar: string }) => <option key={r.key} value={r.key}>{rn(r.name_en, r.name_ar)}</option>
+  const branchText = (m: Membership) => (m.branch_ids == null ? t('All branches')
+    : m.branch_ids.map((id) => s.branches.find((b) => b.id === id)).filter((b) => b != null).map((b) => nameOf(b)).join(' · ') || t('No active branch'))
+  const limitText = (roleKey: string, perm: LimitPerm) => {
+    if (roleKey === 'owner') return t('No limit')
+    const p = limits[roleKey]
+    if (!p || !(perm in p)) return t('Only with a manager PIN')
+    const v = p[perm]
+    return v == null ? t('No limit') : perm === 'sale.discount' ? t('Up to {x}', { x: `${v}%` }) : t('Up to {x}', { x: fmt(v, tn, lang) })
+  }
+  const selfTitle = t('You cannot change your own role or switch yourself off.')
 
   return (
     <section className="stack">
-      <div className="card table-wrap"><table className="list">
-        <thead><tr><th>{t('Name')}</th><th>{t('Role')}</th><th>{t('Branches')}</th><th>{t('Active')}</th>{s.has('appointments') && <th>{t('Takes bookings')}</th>}{s.has('own_delivery') && <th>{t('Driver')}</th>}{s.has('commissions') && <th>{t('Commission %')}</th>}</tr></thead>
-        <tbody>{list.map((m) => (
-          <tr key={m.user_id}><td>{m.display_name}</td>
-            <td>{m.role === 'owner' ? s.roleName('owner', lang) : (
-              <select id={`role-${m.user_id}`} value={m.role} onChange={(e) => void update(m, { role: e.target.value })}>{roleOptions}</select>)}</td>
-            <td>{m.role === 'owner' ? t('All branches') : (
-              <select id={`br-${m.user_id}`} value={m.branch_ids?.[0] ?? ''} onChange={(e) => void update(m, { branch_ids: e.target.value ? [e.target.value] : null })}>
-                <option value="">{t('All branches')}</option>{s.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>)}</td>
-            <td>{m.role !== 'owner' && <input id={`act-${m.user_id}`} type="checkbox" checked={m.is_active} onChange={(e) => void update(m, { is_active: e.target.checked })} />}</td>
-            <StaffExtras m={m} onSaved={() => void load()} />
-          </tr>))}</tbody>
-      </table></div>
+      <div className="card stack">
+        <div className="table-wrap"><table className="list">
+          <thead><tr><th>{t('Name')}</th><th>{t('Role')}</th><th>{t('Branches')}</th><th>{t('Active')}</th>{s.has('appointments') && <th>{t('Takes bookings')}</th>}{s.has('own_delivery') && <th>{t('Driver')}</th>}{s.has('commissions') && <th>{t('Commission %')}</th>}<th /></tr></thead>
+          <tbody>{list.map((m) => {
+            const self = m.user_id === me
+            return (
+              <tr key={m.user_id} className={m.is_active ? '' : 'muted'}><td>{m.display_name}</td>
+                <td>{m.role === 'owner' ? s.roleName('owner', lang) : (
+                  <select id={`role-${m.user_id}`} value={m.role} disabled={busy || self} title={self ? selfTitle : undefined} onChange={(e) => void update(m, { role: e.target.value })}>{assignable.map(roleOption)}</select>)}</td>
+                <td className="small">{m.role === 'owner' ? t('All branches') : branchText(m)}</td>
+                <td>{m.role !== 'owner' && <input id={`act-${m.user_id}`} type="checkbox" aria-label={t('Active')} checked={m.is_active} disabled={busy || self} title={self ? selfTitle : undefined} onChange={(e) => void setActive(m, e.target.checked)} />}</td>
+                <StaffExtras m={m} onSaved={() => void load()} />
+                <td>{m.role !== 'owner' && <button id={`edit-${m.user_id}`} className="ghost small" onClick={() => { setNote(null); setEditing(m) }}><Pencil size={14} />{t('Edit')}</button>}</td>
+              </tr>)
+          })}</tbody>
+        </table></div>
+        <Msg note={note} />
+      </div>
       <form className="card grid2" onSubmit={invite}>
         <h2 className="span2">{t('Invite staff')}</h2>
         <label className="field"><span>{t('E-mail')}</span><input id="inv-email" type="email" required value={inv.email} onChange={(e) => setInv({ ...inv, email: e.target.value })} /></label>
         <label className="field"><span>{t('Name')}</span><input id="inv-name" required value={inv.display_name} onChange={(e) => setInv({ ...inv, display_name: e.target.value })} /></label>
-        <label className="field"><span>{t('Role')}</span><select id="inv-role" value={inv.role} onChange={(e) => setInv({ ...inv, role: e.target.value })}>{roleOptions}</select></label>
-        <div className="row end"><button className="primary">{t('Send invitation')}</button></div>
-        {msg && <p className="muted span2">{msg}</p>}
+        <label className="field"><span>{t('Role')}</span><select id="inv-role" value={inv.role} onChange={(e) => setInv({ ...inv, role: e.target.value })}>{invitable.map(roleOption)}</select>
+          {invitable.length < assignable.length && <small className="muted">{t('Your own roles can be given in the list above once the person is added.')}</small>}</label>
+        <div className="row end"><button className="primary" disabled={inviting}>{inviting ? t('Please wait…') : t('Send invitation')}</button></div>
+        <Msg note={invNote} className="span2" />
       </form>
+      {editing && <StaffDialog m={editing} self={editing.user_id === me} hasPin={pins.has(editing.user_id)} roles={assignable} limitText={limitText}
+        onChanged={() => void load()} onClose={() => setEditing(null)}
+        onSaved={async () => { const mine = editing.user_id === me; setEditing(null); setInvNote(null); setNote(okNote(t('Saved'))); await load(); if (mine) await s.reload() }} />}
+      {confirm.element}
     </section>
   )
 }
 
+/** Name, role and branch access of one member; the PIN can only be cleared, the member chooses the new one. */
+function StaffDialog({ m, self, hasPin, roles, limitText, onChanged, onClose, onSaved }: {
+  m: Membership; self: boolean; hasPin: boolean; roles: RolePkg[]; limitText: (role: string, perm: LimitPerm) => string
+  onChanged: () => void; onClose: () => void; onSaved: () => void
+}) {
+  const { t } = useT()
+  const nameOf = useName()
+  const s = useSession()
+  const confirm = useConfirm()
+  const [f, setF] = useState({ display_name: m.display_name, role: m.role as string, all: m.branch_ids == null,
+    branches: (m.branch_ids ?? []).filter((id) => s.branches.some((b) => b.id === id)) })
+  const [pin, setPin] = useState(hasPin)
+  const [note, setNote] = useState<Note | null>(null)
+  const [busy, setBusy] = useState(false)
+  const key = { tenant_id: m.tenant_id, user_id: m.user_id }
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    const name = f.display_name.trim()
+    if (!name) { setNote(badNote(t('Enter the name.'))); return }
+    if (!f.all && f.branches.length === 0) { setNote(badNote(t('Choose at least one branch, or all branches.'))); return }
+    setBusy(true); setNote(null)
+    const r = await supabase.from('memberships').update({ display_name: name, role: f.role, branch_ids: f.all ? null : f.branches }).match(key).select('user_id')
+    const bad = refused(r)
+    if (bad) { setBusy(false); setNote(failNote(t, bad)); return }
+    onSaved()
+  }
+  async function clearPin() {
+    if (busy) return
+    if (!(await confirm({ title: t('Clear the PIN of {name}?', { name: m.display_name }), danger: true, confirmLabel: t('Clear PIN'),
+      body: t('They cannot approve with a PIN until they choose a new one in Settings, This device.') }))) return
+    setBusy(true); setNote(null)
+    const r = await supabase.from('memberships').update({ pin_hash: null }).match(key).select('user_id')
+    const bad = refused(r)
+    setBusy(false)
+    if (bad) { setNote(failNote(t, bad)); return }
+    setPin(false); setNote(okNote(t('PIN cleared'))); onChanged()
+  }
+
+  return (
+    <>
+      <Modal title={t('Edit {name}', { name: m.display_name })} onClose={onClose}>
+        <form className="stack" onSubmit={save}>
+          <label className="field"><span>{t('Name')}</span><input id="se-name" required value={f.display_name} onChange={(e) => setF({ ...f, display_name: e.target.value })} /></label>
+          <label className="field"><span>{t('Role')}</span>
+            <select id="se-role" value={f.role} disabled={self} onChange={(e) => setF({ ...f, role: e.target.value })}>{roles.map((r) => <option key={r.key} value={r.key}>{rn(r.name_en, r.name_ar)}</option>)}</select>
+            {self && <small className="muted">{t('You cannot change your own role or switch yourself off.')}</small>}</label>
+          <div className="field"><span>{t('Discount and refund limits')}</span>
+            <p className="muted small" id="se-limits">{t('Discount')}: <b>{limitText(f.role, 'sale.discount')}</b> · {t('Refund')}: <b>{limitText(f.role, 'sale.refund')}</b></p>
+            <small className="muted">{t('Limits belong to the role: everyone with this role has the same ones.')} {s.role === 'owner' && <Link to={`/settings?tab=roles&role=${f.role}`}>{t('Edit the role')}</Link>}</small>
+          </div>
+          <fieldset className="perm-group"><legend>{t('Branches')}</legend>
+            <label className="check"><input id="se-br-all" type="checkbox" checked={f.all} onChange={(e) => setF({ ...f, all: e.target.checked })} />{t('All branches')}</label>
+            {!f.all && s.branches.map((b) => (
+              <label key={b.id} className="check"><input id={`se-br-${b.id}`} type="checkbox" checked={f.branches.includes(b.id)}
+                onChange={(e) => setF({ ...f, branches: e.target.checked ? [...f.branches, b.id] : f.branches.filter((x) => x !== b.id) })} />{nameOf(b)}</label>))}
+          </fieldset>
+          <div className="field"><span>{t('Approval PIN')}</span>
+            <div className="row between wrap">
+              <span className={`pill ${pin ? '' : 'muted-pill'}`}>{pin ? t('PIN is set') : t('No PIN yet')}</span>
+              {pin && <button type="button" id="se-pin-clear" className="ghost small danger" disabled={busy} onClick={() => void clearPin()}>{t('Clear PIN')}</button>}
+            </div>
+            <small className="muted">{t('Nobody can choose a PIN for someone else. Each person sets their own in Settings, This device.')}</small>
+          </div>
+          <Msg note={note} />
+          <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button id="se-save" className="primary" disabled={busy}>{t('Save')}</button></div>
+        </form>
+      </Modal>
+      {confirm.element}
+    </>
+  )
+}
+
 function Dashboards() {
-  const { t, lang } = useT()
+  const { t } = useT()
   const s = useSession()
   const tn = s.tenant!
   const [layouts, setLayouts] = useState<Record<string, string[]>>({})
-  useEffect(() => {
-    void supabase.from('dashboard_layouts').select('*').eq('tenant_id', tn.id).then(({ data }) => {
-      const m: Record<string, string[]> = {}; for (const r of data ?? []) m[r.role] = r.widgets; setLayouts(m)
-    })
-  }, [tn.id])
+  const [note, setNote] = useState<Note | null>(null)
+  const load = useCallback(async () => {
+    const { data, error } = await supabase.from('dashboard_layouts').select('*').eq('tenant_id', tn.id)
+    if (error) { setNote(failNote(t, error)); return }
+    const m: Record<string, string[]> = {}; for (const r of data ?? []) m[r.role] = r.widgets; setLayouts(m)
+  }, [tn.id, t])
+  useEffect(() => { void load() }, [load])
   async function toggle(role: string, w: string, on: boolean) {
     const cur = layouts[role] ?? layoutFor(role)
     const next = on ? [...cur, w] : cur.filter((x) => x !== w)
-    setLayouts({ ...layouts, [role]: next })
-    await supabase.from('dashboard_layouts').upsert({ tenant_id: tn.id, role, widgets: next })
+    setLayouts({ ...layouts, [role]: next }); setNote(null)
+    const r = await supabase.from('dashboard_layouts').upsert({ tenant_id: tn.id, role, widgets: next }).select('role')
+    const bad = refused(r)
+    // not saved: show the ticks as the database has them
+    if (bad) { setNote(failNote(t, bad)); await load() }
   }
   return (
     <section className="card">
       <p className="muted">{t('Choose what each role sees on its dashboard. A widget never shows data the role is not allowed to read.')}</p>
+      <Msg note={note} />
       <div className="table-wrap"><table className="list matrix">
-        <thead><tr><th>{t('Widget')}</th>{s.roles.map((r) => <th key={r.key}>{lang === 'ar' ? r.name_ar : r.name_en}</th>)}</tr></thead>
+        <thead><tr><th>{t('Widget')}</th>{s.roles.map((r) => <th key={r.key}>{rn(r.name_en, r.name_ar)}</th>)}</tr></thead>
         <tbody>{WIDGETS.map((w) => (
           <tr key={w.id}><td>{t(w.label)}</td>{s.roles.map((r) => (
             <td key={r.key}><input id={`dw-${r.key}-${w.id}`} type="checkbox" aria-label={`${w.label} · ${r.name_en}`}
@@ -296,51 +539,109 @@ function Kitchen() {
   const s = useSession()
   const tn = s.tenant!
   const branch = s.branch!
+  const confirm = useConfirm()
   const [stations, setStations] = useState<Station[]>([])
   const [cats, setCats] = useState<Category[]>([])
   const [name, setName] = useState('')
-  const [msg, setMsg] = useState<string | null>(null)
+  const [note, setNote] = useState<Note | null>(null)
+  const [routeNote, setRouteNote] = useState<Note | null>(null)
+  const [busy, setBusy] = useState(false)
   const load = useCallback(async () => {
     const [st, c] = await Promise.all([
       supabase.from('kitchen_stations').select('*').eq('branch_id', branch.id).order('sort'),
       supabase.from('categories').select('*').eq('tenant_id', tn.id).order('sort'),
     ])
-    setStations((st.data ?? []) as Station[]); setCats((c.data ?? []) as Category[])
-  }, [branch.id, tn.id])
+    if (st.error) setNote(failNote(t, st.error)); else setStations((st.data ?? []) as Station[])
+    if (c.error) setRouteNote(failNote(t, c.error)); else setCats((c.data ?? []) as Category[])
+  }, [branch.id, tn.id, t])
   useEffect(() => { void load() }, [load])
-  const upd = async (id: string, patch: Partial<Station>) => {
-    if (patch.is_default) await supabase.from('kitchen_stations').update({ is_default: false }).eq('branch_id', branch.id)
-    const r = await supabase.from('kitchen_stations').update(patch).eq('id', id); setMsg(r.error?.message ?? null); await load()
+
+  const upd = async (x: Station, patch: Partial<Station>) => {
+    setNote(null)
+    // orders without a station of their own go to the default one, so it has to stay on
+    if (patch.is_active === false && x.is_default) { setNote(badNote(t('Choose another default station first.'))); return }
+    if (patch.is_default && !x.is_active) { setNote(badNote(t('Switch the station on before making it the default.'))); return }
+    const before = stations.find((z) => z.is_default && z.id !== x.id)
+    if (patch.is_default) {
+      const off = await supabase.from('kitchen_stations').update({ is_default: false }).eq('branch_id', branch.id).eq('is_default', true)
+      if (off.error) { setNote(failNote(t, off.error)); return }
+    }
+    const r = await supabase.from('kitchen_stations').update(patch).eq('id', x.id).select('id')
+    const bad = refused(r)
+    if (bad) {
+      // never leave the branch without a default station
+      if (patch.is_default && before) await supabase.from('kitchen_stations').update({ is_default: true }).eq('id', before.id)
+      setNote(failNote(t, bad))
+    }
+    await load()
+  }
+  const saveName = (x: Station, raw: string) => {
+    const v = raw.trim()
+    if (!v) { setNote(badNote(t('Enter the station name.'))); return }
+    if (v !== x.name) void upd(x, { name: v })
+  }
+  const saveIp = (x: Station, raw: string) => {
+    const v = raw.trim()
+    if (v === (x.printer_ip ?? '')) return
+    if (v && !/^\d{1,3}(\.\d{1,3}){3}$/.test(v)) { setNote(badNote(t('Enter the printer address as four numbers, for example 192.168.1.50.'))); return }
+    void upd(x, { printer_ip: v || null })
+  }
+  const saveAlert = (x: Station, raw: string) => {
+    const v = Number(raw.trim())
+    if (!Number.isInteger(v) || v < 1 || v > 240) { setNote(badNote(t('Enter the minutes as a whole number from 1 to 240.'))); return }
+    if (v !== x.alert_minutes) void upd(x, { alert_minutes: v })
   }
   async function add(e: React.FormEvent) {
     e.preventDefault()
-    const r = await supabase.from('kitchen_stations').insert({ tenant_id: tn.id, branch_id: branch.id, name: name.trim(), is_default: stations.length === 0 })
-    setMsg(r.error?.message ?? null); setName(''); await load()
+    const v = name.trim()
+    if (!v || busy) return
+    setBusy(true); setNote(null)
+    const r = await supabase.from('kitchen_stations').insert({ tenant_id: tn.id, branch_id: branch.id, name: v, is_default: !stations.some((x) => x.is_default) })
+    setBusy(false)
+    if (r.error) { setNote(failNote(t, r.error)); return }
+    setName(''); await load()
+  }
+  async function remove(x: Station) {
+    setNote(null)
+    if (x.is_default) { setNote(badNote(t('Choose another default station first.'))); return }
+    if (!(await confirm({ title: t('Delete the station {name}?', { name: x.name }), danger: true, confirmLabel: t('Yes, delete'),
+      body: t('Categories sent to this station go to the default station.') }))) return
+    const r = await supabase.from('kitchen_stations').delete().eq('id', x.id).select('id')
+    const bad = refused(r)
+    setNote(bad ? failNote(t, bad, { inUse: t('This station already has kitchen orders, so it cannot be deleted. Switch it off instead.') }) : okNote(t('Station deleted')))
+    await load()
   }
   async function route(c: Category, station: string) {
-    const r = await supabase.from('categories').update({ station_id: station || null }).eq('id', c.id); setMsg(r.error?.message ?? null); await load()
+    setRouteNote(null)
+    const r = await supabase.from('categories').update({ station_id: station || null }).eq('id', c.id).select('id')
+    const bad = refused(r)
+    if (bad) setRouteNote(failNote(t, bad))
+    await load()
   }
   return (
     <section className="stack">
       <div className="card">
         <h2>{t('Stations')} · {nameOf(branch)}</h2>
         <div className="table-wrap"><table className="list">
-          <thead><tr><th>{t('Name')}</th><th>{t('Output')}</th><th>{t('Printer IP (network)')}</th><th>{t('Paper')}</th><th>{t('Late after (min)')}</th><th>{t('Default')}</th><th>{t('Active')}</th></tr></thead>
+          <thead><tr><th>{t('Name')}</th><th>{t('Arabic name')}</th><th>{t('Output')}</th><th>{t('Printer IP (network)')}</th><th>{t('Paper')}</th><th>{t('Late after (min)')}</th><th>{t('Default')}</th><th>{t('Active')}</th><th /></tr></thead>
           <tbody>{stations.map((x) => (
             <tr key={x.id}>
-              <td><input id={`st-name-${x.id}`} defaultValue={x.name} onBlur={(e) => e.target.value.trim() && e.target.value !== x.name && void upd(x.id, { name: e.target.value.trim() })} /></td>
-              <td><select id={`st-mode-${x.id}`} value={x.mode} onChange={(e) => void upd(x.id, { mode: e.target.value as Station['mode'] })}>
+              <td><input id={`st-name-${x.id}`} defaultValue={x.name} onBlur={(e) => saveName(x, e.target.value)} /></td>
+              <td><input id={`st-ar-${x.id}`} dir="rtl" aria-label={t('Arabic name')} defaultValue={x.name_ar ?? ''}
+                onBlur={(e) => { const v = e.target.value.trim(); if (v !== (x.name_ar ?? '')) void upd(x, { name_ar: v || null }) }} /></td>
+              <td><select id={`st-mode-${x.id}`} value={x.mode} onChange={(e) => void upd(x, { mode: e.target.value as Station['mode'] })}>
                 <option value="kds">{t('Screen (KDS)')}</option><option value="printer">{t('Kitchen printer')}</option><option value="both">{t('Screen + printer')}</option></select></td>
-              <td><input id={`st-ip-${x.id}`} className="ip-in" inputMode="decimal" placeholder="192.168.1.50" defaultValue={x.printer_ip ?? ''}
-                onBlur={(e) => { const v = e.target.value.trim(); if (v !== (x.printer_ip ?? '')) void upd(x.id, { printer_ip: v || null }) }} /></td>
-              <td><select id={`st-w-${x.id}`} value={x.printer_width ?? 80} onChange={(e) => void upd(x.id, { printer_width: Number(e.target.value) })}><option value={80}>80 mm</option><option value={58}>58 mm</option></select></td>
-              <td><input id={`st-alert-${x.id}`} className="lim" inputMode="numeric" defaultValue={x.alert_minutes} onBlur={(e) => { const v = parseInt(e.target.value); if (v > 0) void upd(x.id, { alert_minutes: v }) }} /></td>
-              <td><input id={`st-def-${x.id}`} type="radio" name="default-station" checked={x.is_default} onChange={() => void upd(x.id, { is_default: true })} /></td>
-              <td><input id={`st-act-${x.id}`} type="checkbox" checked={x.is_active} onChange={(e) => void upd(x.id, { is_active: e.target.checked })} /></td>
+              <td><input id={`st-ip-${x.id}`} className="ip-in" inputMode="decimal" placeholder="192.168.1.50" defaultValue={x.printer_ip ?? ''} onBlur={(e) => saveIp(x, e.target.value)} /></td>
+              <td><select id={`st-w-${x.id}`} value={x.printer_width ?? 80} onChange={(e) => void upd(x, { printer_width: Number(e.target.value) })}><option value={80}>80 mm</option><option value={58}>58 mm</option></select></td>
+              <td><input id={`st-alert-${x.id}`} className="lim" inputMode="numeric" defaultValue={x.alert_minutes} onBlur={(e) => saveAlert(x, e.target.value)} /></td>
+              <td><input id={`st-def-${x.id}`} type="radio" name="default-station" checked={x.is_default} onChange={() => void upd(x, { is_default: true })} /></td>
+              <td><input id={`st-act-${x.id}`} type="checkbox" checked={x.is_active} onChange={(e) => void upd(x, { is_active: e.target.checked })} /></td>
+              <td><button id={`st-del-${x.id}`} type="button" className="ghost small danger" aria-label={t('Delete')} onClick={() => void remove(x)}><Trash2 size={14} /></button></td>
             </tr>))}</tbody>
         </table></div>
         <form className="row" onSubmit={add}><input id="st-new" placeholder={t('New station, e.g. Grill, Bar, Pastry')} value={name} onChange={(e) => setName(e.target.value)} />
-          <button className="primary" disabled={!name.trim()}>{t('Add')}</button></form>
+          <button className="primary" disabled={!name.trim() || busy}>{t('Add')}</button></form>
+        <Msg note={note} />
       </div>
       <div className="card">
         <h2>{t('Routing by category')}</h2>
@@ -348,58 +649,98 @@ function Kitchen() {
         <div className="table-wrap"><table className="list"><tbody>{cats.map((c) => (
           <tr key={c.id}><td>{nameOf(c)}</td><td>
             <select id={`route-${c.id}`} value={c.station_id ?? ''} onChange={(e) => void route(c, e.target.value)}>
-              <option value="">{t('Default station')}</option>{stations.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              <option value="">{t('Default station')}</option>{stations.map((x) => <option key={x.id} value={x.id}>{nameOf(x)}</option>)}
             </select></td></tr>))}</tbody></table></div>
+        <Msg note={routeNote} />
       </div>
       <BranchHub />
-      {msg && <p className="error">{msg}</p>}
+      {confirm.element}
     </section>
   )
 }
+
+interface HubRow { id: string; name: string; last_seen_at: string | null; version: string | null; is_active: boolean }
 
 /** Creates the token a Branch Hub uses; shows it once with the command to start the hub. */
 function BranchHub() {
   const { t } = useT()
   const s = useSession()
-  const [hubs, setHubs] = useState<Array<{ id: string; name: string; last_seen_at: string | null; version: string | null; is_active: boolean }>>([])
+  const confirm = useConfirm()
+  const branchId = s.branch!.id
+  const [hubs, setHubs] = useState<HubRow[]>([])
   const [name, setName] = useState('Counter PC')
   const [token, setToken] = useState<string | null>(null)
-  const [err, setErr] = useState<string | null>(null)
+  const [copied, setCopied] = useState<boolean | null>(null)
+  const [note, setNote] = useState<Note | null>(null)
+  const [busy, setBusy] = useState(false)
   const load = useCallback(async () => {
-    const { data } = await supabase.from('hubs').select('id, name, last_seen_at, version, is_active').eq('branch_id', s.branch!.id).order('created_at')
-    setHubs((data ?? []) as typeof hubs)
-  }, [s.branch])
+    const { data, error } = await supabase.from('hubs').select('id, name, last_seen_at, version, is_active').eq('branch_id', branchId).order('created_at')
+    if (error) setNote(failNote(t, error)); else setHubs((data ?? []) as HubRow[])
+  }, [branchId, t])
   useEffect(() => { void load() }, [load])
-  const online = (h: { last_seen_at: string | null }) => h.last_seen_at && Date.now() - Date.parse(h.last_seen_at) < 3 * 60_000
+  const online = (h: HubRow) => h.last_seen_at && Date.now() - Date.parse(h.last_seen_at) < 3 * 60_000
   const cmd = token ? `SUPABASE_URL=${supabaseUrl} SUPABASE_ANON_KEY=<publishable key> HUB_TOKEN=${token} npx z-trust-hub` : ''
+
+  async function create(e: React.FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    setBusy(true); setNote(null); setCopied(null)
+    try { setToken(await rpc<string>('create_hub', { p_branch: branchId, p_name: name.trim() })); await load() }
+    catch (x) { setNote(failNote(t, x)) } finally { setBusy(false) }
+  }
+  async function patch(h: HubRow, values: Partial<HubRow>) {
+    setNote(null)
+    const r = await supabase.from('hubs').update(values).eq('id', h.id).select('id')
+    const bad = refused(r)
+    if (bad) setNote(failNote(t, bad))
+    await load()
+  }
+  async function setActive(h: HubRow, on: boolean) {
+    // a hub cannot be deleted; switching it off makes its token useless
+    if (!on && !(await confirm({ title: t('Switch off the hub {name}?', { name: h.name }), danger: true, confirmLabel: t('Switch off'),
+      body: t('Its token stops working: devices in the branch no longer sync through this hub until you switch it on again.') }))) return
+    await patch(h, { is_active: on })
+  }
   return (
     <div className="card">
       <h2>{t('Branch hub (works without internet)')}</h2>
       <p className="muted small">{t('Install the hub on one always-on device in this branch (PC, mini-PC or Raspberry Pi). POS devices, kitchen screens and network printers on the same Wi-Fi keep exchanging orders when the internet is down, and the hub syncs everything to the cloud when it returns.')}</p>
       {hubs.length > 0 && <ul className="plain">{hubs.map((h) => (
-        <li key={h.id} className="row between"><span><b>{h.name}</b> <span className="muted small">{h.version ? `v${h.version}` : ''}</span></span>
-          <span className={`pill ${online(h) ? '' : 'warn'}`}>{online(h) ? t('Online') : h.last_seen_at ? `${t('Last seen')} ${new Date(h.last_seen_at).toLocaleString()}` : t('Not started yet')}</span></li>))}</ul>}
+        <li key={h.id} className="row between wrap">
+          <span className="row"><input id={`hub-name-${h.id}`} aria-label={t('Name')} defaultValue={h.name}
+            onBlur={(e) => { const v = e.target.value.trim(); if (!v) setNote(badNote(t('Enter the hub name.'))); else if (v !== h.name) void patch(h, { name: v }) }} />
+            <span className="muted small">{h.version ? `v${h.version}` : ''}</span></span>
+          <span className="row">
+            <span className={`pill ${h.is_active && online(h) ? '' : 'warn'}`}>{!h.is_active ? t('Switched off') : online(h) ? t('Online') : h.last_seen_at ? `${t('Last seen')} ${new Date(h.last_seen_at).toLocaleString()}` : t('Not started yet')}</span>
+            <button type="button" id={`hub-act-${h.id}`} className={`ghost small ${h.is_active ? 'danger' : ''}`} onClick={() => void setActive(h, !h.is_active)}>{h.is_active ? t('Switch off') : t('Switch on')}</button>
+          </span>
+        </li>))}</ul>}
       {token ? (
         <div className="amber-note stack">
           <b>{t('Copy this token now. It is shown only once.')}</b>
           <code className="token">{token}</code>
           <span className="small">{t('Start the hub with:')}</span><code className="token">{cmd}</code>
           <span className="small">{t('Then open the address it prints on every POS and kitchen tablet, and enter the pairing code it shows once on each device.')}</span>
-          <button onClick={() => { navigator.clipboard?.writeText(token).catch(() => undefined) }}>{t('Copy token')}</button>
+          <div className="row wrap">
+            <button type="button" onClick={async () => setCopied(await copyText(token))}>{t('Copy token')}</button>
+            <button type="button" className="ghost" onClick={() => { setToken(null); setCopied(null) }}>{t('I have saved it')}</button>
+            {copied != null && <span className="small" role="status">{copied ? t('Copied') : t('Could not copy. Select the text and copy it yourself.')}</span>}
+          </div>
         </div>
       ) : (
-        <form className="row" onSubmit={async (e) => { e.preventDefault(); setErr(null); try { setToken(await rpc<string>('create_hub', { p_branch: s.branch!.id, p_name: name })); await load() } catch (x) { setErr((x as Error).message) } }}>
-          <input id="hub-name" value={name} onChange={(e) => setName(e.target.value)} />
-          <button className="primary">{t('Create hub token')}</button>
+        <form className="row" onSubmit={create}>
+          <input id="hub-name" aria-label={t('Name')} value={name} onChange={(e) => setName(e.target.value)} />
+          <button className="primary" disabled={busy}>{t('Create hub token')}</button>
         </form>
       )}
-      {err && <p className="error">{err}</p>}
+      <Msg note={note} />
+      {confirm.element}
     </div>
   )
 }
 
 function Business() {
-  const { t } = useT()
+  const { t, lang } = useT()
   const s = useSession()
   const tn = s.tenant!
   const st = tn.settings ?? {}
@@ -409,10 +750,11 @@ function Business() {
     receipt_cr: st.receipt_cr ?? '', receipt_website: st.receipt_website ?? '', receipt_header: st.receipt_header ?? '',
     receipt_terms: st.receipt_terms ?? '', receipt_footer: st.receipt_footer ?? '',
     logo_show: st.logo_show ?? true, logo_size: st.logo_size ?? 's', receipt_font: st.receipt_font ?? 'plex-mono', receipt_font_size: st.receipt_font_size ?? 'm',
-    receipt_langs: st.receipt_langs ?? 'both',
+    receipt_langs: st.receipt_langs ?? (tn.default_language === 'ar' ? 'both' : 'ui'),
   })
   const [logo, setLogo] = useState({ url: tn.logo_url, mono: st.logo_mono_url ?? null as string | null })
   const [logoBusy, setLogoBusy] = useState(false)
+  const confirm = useConfirm()
   async function uploadLogo(file: File) {
     setLogoBusy(true); setMsg(null)
     try {
@@ -427,19 +769,37 @@ function Business() {
       const next = { url: await up('logo', color), mono: await up('logo-mono', mono) }
       const { error } = await supabase.from('tenants').update({ logo_url: next.url, settings: { ...st, ...r, logo_mono_url: next.mono } }).eq('id', tn.id)
       if (error) throw error
-      setLogo(next); setMsg(t('Logo saved')); await s.reload()
-    } catch (x) { setMsg(t((x as Error).message)) } finally { setLogoBusy(false) }
+      setLogo(next); setMsg(okNote(t('Logo saved'))); await s.reload()
+    } catch (x) { setMsg(failNote(t, x)) } finally { setLogoBusy(false) }
   }
   async function removeLogo() {
-    const { error } = await supabase.from('tenants').update({ logo_url: null, settings: { ...st, ...r, logo_mono_url: null } }).eq('id', tn.id)
-    if (!error) { setLogo({ url: null, mono: null }); await s.reload() }
-    setMsg(error ? error.message : t('Logo removed'))
+    if (!(await confirm({ title: t('Remove the logo?'), body: t('Receipts and invoices print without a logo until you upload one again.'), confirmLabel: t('Remove'), danger: true }))) return
+    setMsg(null)
+    const res = await supabase.from('tenants').update({ logo_url: null, settings: { ...st, ...r, logo_mono_url: null } }).eq('id', tn.id).select('id')
+    const bad = refused(res)
+    if (!bad) { setLogo({ url: null, mono: null }); await s.reload() }
+    setMsg(bad ? failNote(t, bad) : okNote(t('Logo removed')))
   }
-  const [msg, setMsg] = useState<string | null>(null)
+  const [tax, setTax] = useState({ rate: String(tn.vat_rate), label: st.tax_label ?? 'VAT', incl: tn.prices_include_tax })
+  const [taxMsg, setTaxMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  async function saveTax() {
+    const rate = Number(tax.rate.replace(',', '.'))
+    if (!tax.rate.trim() || !Number.isFinite(rate) || rate < 0 || rate > 100) { setTaxMsg({ ok: false, text: t('Enter a tax rate between 0 and 100.') }); return }
+    const { error } = await supabase.from('tenants').update({ vat_rate: rate, prices_include_tax: tax.incl, settings: { ...st, ...r, tax_label: tax.label.trim() || 'VAT' } }).eq('id', tn.id)
+    setTaxMsg(error ? { ok: false, text: t(friendly(error.message)) } : { ok: true, text: t('Saved') }); if (!error) await s.reload()
+  }
+  // one message for the logo and the Save button: they share the receipt card
+  const [msg, setMsg] = useState<Note | null>(null)
+  const [saving, setSaving] = useState(false)
   async function save() {
-    const { error } = await supabase.from('tenants').update({ name: f.name, name_ar: f.name_ar || null, tax_number: f.tax_number || null, brand_color: f.brand_color,
-      settings: { ...st, ...r } }).eq('id', tn.id)
-    setMsg(error ? error.message : t('Saved')); if (!error) await s.reload()
+    if (saving) return
+    const name = f.name.trim()
+    if (!name) { setMsg(badNote(t('Enter the business name.'))); return }
+    setSaving(true); setMsg(null)
+    const res = await supabase.from('tenants').update({ name, name_ar: f.name_ar.trim() || null, tax_number: f.tax_number.trim() || null, brand_color: f.brand_color,
+      settings: { ...st, ...r } }).eq('id', tn.id).select('id')
+    const bad = refused(res)
+    setSaving(false); setMsg(bad ? failNote(t, bad) : okNote(t('Saved'))); if (!bad) await s.reload()
   }
   const preview: ReceiptData = { number: 'B01-INV-000123', doc_type: 'invoice', created_at: new Date().toISOString(), lines: [{ name: 'Spanish Latte', qty: 2, line_total: 3500 }],
     subtotal: 3500, tax_total: 0, total: 3500, discount_total: 0, payments: [{ tender: 'cash', amount: 3500 }] }
@@ -449,10 +809,18 @@ function Business() {
         <h2 className="span2">{t('Business')}</h2>
         <label className="field"><span>{t('Business name (English)')}</span><input id="b-name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
         <label className="field"><span>{t('Business name (Arabic)')}</span><input id="b-name-ar" dir="rtl" value={f.name_ar} onChange={(e) => setF({ ...f, name_ar: e.target.value })} /></label>
-        <label className="field"><span>{t('VAT / tax number (optional)')}</span><input id="b-tax" value={f.tax_number} onChange={(e) => setF({ ...f, tax_number: e.target.value })} /></label>
+        <label className="field"><span>{t('Tax number (optional)')}</span><input id="b-tax" value={f.tax_number} onChange={(e) => setF({ ...f, tax_number: e.target.value })} /></label>
         <label className="field"><span>{t('Brand colour')}</span><input id="b-color" type="color" value={f.brand_color} onChange={(e) => setF({ ...f, brand_color: e.target.value })} /></label>
         <label className="check span2"><input id="b-images" type="checkbox" checked={r.pos_show_images} onChange={(e) => setR({ ...r, pos_show_images: e.target.checked })} />{t('Show product photos on the POS (items without a photo show their initial)')}</label>
-        <p className="muted span2">{t('Country')}: {tn.country_code} · {tn.currency} · {t('VAT')} {tn.vat_rate}% · {tn.prices_include_tax ? t('Prices include VAT') : t('VAT added at checkout')}</p>
+        <p className="muted span2">{t('Country')}: {countryName(tn.country_code, lang)} · {currencyName(tn.currency, lang)}</p>
+      </div>
+      <div className="card grid2" id="tax-card">
+        <h2 className="span2">{t('Sales tax')}</h2>
+        <label className="field"><span>{t('Tax rate %')}</span><input id="b-tax-rate" inputMode="decimal" value={tax.rate} onChange={(e) => setTax({ ...tax, rate: e.target.value })} /></label>
+        <label className="field"><span>{t('What the tax is called')}</span><input id="b-tax-label" value={tax.label} maxLength={20} onChange={(e) => setTax({ ...tax, label: e.target.value })} placeholder="VAT · GST · IVA" /></label>
+        <label className="check span2"><input id="b-tax-incl" type="checkbox" checked={tax.incl} onChange={(e) => setTax({ ...tax, incl: e.target.checked })} />{t('Prices already include the tax')}</label>
+        <p className="muted small span2">{t('A new rate applies to sales from now on. Items with their own rate keep it.')} {t('Use 0 if you do not charge a sales tax.')}</p>
+        <div className="row end span2">{taxMsg && <span className={taxMsg.ok ? 'muted' : 'error'} role="status">{taxMsg.text}</span>}<button className="primary" id="b-tax-save" onClick={() => void saveTax()}>{t('Save tax settings')}</button></div>
       </div>
       <div className="receipt-settings">
         <div className="card grid2">
@@ -483,16 +851,17 @@ function Business() {
             {RECEIPT_FONTS.map((f) => <option key={f.key} value={f.key} style={{ fontFamily: f.stack }}>{f.label}</option>)}</select></label>
           <label className="field"><span>{t('Text size')}</span><select id="r-font-size" value={r.receipt_font_size} onChange={(e) => setR({ ...r, receipt_font_size: e.target.value as 's' | 'm' | 'l' })}>
             <option value="s">{t('Small')}</option><option value="m">{t('Medium')}</option><option value="l">{t('Large')}</option></select></label>
-          <label className="field"><span>{t('Receipt languages')}</span><select id="r-langs" value={r.receipt_langs} onChange={(e) => setR({ ...r, receipt_langs: e.target.value as 'both' | 'en' | 'ar' })}>
-            <option value="both">{t('English and Arabic')}</option><option value="en">English</option><option value="ar">العربية</option></select></label>
+          <label className="field"><span>{t('Receipt languages')}</span><select id="r-langs" value={r.receipt_langs} onChange={(e) => setR({ ...r, receipt_langs: e.target.value as 'both' | 'en' | 'ar' | 'ui' })}>
+            <option value="ui">{t('Same as the app language')}</option><option value="both">{t('English and Arabic')}</option><option value="en">English</option><option value="ar">العربية</option></select></label>
           <label className="field span2"><span>{t('Closing message')}</span><input id="r-footer" value={r.receipt_footer} onChange={(e) => setR({ ...r, receipt_footer: e.target.value })} placeholder="شكراً لزيارتكم · Thank you" /></label>
-          <div className="row end span2">{msg && <span className="muted">{msg}</span>}<button className="primary" onClick={save}>{t('Save')}</button></div>
+          <div className="row end span2">{msg && <span className={msg.ok ? 'muted' : 'error'} role="status">{msg.text}</span>}<button className="primary" disabled={saving} onClick={() => void save()}>{t('Save')}</button></div>
         </div>
         <div className="card receipt-live"><h2>{t('Preview')}</h2><div className="receipt-preview"><Receipt data={preview} tenant={{ ...tn, name: f.name, name_ar: f.name_ar || null, tax_number: f.tax_number || null, logo_url: logo.url, settings: { ...st, ...r, logo_mono_url: logo.mono ?? undefined } }} branch={s.branch} /></div></div>
       </div>
       <ModuleSettings />
       {(s.role === 'owner' || s.can('settings.manage')) && <RulesSettings />}
       {(s.role === 'owner' || s.can('settings.manage')) && <ZonesAndChecklists />}
+      {confirm.element}
     </section>
   )
 }
@@ -503,22 +872,72 @@ function Delivery() {
   const s = useSession()
   const tn = s.tenant!
   const d = tn.currency_decimals
+  const branchId = s.branch!.id
+  const confirm = useConfirm()
   const [rows, setRows] = useState<DeliveryChannel[]>([])
   const [f, setF] = useState({ platform: 'keeta', display_name: 'Keeta', commission_pct: '18', store_ref: '' })
   const [token, setToken] = useState<{ id: string; token: string } | null>(null)
+  const [copied, setCopied] = useState<boolean | null>(null)
   const [settle, setSettle] = useState<DeliveryChannel | null>(null)
-  const [msg, setMsg] = useState<string | null>(null)
+  const [renaming, setRenaming] = useState<DeliveryChannel | null>(null)
+  const [note, setNote] = useState<Note | null>(null)
+  const [busy, setBusy] = useState(false)
   const load = useCallback(async () => {
-    const { data } = await supabase.from('delivery_channels').select('*').eq('branch_id', s.branch!.id).order('display_name'); setRows((data ?? []) as DeliveryChannel[])
-  }, [s.branch])
+    const { data, error } = await supabase.from('delivery_channels').select('*').eq('branch_id', branchId).order('display_name')
+    if (error) setNote(failNote(t, error)); else setRows((data ?? []) as DeliveryChannel[])
+  }, [branchId, t])
   useEffect(() => { void load() }, [load])
+  /** a commission between 0 and 100, or NaN */
+  const pct = (raw: string) => { const v = Number(raw.trim().replace(',', '.')); return raw.trim() !== '' && Number.isFinite(v) && v >= 0 && v <= 100 ? v : NaN }
+
   async function add(e: React.FormEvent) {
-    e.preventDefault(); setMsg(null)
-    const r = await supabase.from('delivery_channels').insert({ tenant_id: tn.id, branch_id: s.branch!.id, platform: f.platform, display_name: f.display_name.trim(),
-      commission_pct: Number(f.commission_pct) || 0, store_ref: f.store_ref.trim() || null })
-    setMsg(r.error ? r.error.message : null); await load()
+    e.preventDefault()
+    if (busy) return
+    const name = f.display_name.trim(), com = pct(f.commission_pct.trim() || '0')
+    if (!name) { setNote(badNote(t('Enter the platform name.'))); return }
+    if (Number.isNaN(com)) { setNote(badNote(t('Enter a commission between 0 and 100.'))); return }
+    setBusy(true); setNote(null)
+    const r = await supabase.from('delivery_channels').insert({ tenant_id: tn.id, branch_id: branchId, platform: f.platform, display_name: name,
+      commission_pct: com, store_ref: f.store_ref.trim() || null })
+    setBusy(false)
+    if (r.error) { setNote(failNote(t, r.error, { duplicate: t('This platform is already added for this branch.') })); return }
+    await load()
   }
-  const upd = async (id: string, patch: Partial<DeliveryChannel>) => { const r = await supabase.from('delivery_channels').update(patch).eq('id', id); setMsg(r.error?.message ?? null); await load() }
+  const upd = async (c: DeliveryChannel, patch: Partial<DeliveryChannel>) => {
+    setNote(null)
+    const r = await supabase.from('delivery_channels').update(patch).eq('id', c.id).select('id')
+    const bad = refused(r)
+    if (bad) setNote(failNote(t, bad))
+    await load()
+  }
+  const saveCommission = (c: DeliveryChannel, raw: string) => {
+    const v = pct(raw)
+    if (Number.isNaN(v)) { setNote(badNote(t('Enter a commission between 0 and 100.'))); return }
+    if (v !== Number(c.commission_pct)) void upd(c, { commission_pct: v })
+  }
+  const savePrep = (c: DeliveryChannel, raw: string) => {
+    const v = Number(raw.trim())
+    if (!Number.isInteger(v) || v < 1 || v > 240) { setNote(badNote(t('Enter the minutes as a whole number from 1 to 240.'))); return }
+    if (v !== c.prep_minutes) void upd(c, { prep_minutes: v })
+  }
+  async function rotate(c: DeliveryChannel) {
+    // the first token connects; a new one cuts off whoever uses the old one
+    if (c.webhook_token_hash && !(await confirm({ title: t('Create a new token for {name}?', { name: c.display_name }), danger: true,
+      body: t('The current token stops working at once. Orders arrive again when the platform has the new one.') }))) return
+    setNote(null); setCopied(null)
+    try { setToken({ id: c.id, token: await rpc<string>('rotate_channel_token', { p_channel: c.id }) }); await load() }
+    catch (x) { setNote(failNote(t, x)) }
+  }
+  async function remove(c: DeliveryChannel) {
+    if (!(await confirm({ title: t('Delete {name}?', { name: c.display_name }), danger: true, confirmLabel: t('Yes, delete'),
+      body: t('Its webhook token stops working. A platform that already has orders cannot be deleted, only switched off.') }))) return
+    setNote(null)
+    const r = await supabase.from('delivery_channels').delete().eq('id', c.id).select('id')
+    const bad = refused(r)
+    if (bad) setNote(failNote(t, bad, { inUse: t('This platform already has orders or payouts, so it cannot be deleted. Switch it off instead.') }))
+    else { if (token?.id === c.id) setToken(null); setNote(okNote(t('Platform deleted'))) }
+    await load()
+  }
   const endpoint = `${supabaseUrl}/functions/v1/delivery-webhook`
   return (
     <section className="stack">
@@ -530,13 +949,17 @@ function Delivery() {
             <thead><tr><th>{t('Platform')}</th><th>{t('Store ID on platform')}</th><th className="num">{t('Commission %')}</th><th className="num">{t('Prep minutes')}</th><th>{t('Webhook')}</th><th>{t('Active')}</th><th /></tr></thead>
             <tbody>{rows.map((c) => (
               <tr key={c.id}><td><span className={`plat plat-${c.platform}`}>{c.display_name}</span></td>
-                <td><input id={`dc-ref-${c.id}`} className="ip-in" defaultValue={c.store_ref ?? ''} onBlur={(e) => e.target.value !== (c.store_ref ?? '') && void upd(c.id, { store_ref: e.target.value || null })} /></td>
-                <td className="num"><input id={`dc-com-${c.id}`} className="lim" inputMode="decimal" defaultValue={c.commission_pct} onBlur={(e) => void upd(c.id, { commission_pct: Number(e.target.value) || 0 })} /></td>
-                <td className="num"><input id={`dc-prep-${c.id}`} className="lim" inputMode="numeric" defaultValue={c.prep_minutes} onBlur={(e) => void upd(c.id, { prep_minutes: Number(e.target.value) || 15 })} /></td>
+                <td><input id={`dc-ref-${c.id}`} className="ip-in" defaultValue={c.store_ref ?? ''} onBlur={(e) => { const v = e.target.value.trim(); if (v !== (c.store_ref ?? '')) void upd(c, { store_ref: v || null }) }} /></td>
+                <td className="num"><input id={`dc-com-${c.id}`} className="lim" inputMode="decimal" defaultValue={c.commission_pct} onBlur={(e) => saveCommission(c, e.target.value)} /></td>
+                <td className="num"><input id={`dc-prep-${c.id}`} className="lim" inputMode="numeric" defaultValue={c.prep_minutes} onBlur={(e) => savePrep(c, e.target.value)} /></td>
                 <td>{c.webhook_token_hash ? <span className="pill">{t('Connected')}</span> : <span className="pill warn">{t('Manual entry')}</span>}
-                  <button className="ghost small" onClick={async () => setToken({ id: c.id, token: await rpc<string>('rotate_channel_token', { p_channel: c.id }) })}>{c.webhook_token_hash ? t('New token') : t('Connect webhook')}</button></td>
-                <td><input id={`dc-act-${c.id}`} type="checkbox" checked={c.is_active} onChange={(e) => void upd(c.id, { is_active: e.target.checked })} /></td>
-                <td>{s.can('payments.receive') && <button className="small" onClick={() => setSettle(c)}>{t('Record payout')}</button>}</td></tr>))}</tbody>
+                  <button className="ghost small" onClick={() => void rotate(c)}>{c.webhook_token_hash ? t('New token') : t('Connect webhook')}</button></td>
+                <td><input id={`dc-act-${c.id}`} type="checkbox" checked={c.is_active} onChange={(e) => void upd(c, { is_active: e.target.checked })} /></td>
+                <td><div className="row end nowrap">
+                  {s.can('payments.receive') && <button className="small" onClick={() => setSettle(c)}>{t('Record payout')}</button>}
+                  <button id={`dc-edit-${c.id}`} className="ghost small" aria-label={t('Rename')} onClick={() => { setNote(null); setRenaming(c) }}><Pencil size={14} /></button>
+                  <button id={`dc-del-${c.id}`} className="ghost small danger" aria-label={t('Delete')} onClick={() => void remove(c)}><Trash2 size={14} /></button>
+                </div></td></tr>))}</tbody>
           </table></div>)}
         {token && (
           <div className="amber-note stack">
@@ -544,17 +967,24 @@ function Delivery() {
             <span className="small">{t('Webhook URL')}</span><code className="token">{endpoint}?platform={rows.find((x) => x.id === token.id)?.platform}</code>
             <span className="small">{t('Header')}: <code>x-channel-token</code></span><code className="token">{token.token}</code>
             <span className="small">{t('Give both to the platform (or your integration partner). New orders then appear on the POS sales list and the kitchen screen automatically.')}</span>
+            <div className="row wrap">
+              <button type="button" onClick={async () => setCopied(await copyText(token.token))}>{t('Copy token')}</button>
+              <button type="button" className="ghost" onClick={() => { setToken(null); setCopied(null) }}>{t('I have saved it')}</button>
+              {copied != null && <span className="small" role="status">{copied ? t('Copied') : t('Could not copy. Select the text and copy it yourself.')}</span>}
+            </div>
           </div>)}
         <form className="row wrap" onSubmit={add}>
-          <select id="dc-platform" value={f.platform} onChange={(e) => { const p = PLATFORMS.find((x) => x.id === e.target.value)!; setF({ ...f, platform: p.id, display_name: p.name }) }}>
+          <select id="dc-platform" aria-label={t('Platform')} value={f.platform} onChange={(e) => { const p = PLATFORMS.find((x) => x.id === e.target.value)!; setF({ ...f, platform: p.id, display_name: p.name }) }}>
             {PLATFORMS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-          <input id="dc-name" value={f.display_name} onChange={(e) => setF({ ...f, display_name: e.target.value })} />
+          <input id="dc-name" aria-label={t('Name')} value={f.display_name} onChange={(e) => setF({ ...f, display_name: e.target.value })} />
           <input id="dc-commission" className="lim" inputMode="decimal" value={f.commission_pct} onChange={(e) => setF({ ...f, commission_pct: e.target.value })} aria-label={t('Commission %')} />
-          <button className="primary">{t('Add platform')}</button>
+          <button className="primary" disabled={busy}>{t('Add platform')}</button>
         </form>
-        {msg && <p className="error">{msg}</p>}
+        <Msg note={note} />
       </div>
       {settle && <SettleForm channel={settle} decimals={d} onClose={() => setSettle(null)} />}
+      {renaming && <RenameChannel channel={renaming} onClose={() => setRenaming(null)} onSaved={async () => { setRenaming(null); await load() }} />}
+      {confirm.element}
     </section>
   )
 }
@@ -565,27 +995,64 @@ const PLATFORMS = [
   { id: 'toyou', name: 'ToYou' }, { id: 'other', name: 'Other' },
 ]
 
+/** The name of a platform as it shows on the POS and in reports. */
+function RenameChannel({ channel, onClose, onSaved }: { channel: DeliveryChannel; onClose: () => void; onSaved: () => void }) {
+  const { t } = useT()
+  const [name, setName] = useState(channel.display_name)
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<Note | null>(null)
+  async function save(e: React.FormEvent) {
+    e.preventDefault()
+    const v = name.trim()
+    if (!v || busy) return
+    setBusy(true); setNote(null)
+    const r = await supabase.from('delivery_channels').update({ display_name: v }).eq('id', channel.id).select('id')
+    const bad = refused(r)
+    if (bad) { setBusy(false); setNote(failNote(t, bad)); return }
+    onSaved()
+  }
+  return (
+    <Modal title={t('Rename {name}', { name: channel.display_name })} onClose={onClose}>
+      <form className="stack" onSubmit={save}>
+        <label className="field"><span>{t('Name')}</span><input id="dce-name" required value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <Msg note={note} />
+        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button id="dce-save" className="primary" disabled={busy || !name.trim()}>{t('Save')}</button></div>
+      </form>
+    </Modal>
+  )
+}
+
 function SettleForm({ channel, decimals, onClose }: { channel: DeliveryChannel; decimals: number; onClose: () => void }) {
   const { t } = useT()
   const [f, setF] = useState({ gross: '', commission: '', reference: '' })
-  const [err, setErr] = useState<string | null>(null)
+  const [note, setNote] = useState<Note | null>(null)
+  const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
-  const g = toMinor(f.gross || '0', decimals), c = f.commission ? toMinor(f.commission, decimals) : Math.round(g * Number(channel.commission_pct) / 100)
+  const g = toMinor(f.gross || '0', decimals)
+  const usual = Number.isFinite(g) ? Math.round(g * Number(channel.commission_pct) / 100) : 0
+  const c = f.commission.trim() ? toMinor(f.commission, decimals) : usual
+  const valid = Number.isFinite(g) && g > 0 && Number.isFinite(c) && c >= 0
   async function save(e: React.FormEvent) {
-    e.preventDefault(); setErr(null)
-    try { await rpc('record_platform_settlement', { p: { channel_id: channel.id, gross: g, commission: c, reference: f.reference } }); setDone(true) } catch (x) { setErr((x as Error).message) }
+    e.preventDefault()
+    if (busy) return
+    if (!valid) { setNote(badNote(t('Enter a valid amount'))); return }
+    if (c > g) { setNote(badNote(t('Commission and fees cannot be more than the gross sales.'))); return }
+    setBusy(true); setNote(null)
+    try { await rpc('record_platform_settlement', { p: { channel_id: channel.id, gross: g, commission: c, reference: f.reference.trim() } }); setDone(true) }
+    catch (x) { const p = parseError(x); setNote(p.kind === 'message' ? failNote(t, /check the amounts/.test(p.message) ? 'Enter a valid amount' : x) : badNote(t('You are not allowed to record payouts.'))) }
+    finally { setBusy(false) }
   }
   return (
     <Modal title={`${t('Record payout')} · ${channel.display_name}`} onClose={onClose}>
       {done ? <div className="stack"><p className="success">{t('Payout recorded: bank, commission and platform receivable posted to the ledger.')}</p><button className="primary" onClick={onClose}>{t('Close')}</button></div> : (
         <form className="stack" onSubmit={save}>
           <label className="field"><span>{t('Gross sales in the statement')}</span><input id="st-gross" inputMode="decimal" required value={f.gross} onChange={(e) => setF({ ...f, gross: e.target.value })} /></label>
-          <label className="field"><span>{t('Commission and fees')} ({channel.commission_pct}% = {num(Math.round(g * Number(channel.commission_pct) / 100), decimals)})</span>
-            <input id="st-comm" inputMode="decimal" value={f.commission} placeholder={num(Math.round(g * Number(channel.commission_pct) / 100), decimals)} onChange={(e) => setF({ ...f, commission: e.target.value })} /></label>
-          <p className="muted">{t('Net to bank')}: <b>{num(g - c, decimals)}</b></p>
+          <label className="field"><span>{t('Commission and fees')} ({channel.commission_pct}% = {num(usual, decimals)})</span>
+            <input id="st-comm" inputMode="decimal" value={f.commission} placeholder={num(usual, decimals)} onChange={(e) => setF({ ...f, commission: e.target.value })} /></label>
+          <p className="muted">{t('Net to bank')}: <b>{valid ? num(g - c, decimals) : '—'}</b></p>
           <label className="field"><span>{t('Statement / transfer reference')}</span><input id="st-ref" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></label>
-          {err && <p className="error">{err}</p>}
-          <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary" disabled={!g}>{t('Save')}</button></div>
+          <Msg note={note} />
+          <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary" disabled={busy || !f.gross.trim()}>{t('Save')}</button></div>
         </form>)}
     </Modal>
   )
@@ -595,19 +1062,27 @@ function Device() {
   const { t } = useT()
   const s = useSession()
   const [pin, setPin] = useState('')
-  const [msg, setMsg] = useState<string | null>(null)
+  const [note, setNote] = useState<Note | null>(null)
+  const [busy, setBusy] = useState(false)
   const [paper, setPaper] = useState(() => { try { return localStorage.getItem('zt.paper') || '80' } catch { return '80' } })
+  async function savePin(e: React.FormEvent) {
+    e.preventDefault()
+    if (busy || pin.length < 4) return
+    setBusy(true); setNote(null)
+    try { await rpc('set_my_pin', { p_tenant: s.tenant!.id, p_pin: pin }); setNote(okNote(t('PIN updated'))); setPin('') }
+    catch (x) { setNote(failNote(t, x)) } finally { setBusy(false) }
+  }
   return (
     <section className="card grid2">
-      <form className="stack" onSubmit={async (e) => { e.preventDefault(); try { await rpc('set_my_pin', { p_tenant: s.tenant!.id, p_pin: pin }); setMsg(t('PIN updated')); setPin('') } catch (x) { setMsg((x as Error).message) } }}>
-        <label className="field"><span>{t('My approval PIN (4–6 digits)')}</span><input id="my-pin" type="password" inputMode="numeric" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} /></label>
-        <button className="primary" disabled={pin.length < 4}>{t('Save PIN')}</button>
+      <form className="stack" onSubmit={savePin}>
+        <label className="field"><span>{t('My approval PIN (4–6 digits)')}</span><input id="my-pin" type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} /></label>
+        <button className="primary" disabled={pin.length < 4 || busy}>{t('Save PIN')}</button>
+        <Msg note={note} />
       </form>
       <HubPairing />
       <label className="field"><span>{t('Receipt paper width')}</span>
         <select id="paper" value={paper} onChange={(e) => { setPaper(e.target.value); try { localStorage.setItem('zt.paper', e.target.value) } catch { /* ignore */ } }}>
           <option value="80">80 mm</option><option value="58">58 mm</option><option value="a4">A4</option></select></label>
-      {msg && <p className="muted span2">{msg}</p>}
     </section>
   )
 }
@@ -617,20 +1092,38 @@ function HubPairing() {
   const { t } = useT()
   const hub = useHub()
   const cur = hubSettings()
+  const confirm = useConfirm()
   const [url, setUrl] = useState(cur.url ?? '')
   const [code, setCode] = useState(cur.code ?? '')
+  const [note, setNote] = useState<Note | null>(null)
   useEffect(() => { if (!url) void detectHub().then((u) => { if (u) setUrl(u) }) }, [url])
+  function connect(e: React.FormEvent) {
+    e.preventDefault(); setNote(null)
+    const u = url.trim().replace(/\/+$/, ''), c = code.trim()
+    let ok = false
+    try { ok = /^https?:$/.test(new URL(u).protocol) } catch { /* not an address */ }
+    if (!ok) { setNote(badNote(t('Enter the hub address as it is printed by the hub, for example http://192.168.1.20:8787.'))); return }
+    if (c.length < 4) { setNote(badNote(t('Enter the pairing code shown by the hub.'))); return }
+    try { configureHub(u, c) } catch { setNote(badNote(t('Enter the hub address as it is printed by the hub, for example http://192.168.1.20:8787.'))) }
+  }
+  async function stop() {
+    if (cur.url && !(await confirm({ title: t('Stop using the hub on this device?'), confirmLabel: t('Stop using hub'), danger: true,
+      body: t('This device will need the internet to send orders to the kitchen. You can connect again with the address and the pairing code.') }))) return
+    setNote(null); setUrl(''); setCode(''); configureHub(null, null)
+  }
   return (
-    <form className="stack span2 card" onSubmit={(e) => { e.preventDefault(); configureHub(url.trim() || null, code.trim() || null) }}>
+    <form className="stack span2 card" onSubmit={connect}>
       <h2>{t('Branch hub on this device')}</h2>
       <div className="grid2">
         <label className="field"><span>{t('Hub address')}</span><input id="hub-url" placeholder="http://192.168.1.20:8787" value={url} onChange={(e) => setUrl(e.target.value)} /></label>
         <label className="field"><span>{t('Pairing code')}</span><input id="hub-code" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} /></label>
       </div>
+      <Msg note={note} />
       <div className="row between wrap">
         <span className={`hub-badge ${hub.status}`}>{hub.status === 'connected' ? t('Connected to the hub') : hub.status === 'error' && hub.error === 'pairing_code' ? t('Wrong or missing pairing code') : hub.status === 'connecting' ? t('Connecting…') : t('Not using a hub')}</span>
-        <div className="row"><button type="button" className="ghost" onClick={() => { setUrl(''); setCode(''); configureHub(null, null) }}>{t('Stop using hub')}</button><button className="primary">{t('Connect')}</button></div>
+        <div className="row"><button type="button" className="ghost" onClick={() => void stop()}>{t('Stop using hub')}</button><button className="primary">{t('Connect')}</button></div>
       </div>
+      {confirm.element}
     </form>
   )
 }

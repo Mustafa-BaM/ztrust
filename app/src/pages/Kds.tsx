@@ -5,7 +5,8 @@ import { Empty, useApproval } from '../components/ui'
 import { hubSend, useHub } from '../lib/hub'
 import { useT } from '../lib/i18n'
 import { useSession } from '../lib/session'
-import { rpc, supabase } from '../lib/supabase'
+import { friendly, parseError, rpc, supabase } from '../lib/supabase'
+import { shopTz } from '../lib/tz'
 import type { KitchenTicket, Station } from '../lib/types'
 
 const NEXT: Record<string, { to: KitchenTicket['status']; label: string }> = {
@@ -38,10 +39,18 @@ export default function Kds() {
   const queue = useRef<KitchenTicket[]>([])
   const audio = useRef<AudioContext | null>(null)
   const approval = useApproval()
+  // a failed refresh keeps the tickets on screen and says so; it clears on the next good one
+  const [stale, setStale] = useState<string | null>(null)
+  const [actErr, setActErr] = useState<string | null>(null)
   const hub = useHub()
   const hubMode = hub.status === 'connected' || (hub.status === 'connecting' && Object.keys(hub.tickets).length > 0)
 
-  useEffect(() => { void supabase.from('kitchen_stations').select('*').eq('branch_id', branch.id).eq('is_active', true).order('sort').then(({ data, error }) => { if (!error) setStations((data ?? []) as Station[]) }) }, [branch.id])
+  useEffect(() => {
+    void supabase.from('kitchen_stations').select('*').eq('branch_id', branch.id).eq('is_active', true).order('sort').then(({ data, error }) => {
+      // without internet the hub hands over the stations; say so only when neither source has them
+      if (error) setStale(friendly(error.message)); else setStations((data ?? []) as Station[])
+    })
+  }, [branch.id])
   useEffect(() => { if (!stations.length && hub.stations?.length) setStations(hub.stations) }, [hub.stations, stations.length])
 
   // hub mode: tickets come from the branch hub over the shop network (works with no internet)
@@ -68,7 +77,9 @@ export default function Kds() {
     let q = supabase.from('kitchen_tickets').select('*, kitchen_ticket_items(*)').eq('branch_id', branch.id)
       .in('status', ['new', 'preparing', 'ready']).gte('created_at', since).order('created_at')
     if (station) q = q.eq('station_id', station)
-    const { data } = await q
+    const { data, error } = await q
+    if (error) { setStale(friendly(error.message)); return }
+    setStale(null)
     const list = (data ?? []) as KitchenTicket[]
     // new-ticket alerts: sound and optional auto-print
     if (seen.current) {
@@ -97,16 +108,28 @@ export default function Kds() {
     const m = new Map(stations.map((x) => [x.id, x.alert_minutes])); return (id: string) => m.get(id) ?? 10
   }, [stations])
 
+  /** the hub takes a message only while it is connected; a lost one is said, not dropped */
+  const toHub = (msg: Record<string, unknown>) => { if (hubSend(msg)) return true; setActErr(t('The kitchen hub is not connected. Wait for it to reconnect, then try again.')); return false }
   async function move(k: KitchenTicket, to: KitchenTicket['status']) {
-    if (hubMode) { hubSend({ type: 'ticket.status', id: k.id, status: to }); return }
+    setActErr(null); approval.setError(null)
+    if (hubMode) { toHub({ type: 'ticket.status', id: k.id, status: to }); return }
     setTickets((cur) => cur.map((x) => (x.id === k.id ? { ...x, status: to } : x)).filter((x) => x.status !== 'served'))
+    // a refused change is shown by the approval helper; the reload puts the ticket back where it really is
     await approval.run(() => rpc('kds_set_status', { p_ticket: k.id, p_status: to }))
     void load()
   }
   async function toggleItem(itemId: string) {
-    if (hubMode) { const tk = tickets.find((x) => x.kitchen_ticket_items.some((i) => i.id === itemId)); if (tk) hubSend({ type: 'item.toggle', id: tk.id, item: itemId }); return }
+    setActErr(null); approval.setError(null)
+    if (hubMode) { const tk = tickets.find((x) => x.kitchen_ticket_items.some((i) => i.id === itemId)); if (tk) toHub({ type: 'item.toggle', id: tk.id, item: itemId }); return }
     setTickets((cur) => cur.map((x) => ({ ...x, kitchen_ticket_items: x.kitchen_ticket_items.map((i) => (i.id === itemId ? { ...i, done: !i.done } : i)) })))
     await approval.run(() => rpc('kds_toggle_item', { p_item: itemId }))
+    void load()
+  }
+  async function fire(k: KitchenTicket, course: number) {
+    setActErr(null); approval.setError(null)
+    try { await rpc('fire_course', { p_branch: branch.id, p_order_ref: k.order_ref, p_course: course }) }
+    catch (e) { const p = parseError(e); setActErr(t(p.kind === 'message' ? p.message : 'Not allowed')) }
+    void load()
   }
 
   const cols: { status: KitchenTicket['status']; label: string }[] = [
@@ -130,7 +153,9 @@ export default function Kds() {
           <button onClick={() => void document.documentElement.requestFullscreen?.().catch(() => undefined)}>{t('Full screen')}</button>
         </div>
       </header>
-      {approval.error && <p className="error">{approval.error}</p>}
+      {approval.error && <p className="error" role="alert">{approval.error}</p>}
+      {actErr && <p className="error" role="alert">{actErr}</p>}
+      {stale && !hubMode && <p className="amber-note" role="status">{t('The kitchen screen could not refresh. It keeps trying; the tickets shown may be out of date.')} <span className="muted small">{t(stale)}</span></p>}
       <div className="kds-cols">
         {cols.map((c) => {
           const list = tickets.filter((x) => x.status === c.status)
@@ -173,8 +198,8 @@ export default function Kds() {
                       <footer>
                         {k.status === 'ready' && <button onClick={() => void move(k, 'preparing')}>{t('Recall')}</button>}
                         {(() => { const next = Math.min(...k.kitchen_ticket_items.filter((i) => i.held && i.course != null).map((i) => i.course as number))
-                          return Number.isFinite(next) ? <button onClick={() => void rpc('fire_course', { p_branch: branch.id, p_order_ref: k.order_ref, p_course: next }).then(() => load())}>{t('Fire')} {t(COURSE[next] ?? 'Course {n}', { n: next })}</button> : null })()}
-                        <button onClick={() => (hubMode && stations.some((st) => st.id === k.station_id && st.printer_ip) ? hubSend({ type: 'ticket.print', id: k.id }) : setPrinting(k))}>{t('Print')}</button>
+                          return Number.isFinite(next) ? <button onClick={() => void fire(k, next)}>{t('Fire')} {t(COURSE[next] ?? 'Course {n}', { n: next })}</button> : null })()}
+                        <button onClick={() => { setActErr(null); if (hubMode && stations.some((st) => st.id === k.station_id && st.printer_ip)) toHub({ type: 'ticket.print', id: k.id }); else setPrinting(k) }}>{t('Print')}</button>
                         <button className="primary" onClick={() => void move(k, NEXT[k.status].to)}>{t(NEXT[k.status].label)}</button>
                       </footer>)}
                   </article>
@@ -213,7 +238,7 @@ function PrintChit({ ticket, station, onDone }: { ticket: KitchenTicket; station
       <div className="receipt chit">
         <div className="r-center"><span className="r-big">{station}</span><span className="chit-ref">{ticket.order_ref.startsWith('OFF-') ? ticket.order_ref.slice(0, 8) : `#${parseInt(ticket.order_ref.split('-').pop() ?? '0', 10)}`}</span>
           <span className="r-big">{TYPE_LABEL[ticket.order_type]}{ticket.table_no ? ` · T${ticket.table_no}` : ''}</span>
-          <span>{new Date(ticket.created_at).toLocaleTimeString(dateLocale())}</span></div>
+          <span>{new Date(ticket.created_at).toLocaleTimeString(dateLocale(), { timeZone: shopTz() })}</span></div>
         <hr />
         {ticket.kitchen_ticket_items.map((i) => (
           <div key={i.id} className="chit-line"><b>{Number(i.qty)} × {i.name}</b>{i.name_ar && <div>{i.name_ar}</div>}{i.note && <div className="chit-note">» {i.note}</div>}</div>))}

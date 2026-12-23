@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useName, useT } from '../../lib/i18n'
 import { fmt, num } from '../../lib/money'
 import { useSession } from '../../lib/session'
-import { supabase } from '../../lib/supabase'
+import { friendly, supabase } from '../../lib/supabase'
 import type { DiningTable, Item, ModifierGroup, ModifierOption, OpenOrder, Tenant } from '../../lib/types'
 import { Modal } from '../ui'
 
 /** Pick the size / colour of a variant group. */
-export function VariantPicker({ template, items, stock, tenant, onPick, onClose }: {
+export function VariantPicker({ template, items, tenant, onPick, onClose }: {
   template: Item; items: Item[]; stock?: Record<string, number>; tenant: Tenant; onPick: (i: Item) => void; onClose: () => void
 }) {
   const { t, lang } = useT()
@@ -29,7 +29,7 @@ export function VariantPicker({ template, items, stock, tenant, onPick, onClose 
               <button key={val} className={sel[a] === val ? 'on' : ''} disabled={!possible(a, val)} onClick={() => setSel({ ...sel, [a]: val })}>{val}</button>))}</div>
           </div>))}
         {variants.length === 0 && <p className="muted">{t('No variants yet. Create them in Products.')}</p>}
-        <p className="muted small">{fmt(template.price, tenant, lang)}{stock ? '' : ''}</p>
+        <p className="muted small">{fmt(template.price, tenant, lang)}</p>
       </div>
     </Modal>
   )
@@ -91,19 +91,30 @@ export function TablesDialog({ branchId, tenant, onOpen, onClose }: {
   const [tables, setTables] = useState<DiningTable[]>([])
   const [orders, setOrders] = useState<OpenOrder[]>([])
   const [tab, setTab] = useState('')
-  useEffect(() => {
-    void Promise.all([
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [err, setErr] = useState<string | null>(null)
+  const load = useCallback(async () => {
+    setState('loading'); setErr(null)
+    const [a, b] = await Promise.all([
       supabase.from('dining_tables').select('*').eq('branch_id', branchId).eq('is_active', true).order('area').order('name'),
       supabase.from('open_orders').select('*').eq('branch_id', branchId).eq('status', 'open').order('opened_at'),
-    ]).then(([a, b]) => { setTables((a.data ?? []) as DiningTable[]); setOrders((b.data ?? []) as OpenOrder[]) })
+    ])
+    const failed = a.error ?? b.error
+    // an open order that is not shown could be opened twice, so a failed load shows nothing rather than half
+    if (failed) { setErr(friendly(failed.message)); setState('failed'); return }
+    setTables((a.data ?? []) as DiningTable[]); setOrders((b.data ?? []) as OpenOrder[]); setState('ready')
   }, [branchId])
+  useEffect(() => { void load() }, [load])
   const areas = useMemo(() => [...new Set(tables.map((x) => x.area))], [tables])
   const totalOf = (o: OpenOrder) => o.lines.reduce((a, l) => a + Math.round(Number(l.qty) * Number(l.unit_price)), 0)
   const mins = (o: OpenOrder) => Math.floor((Date.now() - new Date(o.opened_at).getTime()) / 60000)
   return (
     <Modal title={t('Tables')} onClose={onClose} wide>
       <div className="stack">
-        {tables.length === 0 && <p className="muted">{t('No tables yet.')} {s.can('settings.manage') ? t('Add them in Settings → Tables.') : ''}</p>}
+        {state === 'loading' && <p className="muted" role="status">{t('Loading…')}</p>}
+        {state === 'failed' && <div className="stack tight"><p className="error" role="alert">{t('The tables could not be loaded.')} {err ? t(err) : ''}</p>
+          <div className="row"><button type="button" onClick={() => void load()}>{t('Try again')}</button></div></div>}
+        {state === 'ready' && tables.length === 0 && <p className="muted">{t('No tables yet.')} {s.can('settings.manage') ? t('Add them in Settings → Tables.') : ''}</p>}
         {areas.map((a) => (
           <div key={a} className="stack tight"><span className="fam-head">{a}</span>
             <div className="table-grid">{tables.filter((x) => x.area === a).map((tb) => {
@@ -120,10 +131,10 @@ export function TablesDialog({ branchId, tenant, onOpen, onClose }: {
             <div className="table-grid">{orders.filter((o) => !o.table_id).map((o) => (
               <button key={o.id} className="dtable busy" onClick={() => onOpen(o, null)}><b>{o.label}</b><span>{fmt(totalOf(o), tenant, lang)}</span><small>{t('{n} min', { n: mins(o) })}</small></button>))}</div>
           </div>)}
-        <form className="row" onSubmit={(e) => { e.preventDefault(); if (tab.trim()) onOpen(null, null, tab.trim()) }}>
+        {state === 'ready' && <form className="row" onSubmit={(e) => { e.preventDefault(); if (tab.trim()) onOpen(null, null, tab.trim()) }}>
           <input id="tab-name" placeholder={t('New tab without a table, e.g. Bar 1')} value={tab} onChange={(e) => setTab(e.target.value)} />
           <button className="ghost" disabled={!tab.trim()}>{t('Open tab')}</button>
-        </form>
+        </form>}
       </div>
     </Modal>
   )

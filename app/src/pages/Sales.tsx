@@ -1,47 +1,143 @@
 import { ReceiptShare } from './Pos'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useConfirm } from '../components/Confirm'
+import { parseQty } from '../components/pos/qty'
 import { PrintReceipt, tenderLabel, type ReceiptData } from '../components/Receipt'
 import { Empty, Modal, useApproval } from '../components/ui'
-import { useT } from '../lib/i18n'
+import { dateLocale, useT } from '../lib/i18n'
 import { fmt, num, toMinor } from '../lib/money'
 import { dropOutboxEntry, flushOutbox, listOutbox, useOutboxCount, type OutboxEntry } from '../lib/offline'
 import { useSession } from '../lib/session'
 import { getShift } from '../lib/shift'
-import { publicAppUrl, rpc, supabase, uuid } from '../lib/supabase'
+import { friendly, parseError, publicAppUrl, rpc, supabase, uuid } from '../lib/supabase'
+import { taxLabel } from '../lib/tax'
+import { shopTz, today, zoned } from '../lib/tz'
 import type { Sale, Tender } from '../lib/types'
 
-const today = () => new Date().toISOString().slice(0, 10)
+const PAGE = 500
+type Row = Sale & { customer?: { id: string; name: string; phone: string | null } | null }
+/** the filter uses plain words; the list keeps the status as the invoice carries it */
+const STATUSES: [string, string][] = [['completed', 'Completed'], ['partially_refunded', 'Partly refunded'], ['refunded', 'Fully refunded'], ['cancelled', 'Cancelled']]
+
+const dayAfter = (d: string) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + 1); return x.toISOString().slice(0, 10) }
+/** a value inside a PostgREST or=(…) filter: quoted, so commas and brackets in a name are text */
+const quoted = (v: string) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+/** "contains this text", with the wildcard characters of the typed text taken literally */
+const contains = (v: string) => quoted(`%${v.replace(/[\\%_]/g, (c) => `\\${c}`)}%`)
 
 export default function Sales() {
   const { t, lang } = useT()
   const s = useSession()
   const tenant = s.tenant!
+  const confirm = useConfirm()
+  const tz = shopTz(s.branch?.timezone)
+  const [params] = useSearchParams()
   const [from, setFrom] = useState(today())
   const [to, setTo] = useState(today())
-  const [params] = useSearchParams()
   const [q, setQ] = useState(() => params.get('q') ?? '')
-  const [rows, setRows] = useState<Sale[]>([])
+  const [term, setTerm] = useState(() => (params.get('q') ?? '').trim())
+  // a link to one invoice (from a customer statement, the search palette) must find it whatever its date
+  const [allDates, setAllDates] = useState(() => Boolean(params.get('q')))
+  const [status, setStatus] = useState('')
+  const [cashier, setCashier] = useState('')
+  const [cashiers, setCashiers] = useState<{ user_id: string; display_name: string }[]>([])
+  const [cashErr, setCashErr] = useState(false)
+  const [rows, setRows] = useState<Row[]>([])
+  const [total, setTotal] = useState(0)
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [err, setErr] = useState<string | null>(null)
+  const [more, setMore] = useState(false)
   const [open, setOpen] = useState<Sale | null>(null)
+  const [opening, setOpening] = useState<string | null>(null)
+  const [openErr, setOpenErr] = useState<string | null>(null)
   const [outbox, setOutbox] = useState<OutboxEntry[]>([])
+  const [syncMsg, setSyncMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [syncing, setSyncing] = useState(false)
   const queued = useOutboxCount()
+  const branchId = s.branch?.id
+  const allBranches = s.can('reports.all')
+  const seq = useRef(0)
+
+  useEffect(() => { const id = window.setTimeout(() => setTerm(q.trim()), 300); return () => clearTimeout(id) }, [q])
+  useEffect(() => {
+    void supabase.from('memberships').select('user_id, display_name').eq('tenant_id', tenant.id).order('display_name')
+      .then(({ data, error }) => { setCashErr(Boolean(error)); if (!error) setCashiers((data ?? []) as { user_id: string; display_name: string }[]) })
+  }, [tenant.id])
+
+  /** One page of invoices, newest first. Every filter is applied by the server, so a match on an older page is still found. */
+  const fetchPage = useCallback(async (offset: number) => {
+    let query = supabase.from('sales').select('*, customer:customers!sales_customer_id_fkey(id, name, phone)', { count: 'exact' }).eq('tenant_id', tenant.id)
+    // the shop's calendar day, not the device's and not UTC
+    if (!allDates) query = query.gte('created_at', zoned(from, '00:00', tz).toISOString()).lt('created_at', zoned(dayAfter(to), '00:00', tz).toISOString())
+    if (branchId && !allBranches) query = query.eq('branch_id', branchId)
+    if (status) query = query.eq('status', status)
+    if (cashier) query = query.eq('created_by', cashier)
+    if (term) {
+      // customers by name or phone first, then invoices by number or by one of those customers
+      let ids: string[] = []
+      if (term.length >= 2) {
+        const digits = term.replace(/\D/g, '')
+        const { data: cs, error: ce } = await supabase.from('customers').select('id').eq('tenant_id', tenant.id)
+          .or(`name.ilike.${contains(term)},phone.ilike.${contains(term)}${digits.length >= 4 && digits !== term ? `,phone.ilike.${contains(digits)}` : ''}`).limit(100)
+        if (ce) return { error: ce.message }
+        ids = ((cs ?? []) as { id: string }[]).map((x) => x.id)
+      }
+      query = query.or(`number.ilike.${contains(term)}${ids.length ? `,customer_id.in.(${ids.join(',')})` : ''}`)
+    }
+    const { data, error, count } = await query.order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + PAGE - 1)
+    if (error) return { error: error.message }
+    return { rows: (data ?? []) as Row[], count: count ?? 0 }
+  }, [tenant.id, from, to, tz, allDates, branchId, allBranches, status, cashier, term])
 
   const load = useCallback(async () => {
-    let query = supabase.from('sales').select('*').eq('tenant_id', tenant.id)
-      .gte('created_at', `${from}T00:00:00`).lte('created_at', `${to}T23:59:59.999`).order('created_at', { ascending: false }).limit(500)
-    if (s.branch && !s.can('reports.all')) query = query.eq('branch_id', s.branch.id)
-    const { data } = await query
-    setRows((data ?? []) as Sale[])
-  }, [tenant.id, from, to, s])
+    const me = ++seq.current
+    setState('loading'); setErr(null)
+    const r = await fetchPage(0)
+    if (me !== seq.current) return   // a newer search has started
+    if ('error' in r) { setErr(friendly(r.error ?? '')); setState('failed'); return }
+    setRows(r.rows); setTotal(r.count); setState('ready')
+  }, [fetchPage])
   useEffect(() => { void load() }, [load])
   useEffect(() => { void listOutbox().then(setOutbox) }, [queued])
 
-  const shown = useMemo(() => rows.filter((r) => !q || r.number.toLowerCase().includes(q.toLowerCase())), [rows, q])
+  async function loadMore() {
+    if (more) return
+    const me = seq.current
+    setMore(true); setErr(null)
+    const r = await fetchPage(rows.length)
+    setMore(false)
+    if (me !== seq.current) return
+    if ('error' in r) { setErr(friendly(r.error ?? '')); return }
+    setRows((cur) => [...cur, ...r.rows.filter((x) => !cur.some((y) => y.id === x.id))]); setTotal(r.count)
+  }
 
   async function openSale(id: string) {
-    const sale = await rpc<Sale>('sale_json', { p_sale: id })
-    setOpen(sale)
+    if (opening) return
+    setOpening(id); setOpenErr(null)
+    try { setOpen(await rpc<Sale>('sale_json', { p_sale: id })) }
+    catch (e) { const p = parseError(e); setOpenErr(t(p.kind === 'message' ? p.message : 'Not allowed')) }
+    finally { setOpening(null) }
   }
+
+  async function discard(e: OutboxEntry) {
+    const ref = `OFF-${e.client_id.slice(0, 8).toUpperCase()}`
+    if (!(await confirm({ title: t('Discard offline sale {ref}?', { ref }), body: t('This sale was taken at the till but never reached the server. Discarding it removes it for good: it will not appear in sales, stock or the shift. Do this only if it was entered again.'), confirmLabel: t('Discard the sale'), danger: true }))) return
+    try { await dropOutboxEntry(e.client_id) } catch { setSyncMsg({ ok: false, text: t('The sale could not be discarded. Try again.') }) }
+  }
+  async function sync() {
+    if (syncing) return
+    setSyncing(true); setSyncMsg(null)
+    try {
+      if (!navigator.onLine) { setSyncMsg({ ok: false, text: t('No internet yet. The sales stay on this device and sync when it is back.') }); return }
+      const r = await flushOutbox()
+      setSyncMsg(r.failed ? { ok: false, text: t('{n} could not be sent. The reason is shown beside each one.', { n: r.failed }) } : { ok: true, text: t('{n} sent', { n: r.sent }) })
+      await load()
+    } catch { setSyncMsg({ ok: false, text: t('Sync failed. Try again.') }) }
+    finally { setSyncing(false) }
+  }
+
+  const when = (iso: string) => new Date(iso).toLocaleString(dateLocale(), { timeZone: tz })
 
   return (
     <div className="page">
@@ -51,82 +147,161 @@ export default function Sales() {
           <h2>{t('Waiting to sync')} ({outbox.length})</h2>
           <ul className="plain">{outbox.map((e) => (
             <li key={e.client_id} className="row between">
-              <span>{new Date(e.created_at).toLocaleString()} · OFF-{e.client_id.slice(0, 8).toUpperCase()}{e.error && <em className="error"> · {e.error}</em>}</span>
-              {e.error && s.can('sale.cancel') && <button className="ghost small" onClick={() => void dropOutboxEntry(e.client_id)}>{t('Discard')}</button>}
+              <span>{when(e.created_at)} · OFF-{e.client_id.slice(0, 8).toUpperCase()}{e.error && <em className="error"> · {t(e.error)}</em>}</span>
+              {e.error && s.can('sale.cancel') && <button className="ghost small" onClick={() => void discard(e)}>{t('Discard')}</button>}
             </li>))}
           </ul>
-          <button onClick={() => void flushOutbox().then(load)}>{t('Sync now')}</button>
+          <div className="row wrap"><button disabled={syncing} onClick={() => void sync()}>{syncing ? t('Please wait…') : t('Sync now')}</button>
+            {syncMsg && <span className={syncMsg.ok ? 'success' : 'error'} role="status">{syncMsg.text}</span>}</div>
         </section>
       )}
       <div className="filters">
-        <label className="field"><span>{t('From')}</span><input id="sales-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-        <label className="field"><span>{t('To')}</span><input id="sales-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
-        <label className="field grow"><span>{t('Search number')}</span><input id="sales-q" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        <label className="field"><span>{t('From')}</span><input id="sales-from" type="date" value={from} max={to} disabled={allDates} onChange={(e) => { const v = e.target.value || today(); setFrom(v); if (v > to) setTo(v) }} /></label>
+        <label className="field"><span>{t('To')}</span><input id="sales-to" type="date" value={to} disabled={allDates} onChange={(e) => { const v = e.target.value || today(); setTo(v); if (v < from) setFrom(v) }} /></label>
+        <label className="field grow"><span>{t('Search number, customer or phone')}</span><input id="sales-q" type="search" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        <label className="field"><span>{t('Status')}</span>
+          <select id="sales-status" value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="">{t('All')}</option>{STATUSES.map(([k, label]) => <option key={k} value={k}>{t(label)}</option>)}
+          </select></label>
+        <label className="field"><span>{t('Cashier')}</span>
+          <select id="sales-cashier" value={cashier} onChange={(e) => setCashier(e.target.value)}>
+            <option value="">{t('All')}</option>{cashiers.map((c) => <option key={c.user_id} value={c.user_id}>{c.display_name}</option>)}
+          </select></label>
+        <label className="check"><input id="sales-alldates" type="checkbox" checked={allDates} onChange={(e) => setAllDates(e.target.checked)} />{t('All dates')}</label>
       </div>
-      {shown.length === 0 ? <Empty title={t('No sales in this period')} /> : (
-        <div className="table-wrap"><table className="list">
-          <thead><tr><th>{t('Number')}</th><th>{t('Time')}</th><th>{t('Type')}</th><th>{t('Status')}</th><th className="num">{t('Total')}</th><th className="num">{t('Balance due')}</th></tr></thead>
-          <tbody>{shown.map((r) => {
-            const due = r.doc_type === 'invoice' ? r.total - r.paid_total - r.refunded_total : 0
-            return (
-              <tr key={r.id} tabIndex={0} onClick={() => void openSale(r.id)} onKeyDown={(e) => { if (e.key === 'Enter') void openSale(r.id) }}>
-                <td className="mono">{r.number}</td><td>{new Date(r.created_at).toLocaleString()}</td>
-                <td>{r.doc_type === 'invoice' ? t('Invoice') : t('Credit note')}</td>
-                <td><span className={`pill ${r.status}`}>{t(r.status)}</span></td>
-                <td className="num">{fmt(r.total, tenant, lang)}</td>
-                <td className="num">{due > 0 ? fmt(due, tenant, lang) : '—'}</td>
-              </tr>)
-          })}</tbody>
-        </table></div>
-      )}
-      {open && <SaleDetail sale={open} onClose={() => setOpen(null)} onChanged={async (id) => { await load(); await openSale(id) }} />}
+      {cashErr && <p className="muted small" role="status">{t('The list of cashiers could not be loaded, so that filter is empty for now.')}</p>}
+      {openErr && <p className="error" role="alert">{t('This invoice could not be opened.')} {openErr}</p>}
+      {opening && <p className="muted small" role="status">{t('Opening the invoice…')}</p>}
+      {state === 'failed' ? (
+        <div className="stack tight"><p className="error" role="alert">{t('The sales could not be loaded.')} {err ? t(err) : ''}</p>
+          <div className="row"><button onClick={() => void load()}>{t('Try again')}</button></div></div>
+      ) : state === 'loading' && rows.length === 0 ? <p className="muted" role="status">{t('Loading…')}</p>
+        : rows.length === 0 ? (
+          <div className="stack tight">
+            <Empty title={term || status || cashier ? t('No invoice matches these filters') : t('No sales in this period')}
+                   hint={term && !allDates ? t('Only the chosen dates were searched.') : undefined} />
+            {term && !allDates && <div className="row"><button id="sales-search-all" onClick={() => setAllDates(true)}>{t('Search all dates')}</button></div>}
+          </div>
+        ) : (
+          <>
+            <div className="table-wrap"><table className="list" aria-busy={state === 'loading'}>
+              <thead><tr><th>{t('Number')}</th><th>{t('Time')}</th><th>{t('Customer')}</th><th>{t('Type')}</th><th>{t('Status')}</th><th className="num">{t('Total')}</th><th className="num">{t('Balance due')}</th></tr></thead>
+              <tbody>{rows.map((r) => {
+                const due = r.doc_type === 'invoice' ? r.total - r.paid_total - r.refunded_total : 0
+                return (
+                  <tr key={r.id} tabIndex={0} onClick={() => void openSale(r.id)} onKeyDown={(e) => { if (e.key === 'Enter') void openSale(r.id) }}>
+                    <td className="mono">{r.number}</td><td>{when(r.created_at)}</td>
+                    <td>{r.customer ? <>{r.customer.name}{r.customer.phone && <span className="muted small"> · {r.customer.phone}</span>}</> : <span className="muted">—</span>}</td>
+                    <td>{r.doc_type === 'invoice' ? t('Invoice') : t('Credit note')}</td>
+                    <td><span className={`pill ${r.status}`}>{t(r.status)}</span></td>
+                    <td className="num">{fmt(r.total, tenant, lang)}</td>
+                    <td className="num">{due > 0 ? fmt(due, tenant, lang) : '—'}</td>
+                  </tr>)
+              })}</tbody>
+            </table></div>
+            {total > rows.length && (
+              <div className="row wrap">
+                <span className="amber-note" role="status">{t('Showing the newest {n} of {total}. Narrow the dates or search to find an older one.', { n: rows.length, total })}</span>
+                <button id="sales-more" disabled={more} onClick={() => void loadMore()}>{more ? t('Please wait…') : t('Load more')}</button>
+              </div>)}
+            {err && <p className="error" role="alert">{t(err)}</p>}
+          </>
+        )}
+      {open && <SaleDetail sale={open} tz={tz} onClose={() => setOpen(null)} onChanged={async (id) => { await load(); await openSale(id) }} />}
+      {confirm.element}
     </div>
   )
 }
 
-function SaleDetail({ sale, onClose, onChanged }: { sale: Sale; onClose: () => void; onChanged: (id: string) => Promise<void> }) {
+function SaleDetail({ sale, tz, onClose, onChanged }: { sale: Sale; tz: string; onClose: () => void; onChanged: (id: string) => Promise<void> }) {
   const { t, lang } = useT()
   const s = useSession()
   const tenant = s.tenant!
   const d = tenant.currency_decimals
+  const tax = taxLabel(tenant)
   const approval = useApproval()
-  const [mode, setMode] = useState<null | 'refund' | 'cancel' | 'collect' | 'link' | 'exchange'>(null)
+  const confirm = useConfirm()
+  const [mode, setModeRaw] = useState<null | 'refund' | 'cancel' | 'collect' | 'link' | 'exchange'>(null)
   const go = useNavigate()
   const [qty, setQty] = useState<Record<string, string>>({})
   const [tender, setTender] = useState<Tender>('cash')
   const [reason, setReason] = useState('')
   const [amount, setAmount] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState<string | null>(null)
   const [printing, setPrinting] = useState<ReceiptData | null>(null)
   const due = sale.doc_type === 'invoice' ? sale.total - sale.paid_total - sale.refunded_total : 0
   const shift = getShift(s.branch?.id, s.session?.user.id)
+  const setMode = (m: typeof mode) => { approval.setError(null); setModeRaw(m) }
+
+  /** the lines with a quantity typed, checked against what was sold; null (with the reason shown) when something is wrong */
+  function pickedLines(): { line_id: string; qty: number; net: number; tax: number }[] | null {
+    const out: { line_id: string; qty: number; net: number; tax: number }[] = []
+    for (const l of sale.lines ?? []) {
+      const raw = (qty[l.id] ?? '').trim()
+      if (!raw) continue
+      const n = parseQty(raw)
+      if (!Number.isFinite(n)) { approval.setError(t('{name}: enter the quantity as a number', { name: l.name })); return null }
+      if (n === 0) continue
+      if (n > Number(l.qty)) { approval.setError(t('{name}: only {n} was sold on this invoice', { name: l.name, n: Number(l.qty) })); return null }
+      // same rounding as the server: net and tax of the returned share
+      out.push({ line_id: l.id, qty: n, net: Math.round(Number(l.net_amount) * n / Number(l.qty)), tax: Math.round(Number(l.tax_amount) * n / Number(l.qty)) })
+    }
+    return out
+  }
 
   async function refund(cancel: boolean) {
-    const lines = cancel ? undefined : Object.entries(qty).filter(([, v]) => parseFloat(v) > 0).map(([line_id, v]) => ({ line_id, qty: parseFloat(v) }))
-    if (!cancel && !lines?.length) { approval.setError(t('Choose at least one line to refund')); return }
+    if (busy) return
+    let lines: { line_id: string; qty: number }[] | undefined
+    if (!cancel) {
+      const picked = pickedLines()
+      if (!picked) return
+      if (!picked.length) { approval.setError(t('Choose at least one line to refund')); return }
+      lines = picked.map((x) => ({ line_id: x.line_id, qty: x.qty }))
+    } else if (!(await confirm({ title: t('Cancel invoice {n}?', { n: sale.number }), body: t('The whole invoice is reversed with a credit note and the amount goes back to the customer. This cannot be undone.'), confirmLabel: t('Cancel invoice'), danger: true }))) return
     const client_id = uuid()
-    const r = await approval.run((pin) => rpc<Sale>('refund_sale', { p: { sale_id: sale.id, client_id, tender, reason, cancel, lines, shift_id: shift, approver_pin: pin ?? null } }))
-    if (r) { setMode(null); await onChanged(sale.id) }
+    setBusy(true)
+    try {
+      const r = await approval.run((pin) => rpc<Sale>('refund_sale', { p: { sale_id: sale.id, client_id, tender, reason: reason.trim(), cancel, lines, shift_id: shift, approver_pin: pin ?? null } }))
+      if (r) { setModeRaw(null); await onChanged(sale.id) }
+    } finally { setBusy(false) }
   }
   /** Exchange: choose what comes back, then sell the new items at the till; the returned value pays for them. */
   function exchange() {
-    const picked = (sale.lines ?? []).map((l) => ({ l, q: parseFloat(qty[l.id] ?? '') })).filter((x) => x.q > 0)
+    const picked = pickedLines()
+    if (!picked) return
     if (!picked.length) { approval.setError(t('Choose at least one line to return')); return }
-    if (picked.some((x) => x.q > Number(x.l.qty))) { approval.setError(t('cannot refund more than sold')); return }
-    // same rounding as the server: net and VAT of the returned share
-    const credit = picked.reduce((a, x) => a + Math.round(Number(x.l.net_amount) * x.q / Number(x.l.qty)) + Math.round(Number(x.l.tax_amount) * x.q / Number(x.l.qty)), 0)
+    const credit = picked.reduce((a, x) => a + x.net + x.tax, 0)
     go('/pos', { state: { checkout: { lines: [], customer: sale.customer ?? null, label: `${t('Exchange')} · ${sale.number}`,
-      exchange: { sale_id: sale.id, number: sale.number, credit, reason, lines: picked.map((x) => ({ line_id: x.l.id, qty: x.q })) } } } })
+      exchange: { sale_id: sale.id, number: sale.number, credit, reason: reason.trim(), lines: picked.map((x) => ({ line_id: x.line_id, qty: x.qty })) } } } })
+  }
+  /** the amount typed for a payment or a payment link: above zero and not above what is still owed */
+  function validAmount(): number | null {
+    const v = toMinor(amount, d)
+    if (!amount.trim() || !Number.isFinite(v)) { approval.setError(t('Enter a valid amount')); return null }
+    if (v <= 0) { approval.setError(t('Enter an amount above zero')); return null }
+    if (v > due) { approval.setError(t('The amount cannot be more than what is still owed: {v}', { v: fmt(due, tenant, lang) })); return null }
+    return v
   }
   async function collect() {
-    const v = toMinor(amount, d)
-    const r = await approval.run(() => rpc<Sale>('receive_payment', { p_sale: sale.id, p_tender: tender, p_amount: v, p_reference: null, p_shift: shift }))
-    if (r) { setMode(null); await onChanged(sale.id) }
+    if (busy) return
+    const v = validAmount(); if (v === null) return
+    setBusy(true)
+    try {
+      const r = await approval.run(() => rpc<Sale>('receive_payment', { p_sale: sale.id, p_tender: tender, p_amount: v, p_reference: null, p_shift: shift }))
+      if (r) { setModeRaw(null); await onChanged(sale.id) }
+    } finally { setBusy(false) }
   }
   async function link() {
-    const v = toMinor(amount, d)
-    const r = await approval.run(() => rpc('create_payment_link', { p_sale: sale.id, p_amount: v }))
-    if (r) { setMode(null); await onChanged(sale.id) }
+    if (busy) return
+    const v = validAmount(); if (v === null) return
+    setBusy(true)
+    try {
+      const r = await approval.run(() => rpc('create_payment_link', { p_sale: sale.id, p_amount: v }))
+      if (r) { setModeRaw(null); await onChanged(sale.id) }
+    } finally { setBusy(false) }
   }
+  const copy = (url: string) => { void (navigator.clipboard?.writeText(url) ?? Promise.reject(new Error('no clipboard'))).then(() => setCopied(url), () => setCopied(`!${url}`)) }
 
   const receipt: ReceiptData = {
     number: sale.number, doc_type: sale.doc_type, created_at: sale.created_at, copy: true,
@@ -141,20 +316,20 @@ function SaleDetail({ sale, onClose, onChanged }: { sale: Sale; onClose: () => v
       <div className="stack">
         <div className="row between wrap">
           <span className={`pill ${sale.status}`}>{t(sale.status)}</span>
-          <span className="muted">{new Date(sale.created_at).toLocaleString()}{sale.customer ? ` · ${sale.customer.name}` : ''}</span>
+          <span className="muted">{new Date(sale.created_at).toLocaleString(dateLocale(), { timeZone: tz })}{sale.customer ? ` · ${sale.customer.name}` : ''}</span>
         </div>
         {sale.reason && <p className="muted">{t('Reason')}: {sale.reason}</p>}
         <div className="table-wrap"><table className="list">
-          <thead><tr><th>{t('Item')}</th><th className="num">{t('Qty')}</th><th className="num">{t('Price')}</th><th className="num">{t('VAT')}</th><th className="num">{t('Total')}</th>{(mode === 'refund' || mode === 'exchange') && <th>{mode === 'exchange' ? t('Return qty') : t('Refund qty')}</th>}</tr></thead>
+          <thead><tr><th>{t('Item')}</th><th className="num">{t('Qty')}</th><th className="num">{t('Price')}</th><th className="num">{tax}</th><th className="num">{t('Total')}</th>{(mode === 'refund' || mode === 'exchange') && <th>{mode === 'exchange' ? t('Return qty') : t('Refund qty')}</th>}</tr></thead>
           <tbody>{(sale.lines ?? []).map((l) => (
             <tr key={l.id}><td>{l.name}</td><td className="num">{Number(l.qty)}</td><td className="num">{num(l.unit_price, d)}</td>
               <td className="num">{num(l.tax_amount, d)}</td><td className="num">{num(l.line_total, d)}</td>
-              {(mode === 'refund' || mode === 'exchange') && <td><input id={`rq-${l.id}`} className="qty-in" inputMode="decimal" value={qty[l.id] ?? ''} onChange={(e) => setQty({ ...qty, [l.id]: e.target.value })} /></td>}
+              {(mode === 'refund' || mode === 'exchange') && <td><input id={`rq-${l.id}`} className="qty-in" inputMode="decimal" value={qty[l.id] ?? ''} onChange={(e) => { setQty({ ...qty, [l.id]: e.target.value }); approval.setError(null) }} /></td>}
             </tr>))}</tbody>
         </table></div>
         <dl className="dl">
-          <dt>{t('Subtotal excl. VAT')}</dt><dd>{fmt(sale.subtotal, tenant, lang)}</dd>
-          <dt>{t('VAT')}</dt><dd>{fmt(sale.tax_total, tenant, lang)}</dd>
+          <dt>{t('Subtotal excl. {tax}', { tax })}</dt><dd>{fmt(sale.subtotal, tenant, lang)}</dd>
+          <dt>{tax}</dt><dd>{fmt(sale.tax_total, tenant, lang)}</dd>
           <dt>{t('Total')}</dt><dd><b>{fmt(sale.total, tenant, lang)}</b></dd>
           {sale.refunded_total > 0 && <><dt>{t('Refunded')}</dt><dd>{fmt(sale.refunded_total, tenant, lang)}</dd></>}
           {due > 0 && <><dt>{t('Balance due')}</dt><dd className="bad">{fmt(due, tenant, lang)}</dd></>}
@@ -162,9 +337,14 @@ function SaleDetail({ sale, onClose, onChanged }: { sale: Sale; onClose: () => v
         <ul className="plain">{(sale.payments ?? []).map((p) => (
           <li key={p.id}>{tenderLabel(p.tender, lang)} · {fmt(p.amount, tenant, lang)} · {t(p.status)}{p.reference ? ` · ${p.reference}` : ''}</li>))}</ul>
         {sale.doc_type === 'invoice' && (sale as Sale & { public_token?: string }).public_token && <ReceiptShare token={(sale as Sale & { public_token?: string }).public_token!} phone={sale.customer?.phone ?? ''} />}
-        {(sale.links ?? []).filter((k) => k.status === 'pending').map((k) => (
-          <div key={k.token} className="linkbox"><code>{publicAppUrl}/pay/{k.token}</code>
-            <button onClick={() => navigator.clipboard?.writeText(`${publicAppUrl}/pay/${k.token}`).catch(() => undefined)}>{t('Copy link')}</button></div>))}
+        {(sale.links ?? []).filter((k) => k.status === 'pending').map((k) => {
+          const url = `${publicAppUrl}/pay/${k.token}`
+          return (
+            <div key={k.token} className="linkbox"><code>{url}</code>
+              <button onClick={() => copy(url)}>{t('Copy link')}</button>
+              {copied === url && <span className="success small" role="status">{t('Copied')}</span>}
+              {copied === `!${url}` && <span className="error small" role="alert">{t('Could not copy. Select the link and copy it by hand.')}</span>}</div>)
+        })}
 
         {mode === 'exchange' && (
           <div className="card stack">
@@ -181,7 +361,7 @@ function SaleDetail({ sale, onClose, onChanged }: { sale: Sale; onClose: () => v
               </select></label>
             <label className="field"><span>{t('Reason (required)')}</span><input id="refund-reason" value={reason} onChange={(e) => setReason(e.target.value)} /></label>
             <p className="muted small">{t('A credit note is issued. The original invoice is never edited or deleted.')}</p>
-            <button className="primary" disabled={!reason.trim()} onClick={() => void refund(mode === 'cancel')}>{mode === 'cancel' ? t('Cancel invoice') : t('Issue refund')}</button>
+            <button className="primary" disabled={!reason.trim() || busy} onClick={() => void refund(mode === 'cancel')}>{busy ? t('Please wait…') : mode === 'cancel' ? t('Cancel invoice') : t('Issue refund')}</button>
           </div>
         )}
         {(mode === 'collect' || mode === 'link') && (
@@ -190,15 +370,15 @@ function SaleDetail({ sale, onClose, onChanged }: { sale: Sale; onClose: () => v
               <select id="collect-tender" value={tender} onChange={(e) => setTender(e.target.value as Tender)}>
                 {(['cash', 'card', 'bank_transfer', 'other'] as Tender[]).map((x) => <option key={x} value={x}>{tenderLabel(x, lang)}</option>)}
               </select></label>}
-            <label className="field"><span>{t('Amount')}</span><input id="collect-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
-            <button className="primary" onClick={() => void (mode === 'collect' ? collect() : link())}>{mode === 'collect' ? t('Record payment') : t('Create payment link')}</button>
+            <label className="field"><span>{t('Amount')}</span><input id="collect-amount" inputMode="decimal" value={amount} onChange={(e) => { setAmount(e.target.value); approval.setError(null) }} /></label>
+            <button className="primary" disabled={busy} onClick={() => void (mode === 'collect' ? collect() : link())}>{busy ? t('Please wait…') : mode === 'collect' ? t('Record payment') : t('Create payment link')}</button>
           </div>
         )}
-        {approval.error && <p className="error">{approval.error}</p>}
+        {approval.error && <p className="error" role="alert">{approval.error}</p>}
         <div className="row end wrap">
           <button onClick={() => setPrinting(receipt)}>{t('Reprint (COPY)')}</button>
           {sale.doc_type === 'invoice' && sale.status !== 'cancelled' && sale.status !== 'refunded' && <>
-            {due > 0 && <button onClick={() => { setMode('collect'); setAmount(num(due, d)) }}>{t('Receive payment')}</button>}
+            {due > 0 && <button onClick={() => { setMode('collect'); setTender('cash'); setAmount(num(due, d)) }}>{t('Receive payment')}</button>}
             {due > 0 && sale.customer_id && <button onClick={() => { setMode('link'); setAmount(num(due, d)) }}>{t('Send payment link')}</button>}
             <button onClick={() => { setMode('refund'); setTender(due > 0 ? 'on_account' : 'cash') }}>{t('Refund items')}</button>
             {due <= 0 && shift && <button onClick={() => setMode('exchange')}>{t('Exchange')}</button>}
@@ -207,6 +387,7 @@ function SaleDetail({ sale, onClose, onChanged }: { sale: Sale; onClose: () => v
         </div>
       </div>
       {approval.dialog}
+      {confirm.element}
       {printing && <PrintReceipt data={printing} tenant={tenant} branch={s.branch} onDone={() => setPrinting(null)} />}
     </Modal>
   )

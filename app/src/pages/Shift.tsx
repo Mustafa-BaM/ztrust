@@ -3,11 +3,13 @@ import { Fragment, useCallback, useEffect, useState } from 'react'
 import { PrintDoc } from '../components/PrintDoc'
 import { tenderLabel } from '../components/Receipt'
 import { Modal, useApproval } from '../components/ui'
-import { useT } from '../lib/i18n'
+import { loc, rn, useT } from '../lib/i18n'
 import { fmt, toMinor } from '../lib/money'
 import { useSession } from '../lib/session'
 import { getShift, setShift } from '../lib/shift'
-import { rpc, supabase } from '../lib/supabase'
+import { parseError, rpc, supabase } from '../lib/supabase'
+import { taxLabel } from '../lib/tax'
+import { today } from '../lib/tz'
 
 interface Move { kind: 'in' | 'out'; amount: number; counter: string; reason: string; at: string }
 interface Summary {
@@ -17,6 +19,10 @@ interface Summary {
   expected_cash: number | null; printed_at?: string
 }
 const COUNTER_LABEL: Record<string, string> = { safe: 'Safe', bank: 'Bank', expense: 'Expense', owner: 'Owner', exchange: 'Exchange difference' }
+/** Locale for clock times: the browser's own habit in English, the chosen language otherwise. */
+const when = (lang: string) => (lang === 'en' ? undefined : loc(lang))
+/** A plain message for a failed save or load (translated by the caller). */
+const keyOf = (e: unknown) => { const p = parseError(e); return p.kind === 'message' ? p.message : 'Not allowed' }
 
 /** Open shift with a float, cash in / cash out with a reason, X report during the shift, blind count and Z report at close. */
 export default function Shift() {
@@ -34,36 +40,50 @@ export default function Shift() {
   const [move, setMove] = useState<null | 'in' | 'out'>(null)
   const [print, setPrint] = useState<null | { kind: 'X' | 'Z'; data: Summary }>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
   const approval = useApproval()
 
   const load = useCallback(async () => {
     // reconcile local memory with the server
-    const { data } = await supabase.from('shifts').select('id').eq('branch_id', branch.id).eq('opened_by', user).is('closed_at', null).maybeSingle()
+    const { data, error } = await supabase.from('shifts').select('id').eq('branch_id', branch.id).eq('opened_by', user).is('closed_at', null).maybeSingle()
+    // when the lookup fails, keep what this device remembers instead of pretending no shift is open
+    if (error) { setErr(t(keyOf(error))); return }
     const id = data?.id ?? null
     setShift(branch.id, user, id); setShiftId(id)
-    if (id) setSummary(await rpc<Summary>('shift_summary', { p_shift: id }))
-  }, [branch.id, user])
+    if (!id) return
+    try { setSummary(await rpc<Summary>('shift_summary', { p_shift: id })) } catch (e) { setErr(t(keyOf(e))) }
+  }, [branch.id, user, t])
   useEffect(() => { if (navigator.onLine) void load() }, [load])
 
   async function open() {
+    if (busy) return
     setErr(null)
-    const v = toMinor(float || '0', tenant.currency_decimals)
-    if (!Number.isFinite(v)) return setErr(t('Enter a valid amount'))
-    try { const id = await rpc<string>('open_shift', { p_branch: branch.id, p_float: v }); setShift(branch.id, user, id); setShiftId(id); await load() }
-    catch (e) { setErr((e as Error).message) }
+    const v = toMinor(float.trim() || '0', tenant.currency_decimals)
+    if (!Number.isFinite(v) || v < 0) return setErr(t('Enter a valid amount'))
+    setBusy(true)
+    try { const id = await rpc<string>('open_shift', { p_branch: branch.id, p_float: v }); setShift(branch.id, user, id); setShiftId(id); setFloat(''); setZReport(null); await load() }
+    catch (e) { setErr(t(keyOf(e))) } finally { setBusy(false) }
   }
   async function close() {
+    if (busy) return
     setErr(null)
     const v = toMinor(counted, tenant.currency_decimals)
-    if (!Number.isFinite(v)) return setErr(t('Enter the counted cash'))
-    try { const z = await rpc<Summary>('close_shift', { p_shift: shiftId, p_counted: v }); setShift(branch.id, user, null); setShiftId(null); setSummary(null); setZReport(z) }
-    catch (e) { setErr((e as Error).message) }
+    if (!Number.isFinite(v) || v < 0) return setErr(t('Enter the counted cash'))
+    setBusy(true)
+    try { const z = await rpc<Summary>('close_shift', { p_shift: shiftId, p_counted: v }); setShift(branch.id, user, null); setShiftId(null); setSummary(null); setCounted(''); setZReport(z) }
+    catch (e) { setErr(t(keyOf(e))) } finally { setBusy(false) }
   }
   async function noSale() {
-    const ok = await approval.run((pin) => rpc('log_drawer_open', { p_branch: branch.id, p_reason: drawerReason, p_pin: pin ?? null }))
-    if (ok !== null) setDrawerReason('')
+    setNote(null)
+    const ok = await approval.run((pin) => rpc('log_drawer_open', { p_branch: branch.id, p_reason: drawerReason.trim(), p_pin: pin ?? null }))
+    if (ok !== null) { setDrawerReason(''); setNote(t('Drawer opening logged.')) }
   }
-  async function xReport() { if (shiftId) { const x = await rpc<Summary>('shift_summary', { p_shift: shiftId }); setSummary(x); setPrint({ kind: 'X', data: x }) } }
+  async function xReport() {
+    if (!shiftId) return
+    setErr(null)
+    try { const x = await rpc<Summary>('shift_summary', { p_shift: shiftId }); setSummary(x); setPrint({ kind: 'X', data: x }) } catch (e) { setErr(t(keyOf(e))) }
+  }
 
   const m = (v: number | null | undefined) => (v == null ? '—' : fmt(v, tenant, lang))
   return (
@@ -81,7 +101,7 @@ export default function Shift() {
           <h2>{t('Open shift')}</h2>
           <label className="field"><span>{t('Opening cash float')} ({tenant.currency})</span>
             <input id="shift-float" inputMode="decimal" value={float} onChange={(e) => setFloat(e.target.value)} placeholder="0" /></label>
-          <button className="primary big" onClick={open}>{t('Open shift')}</button>
+          <button className="primary big" onClick={open} disabled={busy}>{t('Open shift')}</button>
         </section>
       ) : (
         <>
@@ -100,7 +120,7 @@ export default function Shift() {
             {summary?.moves && summary.moves.length > 0 && (
               <ul className="feed">{summary.moves.map((x, i) => (
                 <li key={i}><span className={`feed-ico ${x.kind === 'out' ? 'bad' : ''}`} aria-hidden="true">{x.kind === 'out' ? '−' : '+'}</span>
-                  <div><b>{x.reason}</b><p className="muted small">{t(COUNTER_LABEL[x.counter] ?? x.counter)} · {new Date(x.at).toLocaleTimeString(lang === 'ar' ? 'ar-u-nu-latn' : undefined, { hour: '2-digit', minute: '2-digit' })}</p></div>
+                  <div><b>{x.reason}</b><p className="muted small">{t(COUNTER_LABEL[x.counter] ?? x.counter)} · {new Date(x.at).toLocaleTimeString(when(lang), { hour: '2-digit', minute: '2-digit' })}</p></div>
                   <b className="num">{x.kind === 'out' ? '−' : '+'}{m(x.amount)}</b></li>))}</ul>)}
           </section>
           <section className="card stack">
@@ -108,25 +128,26 @@ export default function Shift() {
             <p className="muted">{t('Count the cash in the drawer and enter the total. The expected amount is shown after you close.')}</p>
             <label className="field"><span>{t('Counted cash')} ({tenant.currency})</span>
               <input id="shift-counted" inputMode="decimal" value={counted} onChange={(e) => setCounted(e.target.value)} /></label>
-            <button className="primary" onClick={close} disabled={!counted}>{t('Close shift and print Z report')}</button>
+            <button className="primary" onClick={close} disabled={!counted.trim() || busy}>{t('Close shift and print Z report')}</button>
           </section>
           <section className="card stack">
             <h2>{t('Open drawer without a sale')}</h2>
             <label className="field"><span>{t('Reason')}</span><input id="drawer-reason" value={drawerReason} onChange={(e) => setDrawerReason(e.target.value)} /></label>
             <button onClick={noSale} disabled={!drawerReason.trim()}>{t('Log drawer opening')}</button>
-            {approval.error && <p className="error">{approval.error}</p>}
+            {approval.error && <p className="error" role="alert">{approval.error}</p>}
+            {note && <p className="success" role="status">{note}</p>}
           </section>
         </>
       )}
+      {err && <p className="error" role="alert">{err}</p>}
       <Checklists />
-      {err && <p className="error">{err}</p>}
       {move && shiftId && <CashMoveDialog kind={move} shiftId={shiftId} onClose={() => setMove(null)} onDone={(x) => { setSummary(x); setMove(null) }} />}
       {print && (
         <PrintDoc paper="80" onDone={() => setPrint(null)}>
           <div className="receipt">
             <div className="r-center"><b>{tenant.name}</b><div>{branch.name}</div>
               <div><b>{print.kind === 'X' ? 'X report / تقرير X' : 'Z report / تقرير Z'}</b></div>
-              <div>{new Date(print.data.printed_at ?? Date.now()).toLocaleString(lang === 'ar' ? 'ar-u-nu-latn' : undefined)}</div>
+              <div>{new Date(print.data.printed_at ?? Date.now()).toLocaleString(when(lang))}</div>
               <div>{s.member?.display_name}</div></div>
             <ShiftDl r={print.data} m={m} final={print.kind === 'Z'} />
             {print.kind === 'X' && <p className="r-note">{t('Mid-shift report. The shift stays open.')}</p>}
@@ -140,15 +161,16 @@ export default function Shift() {
 
 function ShiftDl({ r, m, final }: { r: Summary; m: (v: number | null | undefined) => string; final?: boolean }) {
   const { t, lang } = useT()
+  const s = useSession()
   return (
     <dl className="dl">
-      <dt>{t('Opened')}</dt><dd>{new Date(r.shift.opened_at).toLocaleString(lang === 'ar' ? 'ar-u-nu-latn' : undefined)}</dd>
-      {final && <><dt>{t('Closed')}</dt><dd>{r.shift.closed_at && new Date(r.shift.closed_at).toLocaleString(lang === 'ar' ? 'ar-u-nu-latn' : undefined)}</dd></>}
+      <dt>{t('Opened')}</dt><dd>{new Date(r.shift.opened_at).toLocaleString(when(lang))}</dd>
+      {final && <><dt>{t('Closed')}</dt><dd>{r.shift.closed_at && new Date(r.shift.closed_at).toLocaleString(when(lang))}</dd></>}
       <dt>{t('Invoices')}</dt><dd>{r.invoices}</dd>
       <dt>{t('Sales')}</dt><dd>{m(r.sales_total)}</dd>
       {r.discounts_total != null && r.discounts_total > 0 && <><dt>{t('Discounts')}</dt><dd>{m(r.discounts_total)}</dd></>}
       <dt>{t('Refunds')}</dt><dd>{m(r.refunds_total)} ({r.credit_notes})</dd>
-      <dt>{t('VAT')}</dt><dd>{m(r.tax_total)}</dd>
+      <dt>{taxLabel(s.tenant)}</dt><dd>{m(r.tax_total)}</dd>
       {Object.entries(r.tenders).map(([k, v]) => <Fragment key={k}><dt>{tenderLabel(k, lang)}</dt><dd>{m(v)}</dd></Fragment>)}
       {r.methods && Object.entries(r.methods).map(([k, v]) => <Fragment key={k}><dt className="sub">· {k}</dt><dd>{m(v)}</dd></Fragment>)}
       <dt>{t('Opening float')}</dt><dd>{m(r.shift.opening_float)}</dd>
@@ -162,20 +184,26 @@ function ShiftDl({ r, m, final }: { r: Summary; m: (v: number | null | undefined
 }
 
 function CashMoveDialog({ kind, shiftId, onClose, onDone }: { kind: 'in' | 'out'; shiftId: string; onClose: () => void; onDone: (s: Summary) => void }) {
-  const { t, lang } = useT()
+  const { t } = useT()
   const s = useSession()
   const tenant = s.tenant!
   const approval = useApproval()
   const [f, setF] = useState({ amount: '', counter: 'safe', reason: '', account_id: '' })
-  const [accounts, setAccounts] = useState<{ id: string; code: string; name_en: string; name_ar: string }[]>([])
+  const [accounts, setAccounts] = useState<{ id: string; code: string; name_en: string; name_ar: string }[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const setError = approval.setError
   useEffect(() => {
     if (kind === 'out') void supabase.from('accounts').select('id, code, name_en, name_ar').eq('tenant_id', tenant.id).eq('is_active', true)
-      .in('section', ['operating_expense', 'other_expense']).order('code').then(({ data }) => setAccounts(data ?? []))
-  }, [kind, tenant.id])
-  const amt = toMinor(f.amount || '0', tenant.currency_decimals)
+      .in('section', ['operating_expense', 'other_expense']).order('code').then(({ data, error }) => { if (error) setError(t(keyOf(error))); setAccounts(data ?? []) })
+  }, [kind, tenant.id, t, setError])
   async function save() {
-    const r = await approval.run((pin) => rpc<Summary>('cash_move', { p: { shift_id: shiftId, kind, amount: amt, counter: f.counter, reason: f.reason,
+    if (busy) return
+    const amt = toMinor(f.amount, tenant.currency_decimals)
+    if (!Number.isFinite(amt) || amt <= 0) { setError(t('Enter a valid amount')); return }
+    setBusy(true)
+    const r = await approval.run((pin) => rpc<Summary>('cash_move', { p: { shift_id: shiftId, kind, amount: amt, counter: f.counter, reason: f.reason.trim(),
       account_id: f.counter === 'expense' ? f.account_id : null, approver_pin: pin ?? null } }))
+    setBusy(false)
     if (r) onDone(r)
   }
   const counters = kind === 'out' ? ['safe', 'bank', 'expense', 'owner'] : ['safe', 'bank', 'owner']
@@ -189,11 +217,12 @@ function CashMoveDialog({ kind, shiftId, onClose, onDone }: { kind: 'in' | 'out'
         {f.counter === 'expense' && (
           <label className="field"><span>{t('Expense account')}</span>
             <select id="cm-account" value={f.account_id} onChange={(e) => setF({ ...f, account_id: e.target.value })}>
-              <option value="">—</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.code} · {lang === 'ar' ? a.name_ar : a.name_en}</option>)}</select></label>)}
+              <option value="">—</option>{(accounts ?? []).map((a) => <option key={a.id} value={a.id}>{a.code} · {rn(a.name_en, a.name_ar)}</option>)}</select></label>)}
+        {f.counter === 'expense' && accounts?.length === 0 && <p className="muted small">{t('You cannot see the expense accounts. Ask a manager to record this expense, or take the cash to the safe instead.')}</p>}
         <label className="field"><span>{t('Reason')}</span><input id="cm-reason" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></label>
-        {approval.error && <p className="error">{approval.error}</p>}
+        {approval.error && <p className="error" role="alert">{approval.error}</p>}
         <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button>
-          <button className="primary" disabled={!(amt > 0) || !f.reason.trim() || (f.counter === 'expense' && !f.account_id)}>{t('Save')}</button></div>
+          <button className="primary" disabled={!f.amount.trim() || !f.reason.trim() || (f.counter === 'expense' && !f.account_id) || busy}>{t('Save')}</button></div>
       </form>
       {approval.dialog}
     </Modal>
@@ -202,27 +231,37 @@ function CashMoveDialog({ kind, shiftId, onClose, onDone }: { kind: 'in' | 'out'
 
 /** Opening / closing / custom checklists for today at this branch: tick each task; who and when is kept. */
 function Checklists() {
-  const { t } = useT()
+  const { t, lang } = useT()
   const s = useSession()
+  const tenantId = s.tenant!.id, branchId = s.branch!.id
   const [lists, setLists] = useState<{ id: string; name: string; items: string[] }[]>([])
   const [runs, setRuns] = useState<Record<string, { done: Record<string, { by: string; at: string }>; completed_at: string | null }>>({})
+  const [err, setErr] = useState<string | null>(null)
   const load = useCallback(async () => {
-    const [a, b] = await Promise.all([supabase.from('checklists').select('id, name, items').eq('tenant_id', s.tenant!.id).eq('is_active', true).order('name'),
-      supabase.from('checklist_runs').select('checklist_id, done, completed_at, run_date').eq('branch_id', s.branch!.id).order('run_date', { ascending: false }).limit(50)])
+    // the database keeps each run under the shop's own calendar day
+    const [a, b] = await Promise.all([supabase.from('checklists').select('id, name, items').eq('tenant_id', tenantId).eq('is_active', true).order('name'),
+      supabase.from('checklist_runs').select('checklist_id, done, completed_at, run_date').eq('branch_id', branchId).eq('run_date', today())])
+    const bad = a.error ?? b.error
+    if (bad) { setErr(t(keyOf(bad))); return }
     setLists(a.data ?? [])
-    const today = new Date().toLocaleDateString('en-CA')
-    setRuns(Object.fromEntries(((b.data ?? []) as { checklist_id: string; done: Record<string, { by: string; at: string }>; completed_at: string | null; run_date: string }[]).filter((r) => r.run_date === today).map((r) => [r.checklist_id, r])))
-  }, [s.tenant, s.branch])
+    setRuns(Object.fromEntries(((b.data ?? []) as { checklist_id: string; done: Record<string, { by: string; at: string }>; completed_at: string | null }[]).map((r) => [r.checklist_id, r])))
+  }, [tenantId, branchId, t])
   useEffect(() => { void load() }, [load])
-  if (!lists.length) return null
+  async function tick(list: string, index: number, done: boolean) {
+    setErr(null)
+    try { await rpc('tick_checklist', { p_checklist: list, p_branch: branchId, p_index: index, p_done: done }) } catch (e) { setErr(t(keyOf(e))) }
+    await load()
+  }
+  if (!lists.length) return err ? <p className="error" role="alert">{err}</p> : null
   return (
     <section className="card stack">
       <h2>{t('Today\'s checklists')}</h2>
+      {err && <p className="error" role="alert">{err}</p>}
       {lists.map((l) => { const r = runs[l.id]
         return <div key={l.id} className="stack"><b>{l.name}{r?.completed_at ? ` ✓` : ''}</b>
           {l.items.map((it, i) => { const d = r?.done?.[String(i)]
-            return <label key={i} className="check"><input id={`ck-${l.id}-${i}`} type="checkbox" checked={Boolean(d)} onChange={async (e) => { await rpc('tick_checklist', { p_checklist: l.id, p_branch: s.branch!.id, p_index: i, p_done: e.target.checked }); void load() }} />
-              {it}{d && <span className="muted small"> · {d.by} {new Date(d.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>}</label> })}</div> })}
+            return <label key={i} className="check"><input id={`ck-${l.id}-${i}`} type="checkbox" checked={Boolean(d)} onChange={(e) => void tick(l.id, i, e.target.checked)} />
+              {it}{d && <span className="muted small"> · {d.by} {new Date(d.at).toLocaleTimeString(when(lang), { hour: '2-digit', minute: '2-digit' })}</span>}</label> })}</div> })}
     </section>
   )
 }
