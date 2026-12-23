@@ -146,7 +146,7 @@ export default function Shift() {
         <PrintDoc paper="80" onDone={() => setPrint(null)}>
           <div className="receipt">
             <div className="r-center"><b>{tenant.name}</b><div>{branch.name}</div>
-              <div><b>{print.kind === 'X' ? 'X report / تقرير X' : 'Z report / تقرير Z'}</b></div>
+              <div><b>{print.kind === 'X' ? t('X report') : t('Z report')}</b></div>
               <div>{new Date(print.data.printed_at ?? Date.now()).toLocaleString(when(lang))}</div>
               <div>{s.member?.display_name}</div></div>
             <ShiftDl r={print.data} m={m} final={print.kind === 'Z'} />

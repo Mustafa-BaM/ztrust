@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Lock, Pencil, Trash2 } from 'lucide-react'
 import { useConfirm } from '../components/Confirm'
 import { Modal } from '../components/ui'
-import { countryName, currencyName, rn, useName, useT } from '../lib/i18n'
+import { countryName, currencyName, printLangs, rn, useName, useT, type PrintLangs } from '../lib/i18n'
 import { useSession } from '../lib/session'
 import { friendly, parseError, rpc, supabase, supabaseUrl } from '../lib/supabase'
 import type { Category, DeliveryChannel, Membership, PermDef, RolePkg, RoleTemplate, Station } from '../lib/types'
@@ -750,7 +750,7 @@ function Business() {
     receipt_cr: st.receipt_cr ?? '', receipt_website: st.receipt_website ?? '', receipt_header: st.receipt_header ?? '',
     receipt_terms: st.receipt_terms ?? '', receipt_footer: st.receipt_footer ?? '',
     logo_show: st.logo_show ?? true, logo_size: st.logo_size ?? 's', receipt_font: st.receipt_font ?? 'plex-mono', receipt_font_size: st.receipt_font_size ?? 'm',
-    receipt_langs: st.receipt_langs ?? (tn.default_language === 'ar' ? 'both' : 'ui'),
+    receipt_langs: printLangs(tn),
   })
   const [logo, setLogo] = useState({ url: tn.logo_url, mono: st.logo_mono_url ?? null as string | null })
   const [logoBusy, setLogoBusy] = useState(false)
@@ -851,8 +851,8 @@ function Business() {
             {RECEIPT_FONTS.map((f) => <option key={f.key} value={f.key} style={{ fontFamily: f.stack }}>{f.label}</option>)}</select></label>
           <label className="field"><span>{t('Text size')}</span><select id="r-font-size" value={r.receipt_font_size} onChange={(e) => setR({ ...r, receipt_font_size: e.target.value as 's' | 'm' | 'l' })}>
             <option value="s">{t('Small')}</option><option value="m">{t('Medium')}</option><option value="l">{t('Large')}</option></select></label>
-          <label className="field"><span>{t('Receipt languages')}</span><select id="r-langs" value={r.receipt_langs} onChange={(e) => setR({ ...r, receipt_langs: e.target.value as 'both' | 'en' | 'ar' | 'ui' })}>
-            <option value="ui">{t('Same as the app language')}</option><option value="both">{t('English and Arabic')}</option><option value="en">English</option><option value="ar">العربية</option></select></label>
+          <label className="field"><span>{t('Languages on receipts and printed documents')}</span><select id="r-langs" value={r.receipt_langs} onChange={(e) => setR({ ...r, receipt_langs: e.target.value as PrintLangs })}>
+            <option value="ui_en">{t('App language with English')}</option><option value="ui">{t('Same as the app language')}</option><option value="both">{t('English and Arabic')}</option><option value="en">English</option><option value="ar">العربية</option></select></label>
           <label className="field span2"><span>{t('Closing message')}</span><input id="r-footer" value={r.receipt_footer} onChange={(e) => setR({ ...r, receipt_footer: e.target.value })} placeholder="شكراً لزيارتكم · Thank you" /></label>
           <div className="row end span2">{msg && <span className={msg.ok ? 'muted' : 'error'} role="status">{msg.text}</span>}<button className="primary" disabled={saving} onClick={() => void save()}>{t('Save')}</button></div>
         </div>

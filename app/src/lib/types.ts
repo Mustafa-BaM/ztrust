@@ -44,8 +44,8 @@ export interface TenantSettings {
   hr_indemnity_after_days?: number; hr_indemnity_cap_months?: number
   petty_custodian?: string
   hr_insurance_base?: 'basic' | 'gross'
-  /** receipt labels: both languages (default), English or Arabic */
-  receipt_langs?: 'both' | 'en' | 'ar' | 'ui'
+  /** languages on receipts and every printed document: English with Arabic, one of them, the app's language, or the app's language with English beside it */
+  receipt_langs?: 'both' | 'en' | 'ar' | 'ui' | 'ui_en'
 }
 
 export interface ModifierGroup { id: string; name: string; name_ar: string | null; min_select: number; max_select: number; sort: number }
