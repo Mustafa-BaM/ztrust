@@ -65,8 +65,11 @@ begin
 
   update tenants set plan = 'free' where id = v_t;
   assert not public.has_feature(v_t, 'purchasing'), 'purchasing is not in Free';
-  assert public.has_feature(v_t, 'kitchen'), 'the kitchen screen is in Free';
-  assert not public.role_has(v_t, 'owner', 'finance.view') and public.role_has(v_t, 'owner', 'expenses.create') and public.role_has(v_t, 'owner', 'sale.create'), 'accounting is paid; selling and expenses are free';
+  assert public.role_has(v_t, 'owner', 'sale.create') and public.role_has(v_t, 'owner', 'catalog.manage') and public.role_has(v_t, 'owner', 'customers.manage'), 'Free sells';
+  assert not exists (select 1 from unnest(array['reports.all','reports.exceptions','kds.view','kds.bump','inventory.view','inventory.adjust','inventory.receive','expenses.create','finance.view']) k where public.role_has(v_t, 'owner', k)), 'and does nothing else';
+  assert not public.has_feature(v_t, 'kitchen') and not public.has_feature(v_t, 'job_cards'), 'no kitchen screen or job cards in Free';
+  begin insert into tasks(tenant_id, title) values (v_t, 'Call the supplier'); assert false, 'tasks start at Starter';
+  exception when sqlstate 'ZT422' then null; end;
   begin perform public._require_feature(v_t, 'purchasing'); assert false, 'locked module must refuse';
   exception when sqlstate 'ZT422' then null; end;
 
@@ -104,6 +107,7 @@ begin
   -- a paid package opens its modules; a lapsed one falls back after a week
   update tenants set plan = 'starter', plan_renews_at = now() + interval '20 days' where id = v_t;
   assert public.has_feature(v_t, 'purchasing') and public.role_has(v_t, 'owner', 'payables.pay') and (public.plan_position(v_t)->>'over') is null, 'Starter opens purchasing and paying suppliers';
+  assert public.has_feature(v_t, 'kitchen') and public.role_has(v_t, 'owner', 'reports.all') and public.role_has(v_t, 'owner', 'kds.view') and public.role_has(v_t, 'owner', 'expenses.create') and public.role_has(v_t, 'owner', 'inventory.adjust'), 'Starter opens reports, kitchen, stock and expenses';
   assert not public.role_has(v_t, 'owner', 'finance.view') and not public.role_has(v_t, 'owner', 'payroll.run'), 'the books and payroll start at Business';
   update tenants set features = features || '{"transfers":true}' where id = v_t;
   assert not public.has_feature(v_t, 'transfers'), 'transfers start at Business';

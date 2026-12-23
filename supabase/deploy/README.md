@@ -13,6 +13,9 @@ that holds everything they had until they renew; requests waiting for payment at
 
 `part9.sql` (migration 0040: selling never stops because of the package, 14-day trial) can be applied on its own to a database that already has parts 1–8.
 
+`part10.sql` (migration 0041: Free sells only, Business 3 branches / 5 users, Pro 5 branches / 15 users, quote requests) can be applied on its own to a database that already has parts 1–9. Same order: `part10.sql`, then the app, then the site.
+Quote requests are read in Table Editor → `quote_requests`; no e-mail is sent for them.
+
 `part5.sql` (migrations 0030–0032: sample data per business type, gym calendar default, subscriptions and plans) can be applied on its own to a database that already has parts 1–4.
 
 For e-mail to reach customers: Authentication → URL Configuration (Site URL and Redirect URLs = the app address) and Authentication → SMTP (the built-in sender only writes to members of the Supabase organization).
