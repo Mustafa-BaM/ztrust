@@ -1,7 +1,7 @@
 import { FileText, LogOut, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
 import { LangPicker } from './LangPicker'
 import { useEffect, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { configureHub, hubSettings, useHub } from '../lib/hub'
 import { useT } from '../lib/i18n'
 import { LockIcon, NAV_GROUPS, useNav } from '../lib/nav'
@@ -15,6 +15,11 @@ import { ThemePicker } from './ThemePicker'
 import { Logo } from './ui'
 
 /** Sidebar (open with names and groups, or a slim icon rail) + slim top bar with search (Ctrl K) and theme. */
+/** Screens that open only for those the menu offers them to. Settings stays open to everyone: each person sets their own PIN and device there. */
+const GUARDED = new Set(['/pos', '/shift', '/sales', '/quotes', '/customers', '/calendar', '/reservations', '/orders', '/deliveries', '/kds', '/products', '/inventory',
+  '/purchasing', '/promotions', '/dashboard', '/reports', '/accounting', '/hr', '/attendance', '/subscription'])
+const PAID: Record<string, string> = { '/purchasing': 'purchasing', '/promotions': 'promotions', '/accounting': 'accounting', '/hr': 'payroll' }
+
 export default function Layout() {
   const { t, lang } = useT()
   const s = useSession()
@@ -55,6 +60,11 @@ export default function Layout() {
     return () => window.removeEventListener('keydown', k)
   }, [open, set])
 
+  // a screen the menu does not offer this user does not open by typing its address either: a paid one leads to Subscription, any other to the user's first screen
+  if (GUARDED.has(loc.pathname) && !nav.some((n) => !n.locked && n.to === loc.pathname)) {
+    const paid = nav.find((n) => n.locked && n.to.endsWith(`for=${PAID[loc.pathname]}`))
+    return <Navigate to={paid?.to ?? nav.find((n) => !n.locked)?.to ?? '/tasks'} replace />
+  }
   const groups = (Object.keys(NAV_GROUPS) as (keyof typeof NAV_GROUPS)[]).map((g) => ({ g, items: nav.filter((n) => n.group === g) })).filter((x) => x.items.length)
   return (
     <div className={`shell ${open ? 'side-open' : 'side-closed'}`}>
