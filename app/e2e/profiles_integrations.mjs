@@ -43,7 +43,7 @@ const browser = await chromium.launch()
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 const p = await ctx.newPage(); p.on('pageerror', (e) => console.log('PAGE ERROR', e.message))
 await p.goto(APP)
-await p.getByRole('button', { name: 'Start 7-day free trial' }).click()
+await p.getByRole('button', { name: 'Start 14-day free trial' }).click()
 await p.fill('#login-email', mail('own')); await p.fill('#login-password', PASS); await p.getByRole('button', { name: 'Create account' }).click()
 await p.selectOption('#ob-country', 'KW'); await p.getByRole('button', { name: 'Next' }).click()
 

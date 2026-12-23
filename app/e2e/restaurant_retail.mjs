@@ -22,7 +22,7 @@ p.on('pageerror', (e) => console.log('PAGE ERROR', e.message))
 await p.addInitScript(() => { window.print = () => setTimeout(() => window.dispatchEvent(new Event('afterprint')), 50) })
 
 await p.goto(APP)
-await p.getByRole('button', { name: 'Start 7-day free trial' }).click()
+await p.getByRole('button', { name: 'Start 14-day free trial' }).click()
 await p.fill('#login-email', mail('own')); await p.fill('#login-password', PASS); await p.getByRole('button', { name: 'Create account' }).click()
 await p.selectOption('#ob-country', 'KW'); await p.getByRole('button', { name: 'Next' }).click()
 await p.getByRole('button', { name: /^Restaurant/ }).click(); await p.getByRole('button', { name: 'Next' }).click()

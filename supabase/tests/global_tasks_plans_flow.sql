@@ -86,14 +86,17 @@ begin
     'lines', jsonb_build_array(jsonb_build_object('item_id', v_item, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('tender', 'cash', 'amount', 10000))));
   assert exists (select 1 from journal_entries where tenant_id = v_t and source_type = 'sale' and source_id = (r->>'id')::uuid), 'a sale on Free is in the ledger';
 
-  -- an ended trial is held to Free; over the cap, selling stops but nothing is deleted
+  -- an ended trial is held to Free; over the cap, selling carries on and nothing more can be added
   update tenants set plan = 'trial', trial_ends_at = now() - interval '1 day' where id = v_t;
   assert not public.has_feature(v_t, 'purchasing') and public.plan_position(v_t)->>'plan' = 'free', 'ended trial = Free';
   set local session_replication_role = replica;
   insert into items(tenant_id, name, price) values (v_t, 'Left over from the trial', 1000);
   set local session_replication_role = origin;
   assert public.plan_position(v_t)->>'over' = 'items', 'over the catalogue cap';
-  begin insert into sales(tenant_id, branch_id) values (v_t, v_b); assert false, 'selling must pause while over the limits';
+  r := public.complete_sale(jsonb_build_object('tenant_id', v_t, 'branch_id', v_b, 'shift_id', (select id from shifts where branch_id = v_b and closed_at is null limit 1), 'client_id', gen_random_uuid(),
+    'lines', jsonb_build_array(jsonb_build_object('item_id', v_item, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('tender', 'cash', 'amount', 10000))));
+  assert exists (select 1 from sales where id = (r->>'id')::uuid), 'selling carries on while over the limits';
+  begin insert into items(tenant_id, name, price) values (v_t, 'One more', 1000); assert false, 'nothing more can be added while over the limits';
   exception when sqlstate 'ZT422' then null; end;
   begin r := public.request_plan_change(v_t, 'free'); assert false, 'Free refused while the catalogue is too big';
   exception when sqlstate 'ZT422' then null; end;

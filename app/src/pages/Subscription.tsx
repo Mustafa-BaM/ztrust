@@ -156,11 +156,11 @@ export default function Subscription() {
       {pos?.over && (
         <section className="panel sub-over" id="sub-over" role="alert">
           <Lock size={18} aria-hidden="true" />
-          <div><b>{t('Selling is paused: this business is over the limits of its package.')}</b>
+          <div><b>{t('This business is over the limits of its package. Selling carries on.')}</b>
             <p>{{ items: t('You have {n} active products and the package allows {max}.', { n: pos.usage.items, max: pos.limits?.items ?? 0 }),
                  users: t('You have {n} active users and the package allows {max}.', { n: pos.usage.users, max: pos.limits?.users ?? 0 }),
                  branches: t('You have {n} active branches and the package allows {max}.', { n: pos.usage.branches, max: pos.limits?.branches ?? 0 }) }[pos.over]}
-              {' '}{t('Choose a larger package below, or deactivate what is over, and selling carries on at once.')}</p></div>
+              {' '}{t('No more can be added until you choose a larger package below or deactivate what is over.')}</p></div>
         </section>)}
       {wantName && wantPlan && wantOpen && (
         <section className="panel sub-want" id="sub-want" role="status">

@@ -17,7 +17,7 @@ const p = await (await browser.newContext({ viewport: { width: 1366, height: 900
 p.on('pageerror', (e) => { throw new Error('PAGE ERROR ' + e.message) })
 
 await p.goto(APP)
-await p.getByRole('button', { name: 'Start 7-day free trial' }).click()
+await p.getByRole('button', { name: 'Start 14-day free trial' }).click()
 await p.fill('#login-email', email); await p.fill('#login-password', 'Secret#2026'); await p.getByRole('button', { name: 'Create account' }).click()
 await p.selectOption('#ob-country', 'KW'); await p.getByRole('button', { name: 'Next' }).click()
 await p.locator('.choice.profile').filter({ has: p.locator('b', { hasText: /^Restaurant$/ }) }).click(); await p.getByRole('button', { name: 'Next' }).click()
@@ -28,7 +28,7 @@ const T = sql(`select tenant_id from memberships m join auth.users u on u.id=m.u
 assert(Number(sql(`select count(*) from items where tenant_id='${T}'`)) === 15, 'sample restaurant menu loaded')
 log('onboarding with sample data: 15 menu items, welcome checklist shown')
 
-await p.getByRole('link', { name: /Trial: 7 days left/ }).click()
+await p.getByRole('link', { name: /Trial: 14 days left/ }).click()
 await p.getByText('Free trial — everything unlocked').waitFor()
 assert(await p.locator('.plan').count() === 4, 'four plans')
 const price = (code) => p.locator(`.plan[data-plan="${code}"] .plan-price b`).textContent()
@@ -102,11 +102,12 @@ assert((await p.locator('#sub-want').textContent()).includes('Recipes'), 'switch
 assert(sql(`select has_feature('${T}','recipes')`) === 'f', 'the module stays off until the package is paid')
 log('Free: locked menu items, paid module switch leads to Subscription, comparison table, products meter')
 
-// over the limits (as after a trial that ended with more data): selling pauses and every screen says why
+// over the limits (as after a trial that ended with more data): selling carries on, and every screen says what is over
 sql(`set session_replication_role = replica; insert into items (tenant_id, name, price) select '${T}', 'Extra ' || g, 1000 from generate_series(1, 20) g`)
 await p.reload()
 await p.locator('#sub-over').waitFor(); await p.locator('#over-chip').waitFor()
 assert((await p.locator('#sub-over').textContent()).includes('35 active products and the package allows 30'), 'over-limit alert gives the numbers')
+assert((await p.locator('#sub-over').textContent()).includes('Selling carries on'), 'the alert says that selling carries on')
 await p.screenshot({ path: `${SHOTS}/sub-6-over.png`, fullPage: true })
 sql(`delete from items where tenant_id='${T}' and name like 'Extra %'`)
 await p.reload(); await p.locator('.sub-usage').waitFor()

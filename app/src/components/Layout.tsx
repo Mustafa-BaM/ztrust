@@ -38,7 +38,7 @@ export default function Layout() {
   const open = (prefs.sidebar ?? (wide ? 'open' : 'closed')) === 'open'
   const trialDays = s.tenant ? Math.ceil((new Date(s.tenant.trial_ends_at).getTime() - Date.now()) / 86_400_000) : 0
   const current = nav.find((n) => loc.pathname.startsWith(n.to))
-  // over the package's limits (after a trial ends or a downgrade): the database pauses selling, so say it on every screen
+  // over the package's limits (after a trial ends or a downgrade): nothing more can be added, so say it on every screen; selling carries on
   const [over, setOver] = useState(false)
   const tid = s.tenant?.id, plan = s.tenant?.plan
   useEffect(() => {
@@ -110,8 +110,8 @@ export default function Layout() {
               </select>
             ) : <span className="tb-chip"><FileText size={14} aria-hidden="true" />{lang === 'ar' && s.branch?.name_ar ? s.branch.name_ar : s.branch?.name}</span>}
             {over && (s.role === 'owner'
-              ? <Link to="/subscription" id="over-chip" className="tb-chip bad">{t('Over package limits — selling is paused')}</Link>
-              : <span id="over-chip" className="tb-chip bad">{t('Over package limits — selling is paused')}</span>)}
+              ? <Link to="/subscription" id="over-chip" className="tb-chip amber">{t('Over package limits')}</Link>
+              : <span id="over-chip" className="tb-chip amber">{t('Over package limits')}</span>)}
             {lapsed && s.role === 'owner' && <Link to="/subscription" className="tb-chip amber">{t('Package expired — renew')}</Link>}
             {s.tenant?.plan === 'trial' && (s.role === 'owner'
               ? <Link to="/subscription" className="tb-chip amber">{trialDays >= 0 ? t('Trial: {n} days left', { n: trialDays }) : t('Trial ended — choose a plan')}</Link>

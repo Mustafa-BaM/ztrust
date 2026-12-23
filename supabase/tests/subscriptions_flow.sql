@@ -10,7 +10,7 @@ begin
   perform set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000001', true);
   v_t := public.create_tenant('{"name":"Sub Shop","country_code":"KW","business_profile":"grocery","business_type":"retail","branch_name":"Main","display_name":"Owner","pin":"4321"}');
   r := public.subscription_status(v_t);
-  assert r->>'state' = 'trial' and (r->>'trial_days_left')::int = 7, 'new business starts a 7-day trial: ' || r::text;
+  assert r->>'state' = 'trial' and (r->>'trial_days_left')::int = 14, 'new business starts a 14-day trial: ' || r::text;
   assert (r->'usage'->>'branches')::int = 1 and (r->'usage'->>'users')::int = 1, 'usage counted';
 
   -- trial is unlimited: a second branch is fine

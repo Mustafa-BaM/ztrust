@@ -23,7 +23,7 @@ async function business(profile, name, who) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ['geolocation'], geolocation: BRANCH_GEO })
   const p = await ctx.newPage(); p.on('pageerror', (e) => console.log('PAGE ERROR', e.message))
   await p.goto(APP)
-  await p.getByRole('button', { name: 'Start 7-day free trial' }).click()
+  await p.getByRole('button', { name: 'Start 14-day free trial' }).click()
   const email = `${profile.replace(/\W/g, '').toLowerCase()}g${run}@example.com`
   await p.fill('#login-email', email); await p.fill('#login-password', PASS); await p.getByRole('button', { name: 'Create account' }).click()
   await p.selectOption('#ob-country', 'KW'); await p.getByRole('button', { name: 'Next' }).click()
