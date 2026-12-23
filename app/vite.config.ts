@@ -26,14 +26,9 @@ export default defineConfig({
       workbox: {
         navigateFallback: '/index.html',
         globPatterns: ['**/*.{js,css,html,svg,woff2}'],
-        // a device downloads only the language it uses; that file is then kept for offline use
-        globIgnores: ['assets/{es,fr,zh,pt,ru,ur,tr,id,de}-*.js'],
+        // every language is kept on the device, so a till that starts without internet opens in its own language
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         runtimeCaching: [
-          {
-            urlPattern: ({ url, sameOrigin }) => sameOrigin && /^\/assets\/(es|fr|zh|pt|ru|ur|tr|id|de)-[\w-]+\.js$/.test(url.pathname),
-            handler: 'CacheFirst',
-            options: { cacheName: 'languages', expiration: { maxEntries: 12 } },
-          },
           {
             urlPattern: ({ url }) => url.origin === 'https://fonts.googleapis.com' || url.origin === 'https://fonts.gstatic.com',
             handler: 'CacheFirst',
