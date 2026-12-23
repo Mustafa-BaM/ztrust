@@ -185,7 +185,8 @@ function PoForm({ po, onClose, onSaved }: { po: PurchaseOrder | null; onClose: (
           <thead><tr><th>{t('Item')}</th><th className="num">{t('Qty')}</th><th className="num">{t('Unit cost')}</th><th className="num">{t('Total')}</th><th /></tr></thead>
           <tbody>{lines.map((l, i) => (
             <tr key={i}>
-              <td><div className="with-add">
+              {/* keep room for the item name on a phone; the table scrolls sideways instead */}
+              <td><div className="with-add" style={{ minInlineSize: 190 }}>
                 <select id={`po-item-${i}`} aria-label={t('Item')} value={l.item_id} onChange={(e) => pick(i, e.target.value)}>
                   <option value="">—</option>{items.map((x) => <option key={x.id} value={x.id}>{nameOf(x)}</option>)}</select>
                 <QuickAdd<Item> kind={addKind} onCreated={(row) => { addItem(row); pick(i, row.id, row) }} />

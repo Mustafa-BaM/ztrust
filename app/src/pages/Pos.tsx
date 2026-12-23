@@ -162,7 +162,7 @@ export default function Pos() {
   const search = useRef<HTMLInputElement>(null)
   const catTenant = useRef(tenant.id)
   // a code scanned while the catalogue is still arriving is looked up again once it has
-  const pendingScan = useRef<string | null>(null)
+  const pendingScan = useRef<string[]>([])
   const onKey = useRef<(e: KeyboardEvent) => void>(() => undefined)
 
   // another branch (or business) has its own parked sales
@@ -380,20 +380,22 @@ export default function Pos() {
     if (m && !code) return   // "3*" alone: the code is still to come
     const exact = items.find((i) => i.barcode === code || (i.sku && i.sku.toLowerCase() === code.toLowerCase()))
     const n = norm(code)
-    // one product left by the search is what Enter adds; with a quantity prefix the search runs on the code part
-    const byName = m ? items.filter((i) => (!cat || i.category_id === cat) && (norm(i.name).includes(n) || norm(i.name_ar ?? '').includes(n))) : filtered
+    // one product matching by name is what Enter adds. The search runs on the code itself, not on what the box
+    // holds now: with a quantity prefix that is only a part of it, and a scan replayed after loading finds the box empty
+    const byName = n ? items.filter((i) => (!cat || i.category_id === cat) && (norm(i.name).includes(n) || norm(i.name_ar ?? '').includes(n))) : []
     const pick = exact ?? (byName.length === 1 ? byName[0] : null)
     if (pick) { add(pick, qty); setQ(''); setMiss(null); return }
-    if (byName.length > 1) return   // several products match: the cashier picks one from the list
+    if (byName.length > 1) { if (!q.trim()) setQ(code); return }   // several products match: the cashier picks one from the list
     // the catalogue is still arriving: wait for it rather than call a product unknown
-    if (loadState === 'loading') { pendingScan.current = raw; setQ(''); setMsg(t('Still loading the products. {code} is looked up as soon as they arrive.', { code })); return }
+    if (loadState === 'loading') { pendingScan.current.push(raw); setQ(''); setMsg(t('Still loading the products. {code} is looked up as soon as they arrive.', { code })); return }
     notFound(code)
   }
   useEffect(() => {
-    if (loadState === 'loading' || !pendingScan.current) return
-    const raw = pendingScan.current
-    pendingScan.current = null
-    setMsg(null); scan(raw)
+    if (loadState === 'loading' || !pendingScan.current.length) return
+    const waiting = pendingScan.current
+    pendingScan.current = []
+    setMsg(null)
+    for (const raw of waiting) scan(raw)
   }, [loadState, catalog]) // eslint-disable-line react-hooks/exhaustive-deps
   /** an item added from the till: into the catalogue and straight onto the ticket */
   function itemAdded(row: Item) {
@@ -420,7 +422,7 @@ export default function Pos() {
   /** back to an empty till, without asking (after a sale, a park, or once the cashier has confirmed) */
   const reset = () => {
     setLines([]); setCustomer(null); setSaleNote(''); setSel(0); setTable(''); setCtx(null); setCoupon(null); setSplitKeys(null); setMsg(null); setDelivery(null)
-    setKept(null); setPlanErr(null); setSavedSig(sigOf([])); approval.setError(null)
+    setKept(null); setPlanErr(null); setWarn(null); setSavedSig(sigOf([])); approval.setError(null)
   }
   const snapshot = (): Held => ({ id: uuid(), at: new Date().toISOString(), lines, customer, note: saleNote || undefined, ctx, delivery, coupon, orderType, table })
   const park = () => { if (!canPark) return; saveHeld([...held, snapshot()]); reset() }
@@ -481,7 +483,7 @@ export default function Pos() {
   useEffect(() => {
     if (!s.has('customer_display') || typeof BroadcastChannel === 'undefined') return
     const ch = new BroadcastChannel(`zt-display-${tenant.id}`)
-    ch.postMessage({ type: 'cart', business: lang === 'ar' && tenant.name_ar ? tenant.name_ar : tenant.name, logo: tenant.logo_url, currency: tenant.currency, decimals: d, lang,
+    ch.postMessage({ type: 'cart', business: lang === 'ar' && tenant.name_ar ? tenant.name_ar : tenant.name, logo: tenant.logo_url, currency: tenant.currency, decimals: d, lang, tax_label: tenant.settings?.tax_label,
       lines: payLines.map((l) => ({ name: lineName(l), qty: l.qty, total: calcLine(l, tenant.prices_include_tax).total, promo: l.promo_discount ? l.promo_name : null })),
       promo: totals.promo, tax: totals.tax, total: totals.total, due, customer: customer?.name ?? null, points })
     ch.close()
