@@ -61,7 +61,7 @@ log('shift: cash out 10.000 to the safe with a reason; X report printed')
 // ---- serial numbers on the shelf
 await p.getByRole('link', { name: 'Inventory' }).click(); await p.getByRole('button', { name: 'Serial numbers' }).click()
 await p.selectOption('#ser-item', { label: 'Phone X' }); await p.fill('#ser-text', 'IMEI-A\nIMEI-B')
-await p.getByRole('button', { name: 'Register', exact: true }).click(); await p.getByText('2 serial numbers registered').waitFor()
+await p.getByRole('button', { name: 'Register', exact: true }).click(); await p.click('#confirm-yes'); await p.getByText('2 serial numbers registered').waitFor()
 log('inventory: 2 IMEI registered')
 
 // ---- POS: sell a phone with its serial, by card (K-Net)

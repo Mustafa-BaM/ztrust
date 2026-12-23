@@ -10,6 +10,15 @@ fs.mkdirSync(SHOTS, { recursive: true })
 const email = `owner${Date.now()}@example.com`
 const log = (...a) => console.log('✓', ...a)
 
+// a new category is added from the "+" beside the picker; an existing one is chosen by name
+const setCat = async (pg, name) => {
+  if (!name) return
+  const has = await pg.locator('#item-cat option', { hasText: new RegExp('^' + name + '$') }).count()
+  if (has) { await pg.selectOption('#item-cat', { label: name }); return }
+  await pg.locator('[data-quick-add="category"]').first().click(); await pg.fill('#qa-name', name)
+  await pg.locator('[role="dialog"]', { has: pg.locator('#qa-name') }).getByRole('button', { name: 'Save' }).click()
+  await pg.locator('#qa-name').waitFor({ state: 'detached' })
+}
 const browser = await chromium.launch()
 const ctx = await browser.newContext({ viewport: { width: 1366, height: 860 } })
 const page = await ctx.newPage()
@@ -42,8 +51,8 @@ await page.getByRole('link', { name: 'Products' }).click()
 for (const [n, ar, price, cost, bc] of [['Latte', 'لاتيه', '1.500', '0.400', '111'], ['Croissant', 'كرواسون', '0.900', '0.300', '222'], ['Spanish Latte', 'سبانش لاتيه', '1.750', '0.450', '333']]) {
   await page.getByRole('button', { name: 'Add item' }).click()
   await page.fill('#item-name', n); await page.fill('#item-name-ar', ar); await page.fill('#item-price', price)
-  await page.fill('#item-cost', cost); await page.fill('#item-barcode', bc); await page.fill('#item-newcat', n === 'Croissant' ? 'Bakery' : '')
-  if (n === 'Latte') await page.fill('#item-newcat', 'Coffee')
+  await page.fill('#item-cost', cost); await page.fill('#item-barcode', bc)
+  await setCat(page, n === 'Croissant' ? 'Bakery' : n === 'Latte' ? 'Coffee' : '')
   await page.getByRole('button', { name: 'Save' }).click()
   await page.locator('tbody td', { hasText: new RegExp('^' + n) }).first().waitFor()
 }
@@ -138,7 +147,7 @@ await page.getByRole('cell', { name: 'Sales', exact: true }).waitFor()
 await page.screenshot({ path: `${SHOTS}/8-trial-balance.png` })
 
 // Arabic RTL
-await page.getByRole('button', { name: 'العربية' }).click()
+await page.click('#lang-btn'); await page.getByRole('button', { name: 'العربية', exact: true }).click()
 await page.getByRole('link', { name: 'البيع' }).click()
 await page.waitForTimeout(500)
 const dir = await page.evaluate(() => document.documentElement.dir)
