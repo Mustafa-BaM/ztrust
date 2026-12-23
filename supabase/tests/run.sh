@@ -7,7 +7,7 @@ DATA="$(mktemp -d)"; PORT="${PORT:-$((55000 + RANDOM % 900))}"
 chown -R postgres "$DATA" 2>/dev/null || true
 as_pg() { if [ "$(id -u)" = 0 ]; then su postgres -s /bin/bash -c "$*"; else bash -c "$*"; fi; }
 as_pg "$PGBIN/initdb -D $DATA -A trust -U postgres >/dev/null"
-as_pg "$PGBIN/pg_ctl -D $DATA -o '-p $PORT -k /tmp' -l $DATA/log -w start >/dev/null"
+as_pg "$PGBIN/pg_ctl -D $DATA -o '-p $PORT -k /tmp -c timezone=Asia/Kuwait' -l $DATA/log -w start >/dev/null"
 trap 'as_pg "$PGBIN/pg_ctl -D $DATA -m immediate stop >/dev/null"; rm -rf "$DATA"' EXIT
 PSQL="psql -h /tmp -p $PORT -U postgres -d postgres -v ON_ERROR_STOP=1 -q"
 $PSQL -f "$ROOT/supabase/tests/bootstrap.sql"
