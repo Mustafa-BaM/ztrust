@@ -1,4 +1,4 @@
-import { dateLocale, loc } from '../lib/i18n'
+import { dateLocale, loc, printLangs } from '../lib/i18n'
 import { Banknote, Plus, Printer, ShoppingBag } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -6,7 +6,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useConfirm } from '../components/Confirm'
 import { CustomerPicker } from '../components/CustomerPicker'
 import { QuickAdd } from '../components/QuickAdd'
-import { fontStack } from '../components/Receipt'
+import { fontStack, labeler } from '../components/Receipt'
 import { Empty, Modal, useApproval } from '../components/ui'
 import { useName, useT } from '../lib/i18n'
 import { fmt, num, toMinor } from '../lib/money'
@@ -286,6 +286,7 @@ function TicketPrint({ w, customer, onDone }: { w: WorkOrder; customer: Customer
   const tn = s.tenant!
   const tz = shopTz(s.branch?.timezone)
   const st = tn.settings ?? {}
+  const L = labeler(printLangs(tn))
   useEffect(() => {
     document.documentElement.dataset.paper = '80'
     const after = () => onDone()
@@ -300,14 +301,14 @@ function TicketPrint({ w, customer, onDone }: { w: WorkOrder; customer: Customer
         <div className="r-big">{w.number}</div>{w.tags && <div className="r-big">TAG # {w.tags}</div>}</div>
       <hr />
       {customer && <div className="r-row"><span>{customer.name}</span><span>{customer.phone}</span></div>}
-      {w.due_at && <div className="r-row"><span>Ready / جاهز</span><span>{new Date(w.due_at).toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: tz })}</span></div>}
+      {w.due_at && <div className="r-row"><span>{L('Ready', 'جاهز')}</span><span>{new Date(w.due_at).toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: tz })}</span></div>}
       {w.reference && <div className="r-pre">{w.reference}</div>}
       <hr />
       {w.lines.map((l, i) => <div key={i} className="r-line"><span>{l.name}</span><span>{Number(l.qty)} ×</span><span>{num(Math.round(Number(l.qty) * l.unit_price), tn.currency_decimals)}</span></div>)}
       <hr />
-      <div className="r-row"><span>Total / الإجمالي</span><span>{num(w.total, tn.currency_decimals)}</span></div>
-      <div className="r-row"><span>Deposit / العربون</span><span>{num(w.deposit_paid - w.deposit_used, tn.currency_decimals)}</span></div>
-      <div className="r-row r-big"><span>Due / المتبقي</span><span>{num(Math.max(w.total - (w.deposit_paid - w.deposit_used), 0), tn.currency_decimals)}</span></div>
+      <div className="r-row"><span>{L('Total', 'الإجمالي')}</span><span>{num(w.total, tn.currency_decimals)}</span></div>
+      <div className="r-row"><span>{L('Deposit', 'العربون')}</span><span>{num(w.deposit_paid - w.deposit_used, tn.currency_decimals)}</span></div>
+      <div className="r-row r-big"><span>{L('Due', 'المتبقي')}</span><span>{num(Math.max(w.total - (w.deposit_paid - w.deposit_used), 0), tn.currency_decimals)}</span></div>
       {st.receipt_terms && <><hr /><div className="r-pre r-terms">{st.receipt_terms}</div></>}
     </div></div>, document.body)
 }

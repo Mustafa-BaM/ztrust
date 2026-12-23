@@ -143,7 +143,7 @@ export default function Shift() {
       <Checklists />
       {move && shiftId && <CashMoveDialog kind={move} shiftId={shiftId} onClose={() => setMove(null)} onDone={(x) => { setSummary(x); setMove(null) }} />}
       {print && (
-        <PrintDoc paper="80" onDone={() => setPrint(null)}>
+        <PrintDoc paper="80" onDone={() => setPrint(null)}>{(t) => (
           <div className="receipt">
             <div className="r-center"><b>{tenant.name}</b><div>{branch.name}</div>
               <div><b>{print.kind === 'X' ? t('X report') : t('Z report')}</b></div>
@@ -151,7 +151,7 @@ export default function Shift() {
               <div>{s.member?.display_name}</div></div>
             <ShiftDl r={print.data} m={m} final={print.kind === 'Z'} />
             {print.kind === 'X' && <p className="r-note">{t('Mid-shift report. The shift stays open.')}</p>}
-          </div>
+          </div>)}
         </PrintDoc>
       )}
       {approval.dialog}

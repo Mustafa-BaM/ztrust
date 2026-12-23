@@ -41,7 +41,7 @@ const TENDER_AR: Record<string, string> = { gift_card: 'بطاقة هدية', co
 const TENDER_EN: Record<string, string> = { gift_card: 'Gift card', cod: 'Cash on delivery', loyalty: 'Loyalty points', package: 'From package', deposit: 'Deposit', platform: 'Delivery platform', cash: 'Cash', card: 'Card', on_account: 'On account', payment_link: 'Payment link', bank_transfer: 'Bank transfer', store_credit: 'Store credit', other: 'Other' }
 
 /** Receipt labels in the languages the business prints: English and Arabic together, one of them, the language of the app, or that language with English beside it. */
-const labeler = (langs: PrintLangs) => (en: string, ar: string) =>
+export const labeler = (langs: PrintLangs) => (en: string, ar: string) =>
   langs === 'en' ? en : langs === 'ar' ? ar : langs === 'ui' ? tx(en) : langs === 'ui_en' ? (tx(en) === en ? en : `${tx(en)} / ${en}`) : `${en} / ${ar}`
 
 /** The tax line: the name the business gave its tax; the Arabic side keeps the generic word unless that name is itself Arabic. */

@@ -183,7 +183,7 @@ function DocView({ doc, customer, onClose, onEdit, onChanged }: { doc: Doc; cust
     const lines: CartLine[] = doc.lines.map((l) => ({ key: uuid(), item_id: l.item_id, name: l.name, name_ar: l.name_ar, qty: Number(l.qty), unit_price: l.unit_price, list_price: l.unit_price, discount: l.discount, tax_rate: l.tax_rate, note: l.note ?? undefined }))
     go('/pos', { state: { checkout: { lines, customer, label: `${t(ONE[doc.kind])} ${doc.number}`, sales_doc_id: doc.id } } })
   }
-  const body = (
+  const body = (t: ReturnType<typeof useT>['t']) => (
     <>
       <div className="table-wrap"><table className="list compact">
         <thead><tr><th>{t('Item')}</th><th className="num">{t('Qty')}</th>{doc.kind !== 'delivery' && <><th className="num">{t('Price')}</th><th className="num">{t('Discount')}</th><th className="num">{t('Total')}</th></>}</tr></thead>
@@ -199,7 +199,7 @@ function DocView({ doc, customer, onClose, onEdit, onChanged }: { doc: Doc; cust
       <div className="stack">
         <div className="row between wrap"><span className={`pill ${doc.status}`}>{t(doc.status)}</span>
           <span className="muted">{customer?.name ?? '—'} · {day}{doc.valid_until ? ` · ${t('valid until {d}', { d: doc.valid_until })}` : ''}</span></div>
-        {body}
+        {body(t)}
         {doc.kind === 'quotation' && !closed && doc.status !== 'accepted' && !doc.customer_id && <p className="muted small">{t('Choose the customer (Edit) before the quotation can become a sales order.')}</p>}
         {approval.error && <p className="error" role="alert">{approval.error}</p>}
         <div className="row end wrap">
@@ -217,14 +217,14 @@ function DocView({ doc, customer, onClose, onEdit, onChanged }: { doc: Doc; cust
       {approval.dialog}
       {confirm.element}
       {printing && (
-        <PrintDoc paper="a4" onDone={() => setPrinting(false)}>
+        <PrintDoc paper="a4" onDone={() => setPrinting(false)}>{(t) => (
           <div className="a4-doc">
             <header className="a4-head"><div><h1>{lang === 'ar' && tn.name_ar ? tn.name_ar : tn.name}</h1>{tn.tax_number && <div>{t('Tax number')}: {tn.tax_number}</div>}<div>{s.branch?.name}</div></div>
               <div><h2>{t(ONE[doc.kind])}</h2><div>{doc.number}</div><div>{day}</div>{doc.valid_until && <div>{t('valid until {d}', { d: doc.valid_until })}</div>}</div></header>
             <section className="a4-to"><b>{t('Customer')}</b><div>{customer?.name ?? '—'}</div>{customer?.phone && <div>{customer.phone}</div>}{customer?.address && <div>{customer.address}</div>}</section>
-            {body}
+            {body(t)}
             {doc.kind === 'delivery' && <div className="a4-sign"><span>{t('Received by')}: ____________</span><span>{t('Signature')}: ____________</span><span>{t('Date')}: ________</span></div>}
-          </div>
+          </div>)}
         </PrintDoc>)}
     </Modal>
   )

@@ -380,7 +380,7 @@ function Payroll() {
     ? <PayCell key={`${l.id}-${k}-${l[k]}`} value={l[k]} label={`${t(LABEL[k])} · ${ename(l.employee_id)?.name ?? ''}`} decimals={d} max={k === 'advance' ? l.advance : undefined} onSave={(v) => void editLine(l, k, v)}
         onInvalid={(why) => setError(why === 'max' ? t('The advance instalment can only be lowered here, not raised above {v}.', { v: m(l.advance) }) : t('Enter a valid amount'))} />
     : l[k] ? `${minus ? '−' : ''}${m(l[k])}` : minus ? '' : m(l[k])}</td>
-  const Slip = ({ l }: { l: PLine }) => { const e = ename(l.employee_id)
+  const Slip = ({ l, t }: { l: PLine; t: ReturnType<typeof useT>['t'] }) => { const e = ename(l.employee_id)
     return (
       <div className="a4-doc payslip">
         <header className="a4-head"><div><h1>{nameOf(tn)}</h1></div><div><h2>{t('Payslip')}</h2><div>{month}</div></div></header>
@@ -430,7 +430,7 @@ function Payroll() {
       {run && employer > 0 && <p className="muted small">{t('Employer share of social insurance (a cost, not deducted from pay)')}: <b>{fmt(employer, tn, lang)}</b></p>}
       {approval.dialog}
       {confirm.element}
-      {slip && <PrintDoc paper="a4" onDone={() => setSlip(null)}>{(slip === 'all' ? lines : [slip]).map((l) => <Slip key={l.id} l={l} />)}</PrintDoc>}
+      {slip && <PrintDoc paper="a4" onDone={() => setSlip(null)}>{(pt) => (slip === 'all' ? lines : [slip]).map((l) => <Slip key={l.id} l={l} t={pt} />)}</PrintDoc>}
     </div>
   )
 }
