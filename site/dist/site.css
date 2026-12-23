@@ -67,10 +67,11 @@ section[id] { scroll-margin-top: 70px }
 .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 16px }
 .plan { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 26px 20px 20px; display: flex; flex-direction: column; gap: 8px }
 .plan.popular { border-color: var(--accent); box-shadow: 0 24px 50px -30px var(--accent) } .flag { position: absolute; top: -12px; inset-inline-start: 18px; background: var(--accent); color: #fff; font-size: .76rem; font-weight: 700; padding: 3px 12px; border-radius: 99px }
-.plan h3 { font-size: 1.25rem; font-weight: 800 } .plan p { margin: 0 } .tag, .note { color: var(--muted) } .note { font-size: .86rem; min-height: 2.8em }
+.plan h3 { font-size: 1.25rem; font-weight: 800 } .plan p { margin: 0 } .tag, .note { color: var(--muted) } .note { font-size: .86rem }
 .price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-top: 6px } .price b { font-family: var(--display); font-stretch: 112%; font-size: 2.5rem; font-weight: 800; line-height: 1.1 } .price span { color: var(--muted) }
 .plan ul { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 8px; align-content: start; flex: 1 } .plan li { padding-inline-start: 24px; position: relative }
 .plan li::before { content: '✓'; position: absolute; inset-inline-start: 0; color: var(--good); font-weight: 700 }
+.quote { display: flex; gap: 14px 24px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 16px; padding: 18px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px } .quote h3 { font-size: 1.1rem; font-weight: 800 } .quote p { margin: 4px 0 0; color: var(--muted) }
 .cmp-h { font-size: 1.3rem; font-weight: 800; margin-top: 48px }
 .cmp { position: relative; margin-top: 16px; overflow-x: auto; border: 1px solid var(--line); border-radius: 16px; background: var(--surface) } .cmp:focus-visible { border-radius: 16px }
 .cmp table { width: 100%; min-width: 660px; border-collapse: separate; border-spacing: 0; font-size: .95rem }

@@ -17,8 +17,8 @@ import { Logo } from './ui'
 /** Sidebar (open with names and groups, or a slim icon rail) + slim top bar with search (Ctrl K) and theme. */
 /** Screens that open only for those the menu offers them to. Settings stays open to everyone: each person sets their own PIN and device there. */
 const GUARDED = new Set(['/pos', '/shift', '/sales', '/quotes', '/customers', '/calendar', '/reservations', '/orders', '/deliveries', '/kds', '/products', '/inventory',
-  '/purchasing', '/promotions', '/dashboard', '/reports', '/accounting', '/hr', '/attendance', '/subscription'])
-const PAID: Record<string, string> = { '/purchasing': 'purchasing', '/promotions': 'promotions', '/accounting': 'accounting', '/hr': 'payroll' }
+  '/purchasing', '/promotions', '/dashboard', '/reports', '/accounting', '/hr', '/attendance', '/subscription', '/tasks'])
+const PAID: Record<string, string> = { '/dashboard': 'dashboard', '/reports': 'reports', '/inventory': 'inventory', '/tasks': 'tasks', '/kds': 'kitchen', '/calendar': 'appointments', '/orders': 'job_cards', '/purchasing': 'purchasing', '/promotions': 'promotions', '/accounting': 'accounting', '/hr': 'payroll' }
 
 export default function Layout() {
   const { t, lang } = useT()
@@ -63,7 +63,7 @@ export default function Layout() {
   // a screen the menu does not offer this user does not open by typing its address either: a paid one leads to Subscription, any other to the user's first screen
   if (GUARDED.has(loc.pathname) && !nav.some((n) => !n.locked && n.to === loc.pathname)) {
     const paid = nav.find((n) => n.locked && n.to.endsWith(`for=${PAID[loc.pathname]}`))
-    return <Navigate to={paid?.to ?? nav.find((n) => !n.locked)?.to ?? '/tasks'} replace />
+    return <Navigate to={paid?.to ?? nav.find((n) => !n.locked)?.to ?? '/settings'} replace />
   }
   const groups = (Object.keys(NAV_GROUPS) as (keyof typeof NAV_GROUPS)[]).map((g) => ({ g, items: nav.filter((n) => n.group === g) })).filter((x) => x.items.length)
   return (

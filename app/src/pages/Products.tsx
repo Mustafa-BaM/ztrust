@@ -71,6 +71,7 @@ export default function Products() {
   const d = tenant.currency_decimals
   const canEdit = s.can('catalog.manage')
   const canCost = s.can('reports.costs') || s.can('catalog.manage')
+  const canStock = !s.needsPlan('perm', 'inventory.view')      // Free has no stock screens, so a count that only goes down would mislead
   const [items, setItems] = useState<Item[]>([])
   const [cats, setCats] = useState<Category[]>([])
   const [stock, setStock] = useState<Record<string, number>>({})
@@ -181,7 +182,7 @@ export default function Products() {
       <input id="products-q" className="search" placeholder={t('Search name or barcode')} value={q} onChange={(e) => setQ(e.target.value)} />
       {shown.length === 0 ? (loadErr ? null : <Empty title={t('No products yet.')} hint={t('Add items one by one or import a CSV with columns name, name_ar, price, cost, barcode, sku, category, type, unit.')} />) : (
         <div className="table-wrap"><table className="list">
-          <thead><tr><th /><th>{t('Name')}</th><th>{t('Type')}</th><th>{t('Category')}</th><th className="num">{t('Price')}</th>{canCost && <th className="num">{t('Cost')}</th>}{canCost && <th className="num">{t('Margin')}</th>}<th className="num">{t('Stock')}</th><th /></tr></thead>
+          <thead><tr><th /><th>{t('Name')}</th><th>{t('Type')}</th><th>{t('Category')}</th><th className="num">{t('Price')}</th>{canCost && <th className="num">{t('Cost')}</th>}{canCost && <th className="num">{t('Margin')}</th>}{canStock && <th className="num">{t('Stock')}</th>}<th /></tr></thead>
           <tbody>{shown.map((i) => {
             const type = i.item_type ?? 'standard'
             const cost = type === 'recipe' ? rcost[i.id] ?? 0 : i.cost
@@ -196,7 +197,7 @@ export default function Products() {
                 <td className="num">{type === 'ingredient' ? '—' : num(i.price, d)}</td>
                 {canCost && <td className="num">{num(cost, d)}{type !== 'recipe' && <span className="muted small"> /{t(i.unit ?? 'pcs')}</span>}</td>}
                 {canCost && <td className={`num ${margin != null && margin < 50 ? 'bad' : ''}`}>{margin == null ? '—' : `${margin}%`}</td>}
-                <td className={`num ${low || ((stock[i.id] ?? 0) <= 0 && i.track_stock) ? 'bad' : ''}`}>{i.track_stock ? `${stock[i.id] ?? 0} ${t(i.unit ?? 'pcs')}` : '—'}</td>
+                {canStock && <td className={`num ${low || ((stock[i.id] ?? 0) <= 0 && i.track_stock) ? 'bad' : ''}`}>{i.track_stock ? `${stock[i.id] ?? 0} ${t(i.unit ?? 'pcs')}` : '—'}</td>}
                 <td className="row end">
                   {(type === 'recipe' || (s.has('production') && type === 'standard' && i.track_stock && !i.is_template)) && canEdit && s.has('recipes') && <button className="ghost small" onClick={() => setRecipeFor(i)}><ChefHat size={15} />{t('Recipe')}</button>}
                   {canEdit && s.has('variants') && type === 'standard' && !i.parent_id && <button className="ghost small" onClick={() => setVariantFor(i)}><Layers size={15} />{t('Variants')}</button>}
