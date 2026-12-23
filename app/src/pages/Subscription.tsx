@@ -10,7 +10,7 @@ import type { FeatureModule } from '../lib/types'
 
 interface Plan { code: string; name_en: string; name_ar: string; tagline_en: string; tagline_ar: string; monthly_cents: number; annual_cents: number
   max_branches: number | null; max_users: number | null; max_items?: number | null; highlights: { en: string; ar: string }[]; is_popular: boolean
-  // absent on a database without migration 0038: prices are then per package, whatever the number of branches
+  // absent on a database without migration 0039: prices are then per package, whatever the number of branches
   included_branches?: number; extra_branch_monthly_cents?: number | null; extra_branch_annual_cents?: number | null; users_per_branch?: number | null }
 interface Status { plan: string; state: 'trial' | 'trial_ended' | 'active' | 'past_due'; cycle: string | null; renews_at: string | null; trial_ends_at: string
   trial_days_left: number; usage: { branches: number; users: number }; limits: { branches: number | null; users: number | null }
