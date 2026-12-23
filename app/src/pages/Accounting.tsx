@@ -423,7 +423,7 @@ function JournalForm({ accounts, mode, draft, onClose, onSaved }: { accounts: Ac
           <thead><tr><th>{t('Account')}</th><th className="num">{t('Debit')}</th><th className="num">{t('Credit')}</th><th /></tr></thead>
           <tbody>{lines.map((l, i) => (
             <tr key={i}>
-              <td><select id={`jf-acc-${i}`} aria-label={t('Account')} value={l.account_id} onChange={(e) => set(i, { account_id: e.target.value })}><option value="">—</option>
+              <td><select id={`jf-acc-${i}`} aria-label={t('Account')} style={{ minInlineSize: 170 }} value={l.account_id} onChange={(e) => set(i, { account_id: e.target.value })}><option value="">—</option>
                 {active.map((a) => <option key={a.id} value={a.id}>{a.code} · {aName(a)}</option>)}</select></td>
               <td><input id={`jf-dr-${i}`} className="qty-in" aria-label={t('Debit')} inputMode="decimal" value={l.debit} onChange={(e) => set(i, { debit: e.target.value, credit: e.target.value ? '' : l.credit })} /></td>
               <td><input id={`jf-cr-${i}`} className="qty-in" aria-label={t('Credit')} inputMode="decimal" value={l.credit} onChange={(e) => set(i, { credit: e.target.value, debit: e.target.value ? '' : l.debit })} /></td>

@@ -85,7 +85,7 @@ await p.getByRole('button', { name: /^Pay/ }).click()
 await p.fill('#pay-amount', '110'); await p.getByRole('button', { name: 'Add payment' }).click()
 await p.getByText(/Cash on one invoice is limited to/).waitFor()
 await p.screenshot({ path: `${SHOTS}/p0-3-cash-ceiling.png` })
-await p.getByRole('button', { name: 'Back to cart' }).click(); await p.getByRole('button', { name: 'Clear' }).click()
+await p.getByRole('button', { name: 'Back to cart' }).click(); await p.getByRole('button', { name: 'Clear' }).click(); await p.click('#confirm-yes')
 log('cash ceiling: 110.000 cash refused on the till (limit 100.000)')
 
 // ---- exchange: return the phone, take a charger; 45.000 back in cash

@@ -163,7 +163,7 @@ const call = async (resource) => fetch(`${SB}/rest/v1/rpc/api_query`, { method: 
 const items = await (await call('items')).json()
 must(items.data?.length === 1 && items.data[0].name === 'Abaya' && items.data[0].price === 25000, 'items via API: ' + JSON.stringify(items))
 must((await call('sales')).status >= 400, 'sales scope not granted')
-await p.getByRole('button', { name: 'Revoke' }).click(); await p.getByText('Revoked').waitFor()
+await p.getByRole('button', { name: 'Revoke' }).click(); await p.click('#confirm-yes'); await p.getByText('Revoked').waitFor()
 must((await call('items')).status >= 400, 'revoked key refused')
 log('API key: items readable, sales refused (no scope), revoked key refused')
 

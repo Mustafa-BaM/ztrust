@@ -960,3 +960,48 @@ table.compare td svg { vertical-align: middle } table.compare td svg.lucide-minu
 .job .pill { font-size: .7rem; padding: 1px 7px }
 /* a "Try again" button inside an error line */
 .error > button.small { margin-inline-start: 8px }
+/* Till: the search box after a scan or a search that found nothing */
+.search-box.miss, .search-box.miss:focus-within { border-color: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 20%, transparent) }
+
+/* Till: what the product area says when there is nothing to tap (loading, failed, no match, empty category) */
+.grid-note { justify-items: center; gap: 8px }
+.grid-note strong { color: var(--ink, inherit) }
+
+/* Till: the bar shown when a scanned code is unknown */
+#pos-miss { align-items: center; gap: 8px }
+#pos-miss > .icon { margin-inline-start: auto }
+
+/* Held sales dialog: a parked sale and its delete button on one row */
+.pick-list .held-row { display: flex; align-items: stretch; gap: 6px }
+.pick-list .held-row > button:first-child { flex: 1; min-width: 0 }
+.pick-list .held-row > .held-del { width: auto; flex: none; color: var(--bad) }
+/* Settings: roles, staff, branches */
+
+/* permission name with its package pill; the pill drops under the name on a narrow screen */
+.perm-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0 }
+.perm-name .pill { display: inline-flex; align-items: center; gap: 4px }
+
+/* link to Subscription inside a package-limit message */
+.upgrade-link { margin-inline-start: 6px; font-weight: 600; text-decoration: underline; color: inherit }
+
+/* the role picker in the staff table keeps a readable width when the table scrolls sideways */
+.staff-role { min-width: 8.5rem }
+/* ---------------------------------------------------------------- reports: grouped tabs, period buttons, sortable table */
+.rep-groups { display: grid; gap: 10px }
+.rep-group { align-items: center }
+.rep-group-title { flex-basis: 100%; margin: 0; font-size: .74rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em }
+.rep-group button { min-height: 36px; padding: 6px 12px }
+.rep-presets button { min-height: 34px; padding: 4px 12px; border-radius: 99px }
+.rep-head { align-items: baseline; gap: 4px 16px }
+.rep-head h2 { margin: 0 }
+.list th.num { text-align: end }
+.list th.rep-sort { cursor: pointer; user-select: none; white-space: nowrap }
+.list th.rep-sort:hover, .list th.rep-sort.on { color: var(--ink) }
+.list th.rep-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.list tr.rep-total td { border-top: 2px solid var(--line); border-bottom: 0; background: var(--bg) }
+.rep-table { max-height: 70vh; overflow: auto }
+.rep-table thead th { position: sticky; top: 0; z-index: 1 }
+@media (max-width: 520px) {
+  .filters .field { flex: 1 1 140px; min-width: 0 }
+  .filters .field input, .filters .field select { width: 100% }
+}
