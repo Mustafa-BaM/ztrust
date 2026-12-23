@@ -114,6 +114,47 @@ await p.click('#lang-btn'); await p.getByRole('button', { name: 'English', exact
 await p.waitForFunction(() => document.documentElement.dir === 'ltr')
 log('language picker: eleven languages, Urdu switches the page to right-to-left')
 
+// ---------- 6. branches: add and rename from Settings
+await p.goto(`${APP}/settings?tab=branches`)
+await p.click('#br-add'); await p.fill('#brf-code', 'B02'); await p.fill('#brf-name', 'Airport kiosk'); await p.click('#brf-save')
+await p.locator('#br-row-B02').waitFor()
+assert(sql(`select count(*) from branches where tenant_id='${T}' and is_active`) === '2', 'second branch saved')
+const b2 = sql(`select id from branches where tenant_id='${T}' and code='B02'`)
+await p.click(`#br-edit-${b2}`); await p.fill('#brf-name', 'Airport shop'); await p.click('#brf-save')
+await p.locator('#br-row-B02', { hasText: 'Airport shop' }).waitFor()
+await p.locator('#branch-select').waitFor()
+log('branches: added and renamed from Settings; the branch switcher appears')
+
+// ---------- 7. every report opens without an error
+await p.goto(`${APP}/reports`)
+await p.locator('.rep-groups').waitFor()
+const tabs = await p.locator('.rep-group button').allInnerTexts()
+assert(tabs.length >= 20, `detailed reports are listed (got ${tabs.length})`)
+for (const name of tabs) {
+  await p.locator('.rep-group').getByRole('button', { name, exact: true }).click()
+  await p.waitForFunction((n) => document.querySelector('#rep-title')?.textContent === n, name)
+  await p.waitForFunction(() => ![...document.querySelectorAll('.page [role="status"]')].some((e) => e.textContent?.includes('Loading')))
+  assert(await p.locator('#rep-error').count() === 0, `report “${name}” loads: ${await p.locator('#rep-error').count() ? await p.locator('#rep-error').textContent() : ''}`)
+}
+assert(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'reports page does not scroll sideways')
+await p.screenshot({ path: `${SHOTS}/wave-reports.png`, fullPage: true })
+log(`reports: ${tabs.length} reports open without an error`)
+
+// ---------- 8. the Free package as the owner meets it
+sql(`update branches set is_active = false where id='${b2}'`)
+sql(`update tenants set plan='free' where id='${T}'`)
+const have = Number(sql(`select count(*) from items where tenant_id='${T}' and is_active`))
+sql(`insert into items (tenant_id, name, price) select '${T}', 'Filler ' || g, 100 from generate_series(1, ${30 - have}) g`)
+await p.goto(`${APP}/products`)
+await p.getByRole('button', { name: 'Add item' }).click()
+await p.fill('#item-name', 'One too many'); await p.fill('#item-price', '1'); await p.getByRole('button', { name: 'Save' }).click()
+await p.getByText('You have reached the limit of your package. Upgrade in Subscription to add more.').waitFor()
+assert(sql(`select count(*) from items where tenant_id='${T}' and name='One too many'`) === '0', 'the 31st product is refused')
+await p.keyboard.press('Escape')
+await p.goto(`${APP}/settings?tab=business`)
+await p.locator('.receipt-preview', { hasText: 'Powered by Z Trust' }).waitFor()
+log('Free: the 31st product is refused with a plain message; receipts carry the product name')
+
 assert(errors.length === 0, 'no page or console errors:\n' + errors.join('\n'))
 await browser.close()
 console.log('E2E WAVE PASSED')
