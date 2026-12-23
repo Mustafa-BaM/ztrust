@@ -1,4 +1,4 @@
-import { dateLocale, tx } from '../lib/i18n'
+import { dateLocale, printLangs, tx, type PrintLangs } from '../lib/i18n'
 import QRCode from 'qrcode'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -40,25 +40,36 @@ function zatcaTlv(seller: string, vatNo: string, iso: string, total: string, vat
 const TENDER_AR: Record<string, string> = { gift_card: 'بطاقة هدية', cod: 'الدفع عند الاستلام', loyalty: 'نقاط الولاء', package: 'من الباقة', deposit: 'العربون', platform: 'منصة توصيل', cash: 'نقدي', card: 'بطاقة', on_account: 'آجل', payment_link: 'رابط دفع', bank_transfer: 'تحويل', store_credit: 'رصيد', other: 'أخرى' }
 const TENDER_EN: Record<string, string> = { gift_card: 'Gift card', cod: 'Cash on delivery', loyalty: 'Loyalty points', package: 'From package', deposit: 'Deposit', platform: 'Delivery platform', cash: 'Cash', card: 'Card', on_account: 'On account', payment_link: 'Payment link', bank_transfer: 'Bank transfer', store_credit: 'Store credit', other: 'Other' }
 
-/** Receipt labels in the languages the business prints: English and Arabic together, one of them, or the language of the app. */
-const labeler = (langs?: 'both' | 'en' | 'ar' | 'ui') => (en: string, ar: string) => (langs === 'en' ? en : langs === 'ar' ? ar : langs === 'ui' ? tx(en) : `${en} / ${ar}`)
+/** Receipt labels in the languages the business prints: English and Arabic together, one of them, the language of the app, or that language with English beside it. */
+const labeler = (langs: PrintLangs) => (en: string, ar: string) =>
+  langs === 'en' ? en : langs === 'ar' ? ar : langs === 'ui' ? tx(en) : langs === 'ui_en' ? (tx(en) === en ? en : `${tx(en)} / ${en}`) : `${en} / ${ar}`
 
 /** The tax line: the name the business gave its tax; the Arabic side keeps the generic word unless that name is itself Arabic. */
 const taxNames = (tenant: Tenant) => { const n = tenant.settings?.tax_label || 'VAT'; return { en: n, ar: /[\u0600-\u06ff]/.test(n) ? n : 'الضريبة' } }
 /** Free package (and a trial that has ended): receipts carry the product name. */
 const branded = (tenant: Tenant) => tenant.plan === 'free' || (tenant.plan === 'trial' && new Date(tenant.trial_ends_at).getTime() < Date.now())
 /** The document's name at the top: in the receipt's own language(s), like every other line. */
-const heading = (langs: string | undefined, en: string, ar: string) => {
+const heading = (langs: PrintLangs, en: string, ar: string) => {
   const up = (v: string) => v.toLocaleUpperCase(document.documentElement.lang || 'en')
-  return langs === 'en' ? up(en) : langs === 'ar' ? ar : langs === 'ui' ? up(tx(en)) : `${up(en)} · ${ar}`
+  if (langs === 'en') return up(en)
+  if (langs === 'ar') return ar
+  if (langs === 'both') return `${up(en)} · ${ar}`
+  return langs === 'ui' || tx(en) === en ? up(tx(en)) : `${up(tx(en))} · ${up(en)}`
 }
-const thanks = (langs?: string) => (langs === 'en' ? 'Thank you' : langs === 'ar' ? 'شكراً لزيارتكم' : langs === 'ui' ? tx('Thank you') : 'شكراً لزيارتكم · Thank you')
+const thanks = (langs: PrintLangs) => {
+  if (langs === 'en') return 'Thank you'
+  if (langs === 'ar') return 'شكراً لزيارتكم'
+  if (langs === 'both') return 'شكراً لزيارتكم · Thank you'
+  const n = tx('Thank you')
+  return langs === 'ui' || n === 'Thank you' ? n : `${n} · Thank you`
+}
 
 /** Bilingual thermal receipt (58/80 mm). Printing goes through the OS print dialog, so any installed printer works. */
 export function Receipt({ data, tenant, branch }: { data: ReceiptData; tenant: Tenant; branch: Branch | null }) {
   const d = tenant.currency_decimals
   const st = tenant.settings ?? {}
-  const L = labeler(st.receipt_langs)
+  const langs = printLangs(tenant)
+  const L = labeler(langs)
   const TX = taxNames(tenant)
   const [qr, setQr] = useState<string | null>(null)
   useEffect(() => {
@@ -82,8 +93,8 @@ export function Receipt({ data, tenant, branch }: { data: ReceiptData; tenant: T
         {st.receipt_cr && <div>{L('CR', 'س.ت')}: {st.receipt_cr}</div>}
         {tenant.tax_number && <div>{L('Tax no.', 'الرقم الضريبي')}: {tenant.tax_number}</div>}
         {st.receipt_header && <div className="r-pre">{st.receipt_header}</div>}
-        <div className="r-big">{isCn ? heading(st.receipt_langs, 'Credit note', 'إشعار دائن') : tenant.tax_number ? heading(st.receipt_langs, 'Simplified tax invoice', 'فاتورة ضريبية مبسطة') : heading(st.receipt_langs, 'Receipt', 'إيصال')}</div>
-        {data.copy && <div className="r-big">*** {heading(st.receipt_langs, 'COPY', 'نسخة')} ***</div>}
+        <div className="r-big">{isCn ? heading(langs, 'Credit note', 'إشعار دائن') : tenant.tax_number ? heading(langs, 'Simplified tax invoice', 'فاتورة ضريبية مبسطة') : heading(langs, 'Receipt', 'إيصال')}</div>
+        {data.copy && <div className="r-big">*** {heading(langs, 'COPY', 'نسخة')} ***</div>}
         {data.offline && <div>OFFLINE · بانتظار المزامنة</div>}
       </div>
       <div className="r-row"><span>{data.number}</span><span>{new Date(data.created_at).toLocaleString(dateLocale())}</span></div>
@@ -99,7 +110,7 @@ export function Receipt({ data, tenant, branch }: { data: ReceiptData; tenant: T
       <hr />
       {data.discount_total > 0 && <div className="r-row"><span>{L('Discount', 'الخصم')}</span><span>{num(data.discount_total, d)}</span></div>}
       <div className="r-row"><span>{L('Subtotal before tax', 'المجموع قبل الضريبة')}</span><span>{num(data.subtotal, d)}</span></div>
-      <div className="r-row"><span>{st.receipt_langs === 'ui' ? tx(TX.en) : L(TX.en, TX.ar)}</span><span>{num(data.tax_total, d)}</span></div>
+      <div className="r-row"><span>{L(TX.en, TX.ar)}</span><span>{num(data.tax_total, d)}</span></div>
       <div className="r-row r-big"><span>{L('TOTAL', 'الإجمالي')} {tenant.currency}</span><span>{num(data.total, d)}</span></div>
       <hr />
       {data.payments.map((p, i) => (
@@ -108,7 +119,7 @@ export function Receipt({ data, tenant, branch }: { data: ReceiptData; tenant: T
       {!!data.change && data.change > 0 && <div className="r-row r-big"><span>{L('Change', 'الباقي')}</span><span>{num(data.change, d)}</span></div>}
       {qr && <div className="r-center"><img src={qr} alt="ZATCA QR" width={140} height={140} /></div>}
       {st.receipt_terms && <><hr /><div className="r-pre r-terms">{st.receipt_terms}</div></>}
-      <div className="r-center small r-pre">{st.receipt_footer || thanks(st.receipt_langs)}</div>
+      <div className="r-center small r-pre">{st.receipt_footer || thanks(langs)}</div>
       {st.receipt_website && <div className="r-center small">{st.receipt_website}</div>}
       {branded(tenant) && <div className="r-center small r-brand">Powered by Z Trust</div>}
     </div>
@@ -150,7 +161,8 @@ export const fontStack = (key?: string) => (RECEIPT_FONTS.find((f) => f.key === 
 function A4Invoice({ data, tenant, branch, qr }: { data: ReceiptData; tenant: Tenant; branch: Branch | null; qr: string | null }) {
   const d = tenant.currency_decimals
   const st = tenant.settings ?? {}
-  const L = labeler(st.receipt_langs)
+  const langs = printLangs(tenant)
+  const L = labeler(langs)
   const TX = taxNames(tenant)
   const isCn = data.doc_type === 'credit_note'
   return (
@@ -164,7 +176,7 @@ function A4Invoice({ data, tenant, branch, qr }: { data: ReceiptData; tenant: Te
             {tenant.tax_number && <div>{L('Tax no.', 'الرقم الضريبي')}: {tenant.tax_number}</div>}</div>
         </div>
         <div className="a4-title">
-          <h1>{isCn ? heading(st.receipt_langs, 'Credit note', 'إشعار دائن') : tenant.tax_number ? heading(st.receipt_langs, 'Tax invoice', 'فاتورة ضريبية') : heading(st.receipt_langs, 'Invoice', 'فاتورة')}</h1>
+          <h1>{isCn ? heading(langs, 'Credit note', 'إشعار دائن') : tenant.tax_number ? heading(langs, 'Tax invoice', 'فاتورة ضريبية') : heading(langs, 'Invoice', 'فاتورة')}</h1>
           <table><tbody>
             <tr><th>{L('No.', 'الرقم')}</th><td>{data.number}</td></tr>
             <tr><th>{L('Date', 'التاريخ')}</th><td>{new Date(data.created_at).toLocaleString(dateLocale())}</td></tr>
@@ -185,12 +197,12 @@ function A4Invoice({ data, tenant, branch, qr }: { data: ReceiptData; tenant: Te
         <table className="a4-totals"><tbody>
           {data.discount_total > 0 && <tr><th>{L('Discount', 'الخصم')}</th><td>{num(data.discount_total, d)}</td></tr>}
           <tr><th>{L('Subtotal before tax', 'المجموع قبل الضريبة')}</th><td>{num(data.subtotal, d)}</td></tr>
-          <tr><th>{st.receipt_langs === 'ui' ? tx(TX.en) : L(TX.en, TX.ar)}</th><td>{num(data.tax_total, d)}</td></tr>
+          <tr><th>{L(TX.en, TX.ar)}</th><td>{num(data.tax_total, d)}</td></tr>
           <tr className="grand"><th>{L('TOTAL', 'الإجمالي')} {tenant.currency}</th><td>{num(data.total, d)}</td></tr>
         </tbody></table>
       </div>
       {st.receipt_terms && <footer className="a4-terms r-pre">{st.receipt_terms}</footer>}
-      <p className="a4-thanks">{st.receipt_footer || thanks(st.receipt_langs)}{st.receipt_website ? ` · ${st.receipt_website}` : ''}</p>
+      <p className="a4-thanks">{st.receipt_footer || thanks(langs)}{st.receipt_website ? ` · ${st.receipt_website}` : ''}</p>
       {branded(tenant) && <p className="a4-thanks r-brand">Powered by Z Trust</p>}
     </div>
   )

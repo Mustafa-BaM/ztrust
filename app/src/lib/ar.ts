@@ -2608,4 +2608,7 @@ export const ar: Record<string, string> = {
   'Tax invoice': 'فاتورة ضريبية',
   'Simplified tax invoice': 'فاتورة ضريبية مبسطة',
   'COPY': 'نسخة',
+  'App language with English': 'لغة التطبيق مع الإنجليزية',
+  'Languages on receipts and printed documents': 'لغات الإيصالات والمستندات المطبوعة',
+  'X report': 'تقرير X',
 }

@@ -1,8 +1,14 @@
 import { useEffect, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { printLangs, useT } from '../lib/i18n'
+import { useSession } from '../lib/session'
 
 /** Prints any document (X/Z report, statement, payslip, quotation) on 80 mm, 58 mm or A4 paper, then calls onDone. */
 export function PrintDoc({ paper = 'a4', onDone, children }: { paper?: '80' | '58' | 'a4'; onDone: () => void; children: ReactNode }) {
+  const { setPrinting } = useT()
+  const mode = printLangs(useSession().tenant)
+  // the labels of the document switch to the languages the business prints, for as long as it is on the page
+  useEffect(() => { setPrinting(mode); return () => setPrinting(null) }, [mode, setPrinting])
   useEffect(() => {
     const prev = document.documentElement.dataset.paper
     document.documentElement.dataset.paper = paper

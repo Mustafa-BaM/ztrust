@@ -9,7 +9,9 @@ export const LANGS = [
 ] as const
 export type Lang = (typeof LANGS)[number]['code']
 type Dict = Record<string, string>
-type Ctx = { lang: Lang; dir: 'ltr' | 'rtl'; setLang: (l: Lang) => void; t: (s: string, vars?: Record<string, string | number>) => string }
+type Ctx = { lang: Lang; dir: 'ltr' | 'rtl'; setLang: (l: Lang) => void; t: (s: string, vars?: Record<string, string | number>) => string
+  /** Set while a document is printed, so its labels follow the printing languages; null afterwards. */
+  setPrinting: (m: PrintLangs | null) => void }
 
 const LOADERS: Record<Exclude<Lang, 'en' | 'ar'>, () => Promise<{ default: Dict }>> = {
   es: () => import('../locales/es.json'), fr: () => import('../locales/fr.json'), zh: () => import('../locales/zh.json'),
@@ -34,6 +36,23 @@ export const loc = (lang: string): string => (lang === 'ar' ? 'ar-u-nu-latn' : l
 /** Locale for dates and times outside React (kept for older call sites). */
 export const dateLocale = (): string | undefined => { const l = read(); return l === 'en' ? undefined : loc(l) }
 
+/** What a business prints its documents in: English with Arabic, one of them, the language of the app, or that language with English beside it. */
+export type PrintLangs = 'both' | 'en' | 'ar' | 'ui' | 'ui_en'
+const ARABIC_COUNTRIES = new Set(['KW', 'SA', 'AE', 'QA', 'BH', 'OM', 'EG', 'JO', 'LB', 'IQ', 'YE', 'SY', 'LY', 'TN', 'DZ', 'MA', 'SD', 'PS', 'MR'])
+/** The printing languages of a business. Until it chooses: English with Arabic where Arabic is the language of the country, elsewhere the app's language with English as the second one. */
+export const printLangs = (tn: { settings?: { receipt_langs?: PrintLangs } | null; default_language?: string; country_code?: string } | null | undefined): PrintLangs =>
+  tn?.settings?.receipt_langs ?? (tn?.default_language === 'ar' || ARABIC_COUNTRIES.has(tn?.country_code ?? '') ? 'both' : 'ui_en')
+/** A short label (a heading, a column, a line name) can carry a second language; a sentence stays in one. */
+const isLabel = (s: string) => s.length <= 40 && !/[.!?…]$/.test(s)
+/** One label in the printing languages. `native` is the label in the language of the app. */
+export const printLabel = (mode: PrintLangs, en: string, native: string, arabic: string): string => {
+  if (mode === 'ui') return native
+  if (mode === 'en') return en
+  if (mode === 'ar') return arabic
+  if (mode === 'both') return arabic === en || !isLabel(en) ? native : `${en} / ${arabic}`
+  return native === en || !isLabel(en) ? native : `${native} / ${en}`
+}
+
 let cur: { lang: Lang; dict: Dict } = { lang: 'en', dict: {} }
 /** Development only: strings asked for that the loaded dictionary does not have, read by the translation check. */
 const miss = (s: string, d: Dict) => { if (import.meta.env.DEV && s && !(s in d) && Object.keys(d).length) { const w = window as unknown as { __ztMiss?: Set<string> }; (w.__ztMiss ??= new Set()).add(s) } }
@@ -56,6 +75,7 @@ export function LangProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(read)
   const [dict, setDict] = useState<Dict>(() => (read() === 'ar' ? ar : {}))
   const [loaded, setLoaded] = useState<Lang>(() => (read() === 'ar' ? 'ar' : 'en'))
+  const [printing, setPrinting] = useState<PrintLangs | null>(null)
   const dir = isRtl(lang) ? 'rtl' : 'ltr'
   useEffect(() => {
     let live = true
@@ -72,11 +92,14 @@ export function LangProvider({ children }: { children: ReactNode }) {
   cur = { lang: loaded, dict }
   const t = useCallback((s: string, vars?: Record<string, string | number>) => {
     miss(s, dict)
-    let out = dict[s] ?? s
-    if (vars) for (const [k, v] of Object.entries(vars)) out = out.replaceAll(`{${k}}`, String(v))
-    return out
-  }, [dict])
-  const value = useMemo(() => ({ lang, dir: dir as 'ltr' | 'rtl', setLang, t }), [lang, dir, setLang, t])
+    const fill = (v: string) => { let out = v; if (vars) for (const [k, x] of Object.entries(vars)) out = out.replaceAll(`{${k}}`, String(x)); return out }
+    // while a document is being printed, its labels come in the languages the business prints
+    if (!printing) return fill(dict[s] ?? s)
+    // a value in another script (a tax name typed in Arabic, say) would land inside the English wording: such a label stays in one language
+    const mixed = !!vars && Object.values(vars).some((x) => typeof x === 'string' && /[^\u0000-\u024f]/.test(x))
+    return mixed && (printing === 'both' || printing === 'ui_en') ? fill(dict[s] ?? s) : printLabel(printing, fill(s), fill(dict[s] ?? s), fill(ar[s] ?? s))
+  }, [dict, printing])
+  const value = useMemo(() => ({ lang, dir: dir as 'ltr' | 'rtl', setLang, t, setPrinting }), [lang, dir, setLang, t])
   return <LangCtx.Provider value={value}>{children}</LangCtx.Provider>
 }
 
