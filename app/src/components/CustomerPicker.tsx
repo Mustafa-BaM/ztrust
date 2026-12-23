@@ -29,9 +29,11 @@ export function CustomerPicker({ tenantId, customers, online, onPick, onClose, o
     setErr(null); setBusy(true)
     const { data, error } = await supabase.from('customers').insert({ tenant_id: tenantId, name: name.trim(), phone }).select().single()
     if (error && phone && /duplicate key value.*customers.*phone/.test(error.message)) {
-      // the number belongs to an archived customer the cashier cannot see: use that customer, the sale brings them back
+      // the number belongs to an archived customer the cashier cannot see: use that customer, the sale brings them back.
+      // The list here is told too, so the customer is offered again for the rest of the session.
       const { data: old } = await supabase.from('customers').select('*').eq('tenant_id', tenantId).eq('phone', phone).maybeSingle()
-      if (old && (old as Customer).is_active === false) { setBusy(false); onPick(old as Customer); return }
+      const hidden = old && ((old as Customer).is_active === false || customers.find((c) => c.id === (old as Customer).id)?.is_active === false)
+      if (hidden) { const back = { ...(old as Customer), is_active: true }; setBusy(false); onCreated(back); onPick(back); return }
     }
     setBusy(false)
     // the name and phone stay as typed so the cashier can correct them
