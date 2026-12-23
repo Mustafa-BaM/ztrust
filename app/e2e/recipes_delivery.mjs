@@ -17,6 +17,15 @@ const run = Date.now(), PASS = 'Secret#2026', mail = (n) => `${n}${run}@example.
 const log = (...a) => console.log('✓', ...a)
 const sql = (q) => execFileSync('psql', [DB, '-Atc', q]).toString().trim()
 
+// a new category is added from the "+" beside the picker; an existing one is chosen by name
+const setCat = async (pg, name) => {
+  if (!name) return
+  const has = await pg.locator('#item-cat option', { hasText: new RegExp('^' + name + '$') }).count()
+  if (has) { await pg.selectOption('#item-cat', { label: name }); return }
+  await pg.locator('[data-quick-add="category"]').first().click(); await pg.fill('#qa-name', name)
+  await pg.locator('[role="dialog"]', { has: pg.locator('#qa-name') }).getByRole('button', { name: 'Save' }).click()
+  await pg.locator('#qa-name').waitFor({ state: 'detached' })
+}
 const browser = await chromium.launch()
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 const p = await ctx.newPage(); p.on('pageerror', (e) => console.log('PAGE ERROR', e.message))
@@ -54,7 +63,7 @@ for (const [n, ar, unit, cost, reorder] of [['Chicken', 'دجاج', 'kg', '1.2',
 }
 await p.getByRole('button', { name: 'Recipes' }).click()
 await p.getByRole('button', { name: 'Add item' }).click()
-await p.fill('#item-name', 'Chicken shawarma'); await p.fill('#item-name-ar', 'شاورما دجاج'); await p.fill('#item-price', '1.25'); await p.fill('#item-newcat', 'Sandwiches')
+await p.fill('#item-name', 'Chicken shawarma'); await p.fill('#item-name-ar', 'شاورما دجاج'); await p.fill('#item-price', '1.25'); await setCat(p, 'Sandwiches')
 await p.setInputFiles('#item-image', path.join(ROOT, 'brand/z-trust-mark.png'))
 await p.locator('.img-preview:not(.empty)').waitFor()
 await p.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click()
@@ -75,7 +84,7 @@ log('ingredients chicken (kg) + bread; recipe shawarma = 0.15 kg chicken + 1 bre
 await p.getByRole('link', { name: 'Inventory' }).click()
 await p.getByRole('button', { name: 'Stock count' }).click()
 await p.fill(`#cnt-${chicken}`, '10'); await p.fill(`#cnt-${bread}`, '100'); await p.fill('#count-note', 'Opening stock')
-await p.getByRole('button', { name: 'Post count' }).click(); await p.getByText('2 items adjusted').waitFor()
+await p.getByRole('button', { name: 'Post count' }).click(); await p.click('#confirm-yes'); await p.getByText('2 items adjusted').waitFor()
 log('stock count posted (opening stock 10 kg chicken, 100 bread)')
 
 // delivery platform

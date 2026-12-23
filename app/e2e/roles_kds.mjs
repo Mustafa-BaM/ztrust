@@ -31,6 +31,15 @@ async function login(browser, email, viewport = { width: 1366, height: 860 }) {
   return page
 }
 
+// a new category is added from the "+" beside the picker; an existing one is chosen by name
+const setCat = async (pg, name) => {
+  if (!name) return
+  const has = await pg.locator('#item-cat option', { hasText: new RegExp('^' + name + '$') }).count()
+  if (has) { await pg.selectOption('#item-cat', { label: name }); return }
+  await pg.locator('[data-quick-add="category"]').first().click(); await pg.fill('#qa-name', name)
+  await pg.locator('[role="dialog"]', { has: pg.locator('#qa-name') }).getByRole('button', { name: 'Save' }).click()
+  await pg.locator('#qa-name').waitFor({ state: 'detached' })
+}
 const browser = await chromium.launch()
 
 // ---------- owner: café in Kuwait
@@ -53,7 +62,7 @@ await owner.getByRole('link', { name: 'Products' }).click()
 for (const [n, ar, price, cost, cat] of [['Latte', 'لاتيه', '1.500', '0.400', 'Coffee'], ['Burger', 'برجر', '3.000', '1.000', 'Food']]) {
   await owner.getByRole('button', { name: 'Add item' }).click()
   await owner.fill('#item-name', n); await owner.fill('#item-name-ar', ar); await owner.fill('#item-price', price); await owner.fill('#item-cost', cost)
-  if (n === 'Latte') await owner.fill('#item-newcat', cat); else await owner.fill('#item-newcat', cat)
+  await setCat(owner, cat)
   await owner.getByRole('button', { name: 'Save' }).click(); await owner.getByRole('cell', { name: n, exact: true }).waitFor()
 }
 
@@ -112,7 +121,7 @@ log('sale sent: table 7, 2× Latte, 1× Burger (no onion)')
 const kitchen = await login(browser, mail('karim'), { width: 1280, height: 800 })
 await kitchen.getByText('All stations').waitFor()
 const nav = await kitchen.locator('.side nav a').allInnerTexts()
-if (nav.join(',') !== 'Kitchen') throw new Error(`kitchen nav should be only Kitchen, got ${nav}`)
+if (nav.join(',') !== 'Tasks,Kitchen') throw new Error(`kitchen nav should be Tasks and Kitchen, got ${nav}`)
 await kitchen.locator('.ticket').nth(1).waitFor()
 if (await kitchen.locator('.ticket').count() !== 2) throw new Error('expected 2 tickets (Bar + Kitchen)')
 await kitchen.getByText('» no onion', { exact: false }).or(kitchen.getByText('No onion')).first().waitFor()
@@ -171,7 +180,7 @@ if (Number(qty) !== 9 || ap !== '12000') throw new Error(`stock ${qty} ap ${ap}`
 log(`storekeeper received 10 burgers → stock 9 (1 sold), AP 12.000 KWD to Gulf Foods; nav: ${snav.join(', ')}`)
 
 // Arabic roles screen
-await owner.getByRole('button', { name: 'العربية' }).click()
+await owner.click('#lang-btn'); await owner.getByRole('button', { name: 'العربية', exact: true }).click()
 await owner.getByRole('link', { name: 'الإعدادات' }).click()
 await owner.getByRole('button', { name: 'الأدوار والصلاحيات' }).click()
 await owner.getByRole('button', { name: /أمين مخزن/ }).click()

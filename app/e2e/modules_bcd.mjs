@@ -18,6 +18,15 @@ const log = (...a) => console.log('✓', ...a)
 const sql = (q) => execFileSync('psql', [DB, '-Atc', q]).toString().trim()
 const must = (c, m) => { if (!c) throw new Error(m) }
 
+// a new category is added from the "+" beside the picker; an existing one is chosen by name
+const setCat = async (pg, name) => {
+  if (!name) return
+  const has = await pg.locator('#item-cat option', { hasText: new RegExp('^' + name + '$') }).count()
+  if (has) { await pg.selectOption('#item-cat', { label: name }); return }
+  await pg.locator('[data-quick-add="category"]').first().click(); await pg.fill('#qa-name', name)
+  await pg.locator('[role="dialog"]', { has: pg.locator('#qa-name') }).getByRole('button', { name: 'Save' }).click()
+  await pg.locator('#qa-name').waitFor({ state: 'detached' })
+}
 const browser = await chromium.launch()
 
 async function business(profile, name, who) {
@@ -45,7 +54,7 @@ async function addItem(p, f) {
   await p.fill('#item-name', f.name); if (f.price) await p.fill('#item-price', f.price)
   if (f.cost) await p.fill('#item-cost', f.cost)
   if (f.barcode) await p.fill('#item-barcode', f.barcode)
-  if (f.cat) await p.fill('#item-newcat', f.cat)
+  if (f.cat) await setCat(p, f.cat)
   if (f.duration) await p.fill('#item-duration', f.duration)
   if (f.weight) { await p.check('#item-weight'); await p.fill('#item-plu', f.plu) }
   if (f.expiry) await p.check('#item-expiry')
@@ -68,7 +77,7 @@ const nav = async (p) => (await p.locator('aside nav a span').allInnerTexts()).j
   await p.getByPlaceholder('New option, e.g. Large').first().waitFor()
   for (const [o, pr] of [['Small', ''], ['Large', '0.500']]) {
     await p.getByPlaceholder('New option, e.g. Large').first().fill(o); if (pr) await p.getByLabel('Extra price').last().fill(pr)
-    await p.locator('.mod-group').first().getByRole('button', { name: 'Add' }).click(); await p.locator('.mod-group').first().locator(`input[value="${o}"]`).waitFor()
+    await p.locator('.mod-group').first().getByRole('button', { name: 'Add', exact: true }).click(); await p.locator('.mod-group').first().locator(`input[value="${o}"]`).waitFor()
   }
   await p.getByRole('button', { name: 'Done' }).click()
   await addItem(p, { name: 'Latte', price: '1.500', cost: '0.400', barcode: '111', cat: 'Coffee', addons: ['Size'] })
@@ -127,7 +136,7 @@ const nav = async (p) => (await p.locator('aside nav a span').allInnerTexts()).j
   must(sql(`select count(*) from kitchen_tickets where tenant_id='${tenant}'`) === '3', 'paying a table does not re-send it (1 counter sale + 2 rounds)')
   log('table T3: two rounds sent to the kitchen, paid by card, table closed, no duplicate kitchen tickets')
   // the same till in Arabic
-  await p.getByRole('button', { name: 'العربية' }).click()
+  await p.click('#lang-btn'); await p.getByRole('button', { name: 'العربية', exact: true }).click()
   await p.locator('.tile', { hasText: 'Latte' }).click(); await p.getByRole('dialog').getByRole('button', { name: /^Large/ }).click(); await p.getByRole('dialog').getByRole('button').last().click()
   await p.locator('.tile', { hasText: 'Croissant' }).click(); await p.waitForTimeout(300)
   await p.screenshot({ path: `${SHOTS}/b11-pos-arabic.png` })
