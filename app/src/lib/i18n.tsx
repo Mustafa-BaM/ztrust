@@ -17,7 +17,17 @@ const LOADERS: Record<Exclude<Lang, 'en' | 'ar'>, () => Promise<{ default: Dict 
   tr: () => import('../locales/tr.json'), id: () => import('../locales/id.json'), de: () => import('../locales/de.json'),
 }
 const KNOWN = new Set<string>(LANGS.map((x) => x.code))
-const read = (): Lang => { try { const v = localStorage.getItem('zt.lang'); return v && KNOWN.has(v) ? (v as Lang) : 'en' } catch { return 'en' } }
+/** Chosen language: a ?lang= link (from the website) wins once, then the saved choice, then the device's language when we have it. */
+const read = (): Lang => {
+  try {
+    const q = new URLSearchParams(window.location.search).get('lang')
+    if (q && KNOWN.has(q)) { localStorage.setItem('zt.lang', q); return q as Lang }
+    const v = localStorage.getItem('zt.lang')
+    if (v && KNOWN.has(v)) return v as Lang
+    const dev = (navigator.language || 'en').slice(0, 2).toLowerCase()
+    return KNOWN.has(dev) ? (dev as Lang) : 'en'
+  } catch { return 'en' }
+}
 export const isRtl = (lang: string) => lang === 'ar' || lang === 'ur'
 /** Locale tag for Intl: the UI language, always with Latin digits so amounts read the same on every screen and receipt. */
 export const loc = (lang: string): string => (lang === 'ar' ? 'ar-u-nu-latn' : lang === 'ur' ? 'ur-u-nu-latn' : lang === 'zh' ? 'zh-CN' : lang)
