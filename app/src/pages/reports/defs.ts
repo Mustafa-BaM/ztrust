@@ -372,7 +372,7 @@ export const REPORTS: ReportDef[] = [
     load: async (c) => {
       const now = today()
       return { columns: [text('name', c.t('Item')), text('sku', c.t('SKU')), ...branchCol(c), qty('onHand', c.t('In stock')), text('unit', c.t('Unit')),
-        { key: 'lastSold', label: c.t('Last sold'), kind: 'day', fmt: (v) => (v ? String(v) : c.t('Never')) }, int('idle', c.t('Days without a sale'), { total: false }),
+        { key: 'lastSold', label: c.t('Last sold'), kind: 'day', fmt: (v) => (v ? String(v) : c.t('Never sold')) }, int('idle', c.t('Days without a sale'), { total: false }),
         { key: 'lastIn', label: c.t('Last received'), kind: 'day' }, ...(c.costs ? [money('value', c.t('Stock value'))] : [])],
         rows: (await R.slowStock(c.range, c.category, c.opts)).map((x) => ({ name: local(c.lang, x.name, x.name_ar), sku: x.sku ?? '', branch: branchName(c, x.branch_id), onHand: n(x.on_hand), unit: x.unit,
           lastSold: x.last_sold, idle: x.last_sold ? daysBetween(x.last_sold, now) : null, lastIn: x.last_received, ...(c.costs ? { value: x.value } : {}) })),

@@ -12,7 +12,7 @@ import { useSession } from '../lib/session'
 import { getShift } from '../lib/shift'
 import { usePrefs } from '../lib/prefs'
 import { rpc, supabase } from '../lib/supabase'
-import { daysAgo, shopTz, today } from '../lib/tz'
+import { daysAgo, shopTz, today, today as shopDay } from '../lib/tz'
 
 export const WIDGETS: { id: string; label: string; perm?: string; feature?: string }[] = [
   { id: 'alerts', label: 'Needs attention' },
@@ -408,7 +408,7 @@ function KitchenNow({ branchId }: { branchId: string }) {
   const [loaded, setLoaded] = useState(false)
   useEffect(() => {
     const load = async () => {
-      const day = today()   // the shop's day, so "today" does not end at midnight UTC
+      const day = shopDay()   // the shop's day, so "today" does not end at midnight UTC
       try {
         const [o, k] = await Promise.all([
           supabase.from('v_kitchen_times').select('created_at, status, alert_minutes').eq('branch_id', branchId).in('status', ['new', 'preparing']),
