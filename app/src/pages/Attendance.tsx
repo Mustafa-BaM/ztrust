@@ -1,29 +1,35 @@
 import { Clock, Download } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
-import { useT } from '../lib/i18n'
+import { loc, useT } from '../lib/i18n'
 import { downloadCsv } from '../lib/reports'
 import { useSession } from '../lib/session'
 import { parseError, rpc, supabase } from '../lib/supabase'
+import { daysAgo } from '../lib/tz'
 
+/** Locale for clock times: the browser's own habit in English, the chosen language otherwise. */
+const when = (lang: string) => (lang === 'en' ? undefined : loc(lang))
 interface Row { id: string; user_id: string; display_name: string; day: string; clock_in: string; clock_out: string | null; hours: number; in_distance: number | null }
 
 /** Clock in and out from the phone at the branch (location checked against the branch circle); timesheet for managers. */
 export default function Attendance() {
-  const { t } = useT()
+  const { t, lang } = useT()
   const s = useSession()
   const me = s.session?.user.id
   const manager = s.can('staff.manage') || s.can('reports.all')
   const [rows, setRows] = useState<Row[]>([])
-  const [from, setFrom] = useState(() => { const d = new Date(); d.setDate(d.getDate() - 7); return d.toISOString().slice(0, 10) })
+  const [from, setFrom] = useState(() => daysAgo(7))
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [loadErr, setLoadErr] = useState<string | null>(null)
+  const branchId = s.branch?.id
   const load = useCallback(async () => {
     let q = supabase.from('v_attendance').select('*').gte('day', from).order('clock_in', { ascending: false }).limit(500)
     if (!manager) q = q.eq('user_id', me!)
-    else if (s.branch) q = q.eq('branch_id', s.branch.id)
-    const { data } = await q
-    setRows((data ?? []) as Row[])
-  }, [from, manager, me, s.branch])
+    else if (branchId) q = q.eq('branch_id', branchId)
+    const { data, error } = await q
+    if (error) { const p = parseError(error); setLoadErr(t(p.kind === 'message' ? p.message : 'Not allowed')); return }
+    setLoadErr(null); setRows((data ?? []) as Row[])
+  }, [from, manager, me, branchId, t])
   useEffect(() => { void load() }, [load])
   const openRow = rows.find((r) => r.user_id === me && !r.clock_out)
   async function clock() {
@@ -45,11 +51,12 @@ export default function Attendance() {
       <div className="card clock-card">
         <button className={`clock-btn ${openRow ? 'out' : 'in'}`} disabled={busy} onClick={() => void clock()}>
           <Clock size={28} aria-hidden="true" /><b>{busy ? t('Checking your location…') : openRow ? t('Clock out') : t('Clock in')}</b>
-          {openRow && <span>{t('Since {time}', { time: new Date(openRow.clock_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })}</span>}
+          {openRow && <span>{t('Since {time}', { time: new Date(openRow.clock_in).toLocaleTimeString(when(lang), { hour: '2-digit', minute: '2-digit' }) })}</span>}
         </button>
         <p className="muted small">{t('Your phone’s location is checked against the branch when you clock in or out. Nothing is tracked in between.')}</p>
         {msg && <p className={msg.ok ? 'success' : 'error'} role="status">{msg.text}</p>}
       </div>
+      {loadErr && <p className="error" role="alert">{loadErr}</p>}
       <div className="row between wrap"><label className="field"><span>{t('From')}</span><input id="att-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <button onClick={() => downloadCsv(`attendance-${from}.csv`, rows.map((r) => ({ staff: r.display_name, day: r.day, in: r.clock_in, out: r.clock_out ?? '', hours: r.hours })))}><Download size={16} />{t('Export CSV')}</button></div>
       {manager && totals.size > 0 && (
@@ -57,8 +64,8 @@ export default function Attendance() {
       <div className="table-wrap"><table className="list">
         <thead><tr><th>{t('Staff')}</th><th>{t('Day')}</th><th>{t('In')}</th><th>{t('Out')}</th><th className="num">{t('Hours')}</th><th className="num">{t('Distance (m)')}</th></tr></thead>
         <tbody>{rows.map((r) => (
-          <tr key={r.id}><td>{r.display_name}</td><td>{r.day}</td><td>{new Date(r.clock_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
-            <td>{r.clock_out ? new Date(r.clock_out).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : <span className="pill">{t('On shift')}</span>}</td>
+          <tr key={r.id}><td>{r.display_name}</td><td>{r.day}</td><td>{new Date(r.clock_in).toLocaleTimeString(when(lang), { hour: '2-digit', minute: '2-digit' })}</td>
+            <td>{r.clock_out ? new Date(r.clock_out).toLocaleTimeString(when(lang), { hour: '2-digit', minute: '2-digit' }) : <span className="pill">{t('On shift')}</span>}</td>
             <td className="num">{Number(r.hours).toFixed(2)}</td><td className="num">{r.in_distance ?? '—'}</td></tr>))}</tbody>
       </table></div>
     </div>

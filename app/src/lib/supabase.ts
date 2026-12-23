@@ -27,6 +27,10 @@ export function parseError(e: unknown): ZtError {
 export function friendly(msg: string): string {
   if (msg.startsWith('PERIOD_CLOSED:')) return 'This accounting period is closed. Ask the owner to reopen it, or use a date in an open period.'
   if (/duplicate key value.*items_barcode_uq/.test(msg)) return 'Another product already uses this barcode.'
+  if (/duplicate key value.*items_sku_uq/.test(msg)) return 'Another product already uses this SKU.'
+  if (/duplicate key value.*items_plu_uq/.test(msg)) return 'Another product already uses this scale code.'
+  if (/violates foreign key constraint/.test(msg) && /update or delete on table/.test(msg)) return 'This is still in use, so it cannot be deleted.'
+  if (/failed to fetch|networkerror|load failed/i.test(msg)) return 'No connection. Check the internet and try again.'
   if (/duplicate key value.*accounts_tenant_id_code_key/.test(msg)) return 'An account with this code already exists.'
   if (/^Your (plan|package) allows/.test(msg)) return 'You have reached the limit of your package. Upgrade in Subscription to add more.'
   if (/over the limits of its package/.test(msg)) return 'This business is over the limits of its package. Upgrade in Subscription, or reduce what is over, to carry on selling.'

@@ -1,9 +1,11 @@
-import { Copy, KeyRound, Plus, Send, Trash2, Webhook } from 'lucide-react'
+import { Copy, KeyRound, Pencil, Plus, Send, Trash2, Webhook } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
+import { useConfirm } from '../../components/Confirm'
 import { Empty, Modal } from '../../components/ui'
-import { useT } from '../../lib/i18n'
+import { rn, useT } from '../../lib/i18n'
 import { useSession } from '../../lib/session'
-import { parseError, rpc, supabase, supabaseUrl } from '../../lib/supabase'
+import { rpc, supabase, supabaseUrl } from '../../lib/supabase'
+import { Msg, copyText, failNote, okNote, type Note } from './shared'
 
 interface EventType { key: string; name_en: string; name_ar: string }
 interface Endpoint { id: string; name: string; url: string; events: string[]; is_active: boolean; created_at: string; last_status: number | null; last_at: string | null; failures: number }
@@ -14,10 +16,34 @@ const SCOPES = ['items.read', 'stock.read', 'sales.read', 'customers.read'] as c
 const SCOPE_LABEL: Record<string, string> = { 'items.read': 'Products', 'stock.read': 'Stock', 'sales.read': 'Sales', 'customers.read': 'Customers' }
 const apiBase = `${supabaseUrl}/functions/v1/public-api/v1`
 
-async function copy(text: string, el?: HTMLElement | null) {
-  try { await navigator.clipboard.writeText(text) } catch {
-    if (el) { const r = document.createRange(); r.selectNodeContents(el); const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(r) }
+/** The messages the integration functions answer with, in plain words. */
+const SERVER_TEXT: [RegExp, string][] = [
+  [/choose at least one event/, 'Choose at least one event.'],
+  [/enter a full URL/, 'Enter the full address, starting with https://'],
+  [/choose at least one permission/, 'Choose at least one thing the key can read.'],
+]
+function sayWhy(t: (s: string) => string, e: unknown): Note {
+  const raw = (e as { message?: string })?.message ?? ''
+  const known = SERVER_TEXT.find(([re]) => re.test(raw))
+  return known ? { ok: false, text: t(known[1]) } : failNote(t, e)
+}
+
+/** A secret shown once, with a copy button that says whether it worked. */
+function SecretBox({ id, value }: { id: string; value: string }) {
+  const { t } = useT()
+  const [copied, setCopied] = useState<boolean | null>(null)
+  async function copy() {
+    const ok = await copyText(value)
+    // no clipboard (old browser, no permission): select the text so Ctrl+C works
+    if (!ok) { const el = document.getElementById(id); if (el) { const r = document.createRange(); r.selectNodeContents(el); const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(r) } }
+    setCopied(ok)
   }
+  return (
+    <>
+      <div className="linkbox"><code id={id}>{value}</code><button type="button" id={`${id}-copy`} onClick={() => void copy()}><Copy size={15} />{t('Copy')}</button></div>
+      {copied != null && <p className="muted small" role="status">{copied ? t('Copied') : t('Could not copy. The text is selected: copy it yourself.')}</p>}
+    </>
+  )
 }
 
 /** Webhooks to n8n (or Make, Zapier, any HTTPS endpoint) and read-only API keys. */
@@ -37,45 +63,55 @@ export default function Integrations({ onOpenModules }: { onOpenModules: () => v
 }
 
 function Webhooks() {
-  const { t, lang } = useT()
+  const { t } = useT()
   const s = useSession()
   const tn = s.tenant!
+  const confirm = useConfirm()
   const [types, setTypes] = useState<EventType[]>([])
   const [list, setList] = useState<Endpoint[]>([])
   const [log, setLog] = useState<Delivery[]>([])
   const [sel, setSel] = useState<string | null>(null)
-  const [adding, setAdding] = useState(false)
+  const [form, setForm] = useState<Endpoint | 'new' | null>(null)
   const [secret, setSecret] = useState<string | null>(null)
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
-  const nm = (x: EventType) => (lang === 'ar' ? x.name_ar : x.name_en)
+  const [msg, setMsg] = useState<Note | null>(null)
+  const [logErr, setLogErr] = useState<Note | null>(null)
+  const nm = (x: EventType) => rn(x.name_en, x.name_ar)
 
   const load = useCallback(async () => {
     const [ty, ep] = await Promise.all([
       supabase.from('event_types').select('*').order('sort'),
       supabase.from('webhook_endpoints').select('id, name, url, events, is_active, created_at, last_status, last_at, failures').eq('tenant_id', tn.id).order('created_at'),
     ])
+    const err = ty.error ?? ep.error
+    if (err) { setMsg(failNote(t, err)); return }
     setTypes((ty.data ?? []) as EventType[]); const eps = (ep.data ?? []) as Endpoint[]; setList(eps)
     setSel((cur) => cur && eps.some((e) => e.id === cur) ? cur : eps[0]?.id ?? null)
-  }, [tn.id])
+  }, [tn.id, t])
   useEffect(() => { void load() }, [load])
   const loadLog = useCallback(async () => {
     if (!sel) { setLog([]); return }
-    const { data } = await supabase.from('event_outbox').select('id, event, status, attempts, response_code, last_error, created_at, sent_at, next_at').eq('endpoint_id', sel).order('id', { ascending: false }).limit(30)
-    setLog((data ?? []) as Delivery[])
-  }, [sel])
+    const { data, error } = await supabase.from('event_outbox').select('id, event, status, attempts, response_code, last_error, created_at, sent_at, next_at').eq('endpoint_id', sel).order('id', { ascending: false }).limit(30)
+    if (error) { setLogErr(failNote(t, error)); return }
+    setLogErr(null); setLog((data ?? []) as Delivery[])
+  }, [sel, t])
   useEffect(() => { void loadLog(); const id = window.setInterval(() => void loadLog(), 10_000); return () => clearInterval(id) }, [loadLog])
 
   const run = async (f: () => Promise<unknown>, ok: string) => {
     setMsg(null)
-    try { await f(); setMsg({ ok: true, text: ok }); await load(); await loadLog() } catch (e) { const x = parseError(e); setMsg({ ok: false, text: x.kind === 'message' ? t(x.message) : t('Not allowed') }) }
+    try { await f(); setMsg(okNote(ok)); await load(); await loadLog() } catch (e) { setMsg(sayWhy(t, e)) }
+  }
+  async function remove(e: Endpoint) {
+    if (!(await confirm({ title: t('Delete the webhook {name}?', { name: e.name }), danger: true, confirmLabel: t('Yes, delete'),
+      body: t('Events are no longer sent to this address, and its delivery history is deleted. To stop it for a while, pause it instead.') }))) return
+    await run(() => rpc('delete_webhook', { p_id: e.id }), t('Webhook deleted'))
   }
 
   return (
     <div className="card">
       <div className="row between wrap"><h2><Webhook size={18} aria-hidden="true" /> {t('Webhooks')}</h2>
-        <button className="primary" onClick={() => setAdding(true)}><Plus size={16} />{t('Add webhook')}</button></div>
+        <button className="primary" onClick={() => setForm('new')}><Plus size={16} />{t('Add webhook')}</button></div>
       <p className="muted small">{t('Z Trust sends each event as a signed POST request, and retries for about 15 hours if your system is down.')}</p>
-      {msg && <p className={msg.ok ? 'success' : 'error'} role="status">{msg.text}</p>}
+      <Msg note={msg} />
       {list.length === 0 ? <Empty title={t('No webhooks yet')} hint={t('Add the webhook URL from your n8n workflow to start receiving events.')} /> : (
         <div className="table-wrap"><table className="list">
           <thead><tr><th>{t('Name')}</th><th>URL</th><th>{t('Events')}</th><th>{t('Last delivery')}</th><th>{t('Status')}</th><th /></tr></thead>
@@ -88,7 +124,8 @@ function Webhooks() {
                 onClick={(ev) => { ev.stopPropagation(); void run(() => rpc('save_webhook', { p_tenant: tn.id, p: { id: e.id, url: e.url, events: e.events, is_active: !e.is_active } }), e.is_active ? t('Webhook paused') : t('Webhook active')) }}><i /></button></td>
               <td><div className="row end nowrap">
                 <button className="ghost small" onClick={(ev) => { ev.stopPropagation(); setSel(e.id); void run(() => rpc('test_webhook', { p_id: e.id }), t('Test event queued. It is sent within a minute.')) }}><Send size={14} />{t('Send test')}</button>
-                <button className="ghost small danger" aria-label={t('Delete')} onClick={(ev) => { ev.stopPropagation(); void run(() => rpc('delete_webhook', { p_id: e.id }), t('Webhook deleted')) }}><Trash2 size={14} /></button>
+                <button id={`wh-edit-${e.id}`} className="ghost small" aria-label={t('Edit')} onClick={(ev) => { ev.stopPropagation(); setMsg(null); setForm(e) }}><Pencil size={14} /></button>
+                <button id={`wh-del-${e.id}`} className="ghost small danger" aria-label={t('Delete')} onClick={(ev) => { ev.stopPropagation(); void remove(e) }}><Trash2 size={14} /></button>
               </div></td>
             </tr>))}</tbody>
         </table></div>)}
@@ -96,6 +133,7 @@ function Webhooks() {
       {sel && (
         <>
           <h3>{t('Recent deliveries')}</h3>
+          <Msg note={logErr} />
           {log.length === 0 ? <p className="muted small">{t('Nothing sent yet.')}</p> : (
             <div className="table-wrap"><table className="list compact">
               <thead><tr><th>#</th><th>{t('Event')}</th><th>{t('Status')}</th><th className="num">{t('Tries')}</th><th>{t('Response')}</th><th>{t('Time')}</th></tr></thead>
@@ -108,32 +146,42 @@ function Webhooks() {
         </>
       )}
 
-      {adding && <AddWebhook types={types} onClose={() => setAdding(false)} onCreated={async (sec) => { setAdding(false); setSecret(sec); await load() }} />}
+      {form && <WebhookForm edit={form === 'new' ? null : form} types={types} onClose={() => setForm(null)}
+        onSaved={async (sec) => { setForm(null); if (sec) setSecret(sec); else setMsg(okNote(t('Webhook saved'))); await load() }} />}
       {secret && (
         <Modal title={t('Signing secret')} onClose={() => setSecret(null)}>
           <div className="stack">
             <p>{t('Copy this secret now. It is shown only once. Your workflow uses it to check that requests really come from Z Trust.')}</p>
-            <div className="linkbox"><code id="wh-secret">{secret}</code><button onClick={() => void copy(secret, document.getElementById('wh-secret'))}><Copy size={15} />{t('Copy')}</button></div>
+            <SecretBox id="wh-secret" value={secret} />
             <div className="row end"><button className="primary" onClick={() => setSecret(null)}>{t('Done')}</button></div>
           </div>
         </Modal>
       )}
+      {confirm.element}
     </div>
   )
 }
 
-function AddWebhook({ types, onClose, onCreated }: { types: EventType[]; onClose: () => void; onCreated: (secret: string) => void }) {
-  const { t, lang } = useT()
+/** Adds a webhook, or changes the name, address and events of one. The signing secret stays the same when editing. */
+function WebhookForm({ edit, types, onClose, onSaved }: { edit: Endpoint | null; types: EventType[]; onClose: () => void; onSaved: (secret: string | null) => void }) {
+  const { t } = useT()
   const s = useSession()
-  const [f, setF] = useState({ name: 'n8n', url: '', events: ['sale.completed'] as string[] })
-  const [err, setErr] = useState<string | null>(null)
+  const [f, setF] = useState({ name: edit?.name ?? 'n8n', url: edit?.url ?? '', events: edit?.events ?? ['sale.completed'] })
+  const [note, setNote] = useState<Note | null>(null)
+  const [busy, setBusy] = useState(false)
   async function save(e: React.FormEvent) {
-    e.preventDefault(); setErr(null)
-    try { const r = await rpc<{ secret: string }>('save_webhook', { p_tenant: s.tenant!.id, p: f }); onCreated(r.secret) }
-    catch (x) { const p = parseError(x); setErr(p.kind === 'message' ? t(p.message) : t('Not allowed')) }
+    e.preventDefault()
+    if (busy) return
+    const url = f.url.trim()
+    if (!/^https?:\/\/\S+$/.test(url)) { setNote({ ok: false, text: t('Enter the full address, starting with https://') }); return }
+    setBusy(true); setNote(null)
+    try {
+      const r = await rpc<{ secret: string | null }>('save_webhook', { p_tenant: s.tenant!.id, p: { ...(edit ? { id: edit.id } : {}), name: f.name.trim(), url, events: f.events } })
+      onSaved(edit ? null : r.secret)
+    } catch (x) { setBusy(false); setNote(sayWhy(t, x)) }
   }
   return (
-    <Modal title={t('Add webhook')} onClose={onClose} wide>
+    <Modal title={edit ? t('Edit webhook') : t('Add webhook')} onClose={onClose} wide>
       <form className="grid2" onSubmit={save}>
         <label className="field"><span>{t('Name')}</span><input id="wh-name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
         <label className="field"><span>{t('Webhook URL')}</span><input id="wh-url" type="url" required placeholder="https://your-n8n.example/webhook/…" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} /></label>
@@ -141,10 +189,11 @@ function AddWebhook({ types, onClose, onCreated }: { types: EventType[]; onClose
           {types.map((x) => (
             <label key={x.key} className="check"><input type="checkbox" checked={f.events.includes(x.key)}
               onChange={(e) => setF({ ...f, events: e.target.checked ? [...f.events, x.key] : f.events.filter((k) => k !== x.key) })} />
-              {lang === 'ar' ? x.name_ar : x.name_en} <span className="muted small mono">{x.key}</span></label>))}
+              {rn(x.name_en, x.name_ar)} <span className="muted small mono">{x.key}</span></label>))}
         </fieldset>
-        {err && <p className="error span2">{err}</p>}
-        <div className="row end span2"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary" disabled={!f.url || !f.events.length}>{t('Save webhook')}</button></div>
+        {edit && <p className="muted small span2">{t('The signing secret does not change. To get a new secret, delete this webhook and add it again.')}</p>}
+        <Msg note={note} className="span2" />
+        <div className="row end span2"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary" disabled={busy || !f.url.trim() || !f.events.length}>{t('Save webhook')}</button></div>
       </form>
     </Modal>
   )
@@ -154,31 +203,41 @@ function ApiKeys() {
   const { t } = useT()
   const s = useSession()
   const tn = s.tenant!
+  const confirm = useConfirm()
   const [keys, setKeys] = useState<ApiKey[]>([])
   const [name, setName] = useState('')
   const [scopes, setScopes] = useState<string[]>(['items.read', 'stock.read', 'sales.read'])
   const [created, setCreated] = useState<string | null>(null)
-  const [err, setErr] = useState<string | null>(null)
+  const [note, setNote] = useState<Note | null>(null)
+  const [busy, setBusy] = useState(false)
   const load = useCallback(async () => {
-    const { data } = await supabase.from('api_keys').select('id, name, prefix, scopes, created_at, last_used_at, revoked_at').eq('tenant_id', tn.id).order('created_at', { ascending: false })
-    setKeys((data ?? []) as ApiKey[])
-  }, [tn.id])
+    const { data, error } = await supabase.from('api_keys').select('id, name, prefix, scopes, created_at, last_used_at, revoked_at').eq('tenant_id', tn.id).order('created_at', { ascending: false })
+    if (error) setNote(failNote(t, error)); else setKeys((data ?? []) as ApiKey[])
+  }, [tn.id, t])
   useEffect(() => { void load() }, [load])
   async function create(e: React.FormEvent) {
-    e.preventDefault(); setErr(null)
-    try { const r = await rpc<{ key: string }>('create_api_key', { p_tenant: tn.id, p_name: name || 'API key', p_scopes: scopes }); setCreated(r.key); setName(''); await load() }
-    catch (x) { const p = parseError(x); setErr(p.kind === 'message' ? t(p.message) : t('Not allowed')) }
+    e.preventDefault()
+    if (busy) return
+    setBusy(true); setNote(null)
+    try { const r = await rpc<{ key: string }>('create_api_key', { p_tenant: tn.id, p_name: name.trim() || 'API key', p_scopes: scopes }); setCreated(r.key); setName(''); await load() }
+    catch (x) { setNote(sayWhy(t, x)) } finally { setBusy(false) }
+  }
+  async function revoke(k: ApiKey) {
+    if (!(await confirm({ title: t('Revoke the key {name}?', { name: k.name }), danger: true, confirmLabel: t('Yes, revoke'),
+      body: t('Whatever uses this key stops reading your data at once. A revoked key cannot be switched on again; you create a new one.') }))) return
+    setNote(null)
+    try { await rpc('revoke_api_key', { p_id: k.id }); await load() } catch (x) { setNote(sayWhy(t, x)) }
   }
   return (
     <div className="card">
       <h2><KeyRound size={18} aria-hidden="true" /> {t('API keys')}</h2>
       <p className="muted small">{t('Read-only access for n8n, Power BI, your ERP or a website. Each key sees only this business.')}</p>
       <form className="row wrap" onSubmit={create}>
-        <input id="key-name" placeholder={t('Key name, e.g. n8n reports')} value={name} onChange={(e) => setName(e.target.value)} />
+        <input id="key-name" aria-label={t('Name')} placeholder={t('Key name, e.g. n8n reports')} value={name} onChange={(e) => setName(e.target.value)} />
         {SCOPES.map((sc) => <label key={sc} className="check"><input type="checkbox" checked={scopes.includes(sc)} onChange={(e) => setScopes(e.target.checked ? [...scopes, sc] : scopes.filter((x) => x !== sc))} />{t(SCOPE_LABEL[sc])}</label>)}
-        <button className="primary" disabled={!scopes.length}><Plus size={16} />{t('Create key')}</button>
+        <button className="primary" disabled={!scopes.length || busy}><Plus size={16} />{t('Create key')}</button>
       </form>
-      {err && <p className="error">{err}</p>}
+      <Msg note={note} />
       {keys.length > 0 && (
         <div className="table-wrap"><table className="list">
           <thead><tr><th>{t('Name')}</th><th>{t('Key')}</th><th>{t('Can read')}</th><th>{t('Last used')}</th><th /></tr></thead>
@@ -187,18 +246,19 @@ function ApiKeys() {
               <td className="small">{k.scopes.map((x) => t(SCOPE_LABEL[x] ?? x)).join(' · ')}</td>
               <td className="small">{k.last_used_at ? new Date(k.last_used_at).toLocaleString() : '—'}</td>
               <td><div className="row end">{k.revoked_at ? <span className="pill cancelled">{t('Revoked')}</span>
-                : <button className="ghost small danger" onClick={() => void rpc('revoke_api_key', { p_id: k.id }).then(load)}>{t('Revoke')}</button>}</div></td></tr>))}</tbody>
+                : <button id={`key-revoke-${k.id}`} className="ghost small danger" onClick={() => void revoke(k)}>{t('Revoke')}</button>}</div></td></tr>))}</tbody>
         </table></div>)}
       <p className="muted small">{t('Address')}: <code className="mono">{apiBase}/items</code> · <code className="mono">/stock</code> · <code className="mono">/sales?from=…&to=…</code> · <code className="mono">/customers</code></p>
       {created && (
         <Modal title={t('New API key')} onClose={() => setCreated(null)}>
           <div className="stack">
             <p>{t('Copy this key now. It is shown only once. Send it as “Authorization: Bearer <key>”.')}</p>
-            <div className="linkbox"><code id="api-key">{created}</code><button onClick={() => void copy(created, document.getElementById('api-key'))}><Copy size={15} />{t('Copy')}</button></div>
+            <SecretBox id="api-key" value={created} />
             <div className="row end"><button className="primary" onClick={() => setCreated(null)}>{t('Done')}</button></div>
           </div>
         </Modal>
       )}
+      {confirm.element}
     </div>
   )
 }

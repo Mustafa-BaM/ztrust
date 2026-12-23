@@ -912,7 +912,7 @@ a.tb-chip { text-decoration: none }
 
 /* ---- quick add beside a picker, confirmations, priorities, package locks */
 .with-add { display: flex; gap: 6px; align-items: stretch } .with-add > select, .with-add > input { flex: 1; min-width: 0 }
-.icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; padding: 0 10px }
+.quick-add.icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; align-self: stretch }
 .quick-add span { margin-inline-start: 4px }
 .confirm-body { color: var(--muted) }
 .pill.pr-urgent { background: var(--bad-soft); color: var(--bad); font-weight: 700 }
@@ -949,3 +949,9 @@ table.compare td svg { vertical-align: middle } table.compare td svg.lucide-minu
 .help-q { width: 100%; border: 0; background: none; justify-content: flex-start; text-align: start; font-weight: 600; padding: 10px 12px; min-height: 44px; white-space: normal }
 .help-a { padding: 0 12px 12px } .help-steps { margin: 0; padding-inline-start: 22px; display: grid; gap: 6px } .help-ui { color: var(--accent); white-space: nowrap }
 .help-tip { margin: 10px 0 0; background: var(--amber-soft); color: var(--amber-ink); border-radius: var(--r-sm); padding: 8px 10px; font-size: .88rem }
+/* Add-ons manager: the stock-item picker keeps a readable width beside its "+" inside the options table */
+.mod-group .with-add > select { min-width: 9rem }
+/* Lists edited in place (brands, loyalty tiers, punch cards): the row of boxes takes the free width */
+.mod-list li > form { flex: 1; min-width: 0 }
+/* Products header: the type tabs plus "Categories" break onto a second line on a phone instead of running off the screen */
+.seg.seg-wrap { flex: 0 1 auto; flex-wrap: wrap; max-width: 100% }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useT } from '../lib/i18n'
 import { fmt, num, toMinor } from '../lib/money'
-import { rpc } from '../lib/supabase'
+import { parseError, rpc } from '../lib/supabase'
 import type { Customer, Tenant, Tender, TenderEntry } from '../lib/types'
 import { tenderLabel } from './Receipt'
 import { Modal } from './ui'
@@ -41,23 +41,29 @@ function quickCash(due: number, decimals: number, notes: number[]): number[] {
  * Split payment: any number of tenders until the remaining amount is zero.
  * Cash may be over-tendered; the difference is change. On account, payment link and store credit need a customer.
  */
-export function PayDialog({ total, tenant, customer, online, channels = [], points = null, cod = false, giftCards = false, onClose, onConfirm, onPickCustomer }: {
+export function PayDialog({ total, tenant, customer, online, channels = [], points = null, cod = false, giftCards = false, initial, covered = false, onClose, onConfirm, onPickCustomer }: {
   total: number; tenant: Tenant; customer: Customer | null; online: boolean; channels?: { id: string; display_name: string }[]
   /** the customer's loyalty points (null = loyalty off or no customer) */
   points?: number | null
   /** own delivery: the driver collects cash on delivery */
   cod?: boolean
   giftCards?: boolean
+  /** payments entered before the sale was refused, put back so they are not keyed twice */
+  initial?: { entries: TenderEntry[]; change: number }
+  /** another dialog (the customer picker) is open on top: Enter belongs to it */
+  covered?: boolean
   onClose: () => void; onConfirm: (t: TenderEntry[], change: number) => void; onPickCustomer: () => void
 }) {
   const { t, lang } = useT()
   const pv = Number(tenant.settings?.loyalty_point_value ?? 0), minPts = Number(tenant.settings?.loyalty_min_points ?? 0)
   const pointsValue = points != null && pv > 0 ? Math.floor(points * pv) : 0
   const tenders: Tender[] = [...TENDERS.filter((x) => x !== 'on_account' || tenant.features?.credit), ...(points != null && pv > 0 ? ['loyalty' as Tender] : []), ...(giftCards ? ['gift_card' as Tender] : []), ...(cod ? ['cod' as Tender] : [])]
+  const shown: Tender[] = [...tenders, ...(channels.length ? (['platform'] as Tender[]) : [])]
   const d = tenant.currency_decimals
-  const [entries, setEntries] = useState<TenderEntry[]>([])
+  const [entries, setEntries] = useState<TenderEntry[]>(initial?.entries ?? [])
   const [tender, setTender] = useState<Tender>('cash')
-  const [change, setChange] = useState(0)
+  const [change, setChange] = useState(initial?.change ?? 0)
+  const [err, setErr] = useState<string | null>(null)
   const paid = entries.reduce((a, e) => a + e.amount, 0)
   const remaining = total - paid
   const [amount, setAmount] = useState(num(total, d))
@@ -69,12 +75,18 @@ export function PayDialog({ total, tenant, customer, online, channels = [], poin
 
   useEffect(() => { setAmount(num(Math.max(remaining, 0), d)); input.current?.select() }, [remaining, d])
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Enter' && remaining === 0) { e.preventDefault(); onConfirm(entries, change) } }
+    const k = (e: KeyboardEvent) => { if (e.key === 'Enter' && remaining === 0 && !covered) { e.preventDefault(); onConfirm(entries, change) } }
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
-  }, [remaining, entries, change, onConfirm])
+  }, [remaining, entries, change, onConfirm, covered])
 
   const needsCustomer = (x: Tender) => x === 'on_account' || x === 'payment_link' || x === 'store_credit'
+  // the customer was taken off the sale: payments that belong to a customer go with them
+  useEffect(() => {
+    if (customer) return
+    setEntries((cur) => (cur.some((e) => needsCustomer(e.tender)) ? cur.filter((e) => !needsCustomer(e.tender)) : cur))
+    setTender((cur) => (needsCustomer(cur) ? 'cash' : cur))
+  }, [customer])
   const [giftBal, setGiftBal] = useState<string | null>(null)
   async function checkGift() {
     if (!ref.trim()) return setGiftBal(null)
@@ -82,10 +94,18 @@ export function PayDialog({ total, tenant, customer, online, channels = [], poin
       const r = await rpc<{ balance: number; status: string; expires_on: string | null } | null>('gift_card_check', { p_tenant: tenant.id, p_code: ref })
       setGiftBal(r ? (r.status === 'active' ? t('Balance {v}', { v: fmt(r.balance, tenant, lang) }) : t('This card is not active')) : t('Card not found'))
       if (r && r.status === 'active') setAmount(num(Math.min(r.balance, Math.max(remaining, 0)), d))
-    } catch { setGiftBal(null) }
+    } catch (e) { const p = parseError(e); setGiftBal(t(p.kind === 'message' ? p.message : 'The card could not be checked. Try again.')) }
   }
   const usedPts = entries.filter((e) => e.tender === 'loyalty').reduce((a, e) => a + e.amount, 0)
-  const disabled = (x: Tender) => (needsCustomer(x) && !customer) || (x === 'payment_link' && !online) || (x === 'loyalty' && (!online || (points ?? 0) < Math.max(minPts, 1) || pointsValue - usedPts <= 0))
+  /** why a payment method cannot be used right now (null = it can) */
+  const blocked = (x: Tender): string | null => {
+    if (needsCustomer(x) && !customer) return t('Choose a customer first')
+    if ((x === 'payment_link' || x === 'loyalty') && !online) return t('Needs internet')
+    if (x === 'loyalty' && (points ?? 0) < Math.max(minPts, 1)) return t('Not enough points to pay with yet')
+    if (x === 'loyalty' && pointsValue - usedPts <= 0) return t('All the points are already used on this sale')
+    return null
+  }
+  const disabled = (x: Tender) => blocked(x) !== null
   const suggestions = useMemo(() => quickCash(Math.max(remaining, 0), d, notesFor(tenant)), [remaining, d])
 
   // cash ceiling per invoice (Settings → Business): warn or block above it
@@ -95,9 +115,13 @@ export function PayDialog({ total, tenant, customer, online, channels = [], poin
   const [cashWarn, setCashWarn] = useState<string | null>(null)
 
   function add(value?: number) {
+    if (remaining <= 0) return
     const v = value ?? toMinor(amount, d)
-    if (!Number.isFinite(v) || v <= 0 || remaining <= 0 || disabled(tender)) return
-    setCashWarn(null)
+    setErr(null); setCashWarn(null)
+    const why = blocked(tender)
+    if (why) { setErr(why); return }
+    if (!Number.isFinite(v)) { setErr(t('Enter a valid amount')); input.current?.select(); return }
+    if (v <= 0) { setErr(t('Enter an amount above zero')); input.current?.select(); return }
     if (tender === 'cash' && overCash(Math.min(v, remaining))) {
       const msg = t('Cash on one invoice is limited to {v}. Take the rest by card or another method.', { v: fmt(cashLimit, tenant, lang) })
       if (cashMode === 'block') { setCashWarn(msg); setAmount(num(Math.max(cashLimit - cashSoFar, 0), d)); return }
@@ -107,8 +131,8 @@ export function PayDialog({ total, tenant, customer, online, channels = [], poin
       setChange(v - remaining)
       setEntries([...entries, { tender: 'cash', amount: remaining }])
     } else {
-      if (tender === 'platform' && !channel) return
-      if (tender === 'gift_card' && !ref.trim()) return
+      if (tender === 'platform' && !channel) { setErr(t('Choose the delivery platform')); return }
+      if (tender === 'gift_card' && !ref.trim()) { setErr(t('Scan or type the gift card code')); return }
       const cap = tender === 'loyalty' ? Math.min(v, remaining, pointsValue - usedPts) : Math.min(v, remaining)
       setEntries([...entries, { tender, amount: cap, reference: ref || undefined, channel_id: tender === 'platform' ? channel : undefined, method: tender === 'card' ? method : undefined }])
     }
@@ -125,9 +149,9 @@ export function PayDialog({ total, tenant, customer, online, channels = [], poin
         </div>
 
         <div className="tender-row" role="radiogroup" aria-label={t('Payment method')}>
-          {[...tenders, ...(channels.length ? (['platform'] as Tender[]) : [])].map((x) => (
+          {shown.map((x) => (
             <button key={x} role="radio" aria-checked={tender === x} className={`tender ${tender === x ? 'on' : ''}`}
-                    disabled={disabled(x)} onClick={() => setTender(x)} title={disabled(x) ? (x === 'payment_link' && !online ? t('Needs internet') : t('Choose a customer first')) : ''}>
+                    disabled={disabled(x)} onClick={() => { setTender(x); setErr(null) }} title={blocked(x) ?? ''}>
               {tenderLabel(x, lang)}
             </button>
           ))}
@@ -137,12 +161,13 @@ export function PayDialog({ total, tenant, customer, online, channels = [], poin
             {methods.map((m) => <button key={m} type="button" role="radio" aria-checked={method === m} className={`chipbtn ${method === m ? 'on' : ''}`} onClick={() => setMethod(m)}>{m}</button>)}
           </div>)}
         {points != null && <p className="muted small">{t('{n} points available, worth {v}', { n: points, v: fmt(pointsValue, tenant, lang) })}{minPts > 0 ? ` · ${t('minimum {n} points', { n: minPts })}` : ''}</p>}
+        {shown.filter((x) => blocked(x) && !(needsCustomer(x) && !customer)).map((x) => <p key={x} className="muted small">{tenderLabel(x, lang)}: {blocked(x)}</p>)}
         {!customer && <button className="link" onClick={onPickCustomer}>{t('Add a customer to use on account, payment link or store credit')}</button>}
 
         {remaining > 0 && (
           <form className="pay-entry" onSubmit={(e) => { e.preventDefault(); add() }}>
             <label className="field"><span>{tender === 'cash' ? t('Cash received') : t('Amount')}</span>
-              <input id="pay-amount" ref={input} inputMode="decimal" autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+              <input id="pay-amount" ref={input} inputMode="decimal" autoFocus value={amount} onChange={(e) => { setAmount(e.target.value); setErr(null) }} /></label>
             {tender === 'platform' && (
               <label className="field"><span>{t('Platform')}</span>
                 <select id="pay-channel" value={channel} onChange={(e) => setChannel(e.target.value)}>{channels.map((c) => <option key={c.id} value={c.id}>{c.display_name}</option>)}</select></label>
@@ -160,11 +185,13 @@ export function PayDialog({ total, tenant, customer, online, channels = [], poin
             <button className="primary" type="submit">{t('Add payment')}</button>
           </form>
         )}
+        {err && <p id="pay-error" className="error" role="alert">{err}</p>}
         {cashWarn && <p className={cashMode === 'block' ? 'error' : 'amber-note'} role="alert">{cashWarn}</p>}
         {remaining > 0 && tender === 'cash' && (
           <div className="quick">{suggestions.map((v) => <button key={v} className="chipbtn" onClick={() => add(v)}>{num(v, d)}</button>)}</div>
         )}
 
+        {initial && initial.entries.length > 0 && <p className="muted small">{t('The payments entered before are still here. Check them, then complete the sale.')}</p>}
         {entries.length > 0 && (
           <ul className="entries">
             {entries.map((e, i) => (

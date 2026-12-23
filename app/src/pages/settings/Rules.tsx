@@ -4,6 +4,7 @@ import { useT } from '../../lib/i18n'
 import { num, toMinor } from '../../lib/money'
 import { useSession } from '../../lib/session'
 import { supabase } from '../../lib/supabase'
+import { failNote, refused } from './shared'
 
 /**
  * Country rules kept as settings, never in code: cash ceiling per invoice, card networks, banknotes, quotation validity
@@ -24,21 +25,40 @@ export function RulesSettings() {
     hr_indemnity_after_days: String(st.hr_indemnity_after_days ?? 30), hr_indemnity_cap_months: String(st.hr_indemnity_cap_months ?? 18),
     hr_insurance_base: st.hr_insurance_base ?? 'basic',
   })
-  const [msg, setMsg] = useState<string | null>(null)
-  const n = (v: string) => (v.trim() === '' ? undefined : Number(v))
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
   async function save() {
+    if (busy) return
+    const stop = (text: string) => setMsg({ ok: false, text })
+    // a wrong number is refused here: saved as it is, it would silently switch the rule off
+    const limit = f.cash_limit.trim() ? toMinor(f.cash_limit, d) : 0
+    if (!Number.isFinite(limit) || limit < 0) return stop(t('Enter a valid amount'))
+    if (f.cash_limit_mode !== 'off' && limit === 0) return stop(t('Enter the cash ceiling, or choose “No check”.'))
+    const notes = f.cash_notes.split(',').map((x) => x.trim()).filter(Boolean).map(Number)
+    if (notes.some((x) => !Number.isFinite(x) || x <= 0)) return stop(t('Banknotes are numbers separated by commas, for example 1, 5, 10, 20.'))
+    const methods = f.card_methods.split(',').map((x) => x.trim()).filter(Boolean)
+    const days: Partial<Record<keyof typeof f, number | undefined>> = {}
+    for (const [k, min, max] of [['quote_valid_days', 1, 365], ['hr_annual_leave_days', 0, 365], ['hr_days_per_month', 1, 31], ['hr_indemnity_first_days', 0, 365],
+      ['hr_indemnity_first_years', 0, 60], ['hr_indemnity_after_days', 0, 365], ['hr_indemnity_cap_months', 0, 600]] as const) {
+      const text = f[k].trim()
+      if (text === '') { days[k] = undefined; continue }   // empty: the usual value applies
+      const v = Number(text.replace(',', '.'))
+      if (!Number.isFinite(v) || v < min || v > max) { document.getElementById(`rule-${k}`)?.focus(); return stop(t('Enter a number from {min} to {max}.', { min, max })) }
+      days[k] = v
+    }
     const next = {
       ...st,
-      cash_limit: f.cash_limit ? toMinor(f.cash_limit, d) : 0, cash_limit_mode: f.cash_limit_mode as 'off' | 'warn' | 'block',
-      card_methods: f.card_methods.split(',').map((x) => x.trim()).filter(Boolean),
-      cash_notes: f.cash_notes.split(',').map((x) => Number(x.trim())).filter((x) => x > 0),
-      quote_valid_days: n(f.quote_valid_days), hr_annual_leave_days: n(f.hr_annual_leave_days), hr_days_per_month: n(f.hr_days_per_month),
-      hr_indemnity_first_days: n(f.hr_indemnity_first_days), hr_indemnity_first_years: n(f.hr_indemnity_first_years),
-      hr_indemnity_after_days: n(f.hr_indemnity_after_days), hr_indemnity_cap_months: n(f.hr_indemnity_cap_months),
+      cash_limit: limit, cash_limit_mode: f.cash_limit_mode as 'off' | 'warn' | 'block',
+      card_methods: methods, cash_notes: notes,
+      quote_valid_days: days.quote_valid_days, hr_annual_leave_days: days.hr_annual_leave_days, hr_days_per_month: days.hr_days_per_month,
+      hr_indemnity_first_days: days.hr_indemnity_first_days, hr_indemnity_first_years: days.hr_indemnity_first_years,
+      hr_indemnity_after_days: days.hr_indemnity_after_days, hr_indemnity_cap_months: days.hr_indemnity_cap_months,
       hr_insurance_base: f.hr_insurance_base as 'basic' | 'gross',
     }
-    const { error } = await supabase.from('tenants').update({ settings: next }).eq('id', tn.id)
-    setMsg(error ? error.message : t('Saved')); if (!error) await s.reload()
+    setBusy(true); setMsg(null)
+    const r = await supabase.from('tenants').update({ settings: next }).eq('id', tn.id).select('id')
+    const bad = refused(r)
+    setBusy(false); setMsg(bad ? { ok: false, text: failNote(t, bad).text } : { ok: true, text: t('Saved') }); if (!bad) await s.reload()
   }
   const fld = (k: keyof typeof f, label: string, hint?: string) => (
     <label className="field"><span>{t(label)}{k === 'cash_limit' ? ` (${tn.currency})` : ''}</span><input id={`rule-${k}`} inputMode="decimal" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} />{hint && <small className="muted">{t(hint)}</small>}</label>)
@@ -64,7 +84,7 @@ export function RulesSettings() {
       {fld('hr_indemnity_cap_months', 'End of service: maximum (months of salary)')}
       <label className="field"><span>{t('Social insurance is calculated on')}</span><select id="rule-ins-base" value={f.hr_insurance_base} onChange={(e) => setF({ ...f, hr_insurance_base: e.target.value as 'basic' | 'gross' })}>
         <option value="basic">{t('Basic salary')}</option><option value="gross">{t('Basic salary + allowances')}</option></select></label>
-      <div className="row end span2">{msg && <span className="muted">{msg}</span>}<button className="primary" onClick={() => void save()}>{t('Save')}</button></div>
+      <div className="row end span2">{msg && <span className={msg.ok ? 'muted' : 'error'} role="status">{msg.text}</span>}<button className="primary" disabled={busy} onClick={() => void save()}>{t('Save')}</button></div>
     </section>
   )
 }

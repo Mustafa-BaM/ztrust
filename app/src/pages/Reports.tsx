@@ -1,119 +1,179 @@
-import { useEffect, useState } from 'react'
-import { tenderLabel } from '../components/Receipt'
+import { Download, Printer } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Empty } from '../components/ui'
-import { supabase } from '../lib/supabase'
 import { useT } from '../lib/i18n'
-import { num } from '../lib/money'
 import * as R from '../lib/reports'
 import { useSession } from '../lib/session'
+import { friendly } from '../lib/supabase'
+import { taxLabel } from '../lib/tax'
+import { today } from '../lib/tz'
+import { GROUPS, REPORTS, TENDERS, cellText, sortRows, tenderName, totalsOf, type Ctx, type FilterId, type Loaded, type Sort } from './reports/defs'
+import { ReportPrint, ReportTable, totalText } from './reports/ReportTable'
 
-type Tab = 'daily' | 'items' | 'tenders' | 'cashiers' | 'kitchen' | 'channels' | 'commissions' | 'promotions' | 'exceptions' | 'vat' | 'tb' | 'menu' | 'brands'
+type PresetId = R.Preset | 'custom'
+const PRESETS: { id: PresetId; label: string }[] = [
+  { id: 'today', label: 'Today' }, { id: 'yesterday', label: 'Yesterday' }, { id: '7d', label: 'Last 7 days' },
+  { id: 'month', label: 'This month' }, { id: 'last_month', label: 'Last month' }, { id: 'custom', label: 'Custom' },
+]
+/** What came back for one request; `key` says which report, period and filters it belongs to. */
+type Result = { key: string; data: Loaded; error?: undefined } | { key: string; error: string; data?: undefined }
+interface Lists { staff: { user_id: string; display_name: string }[]; categories: { id: string; name: string; name_ar: string | null }[]; error: string | null }
 
-/** Every figure in minor units is shown in the tenant currency; every tab exports to CSV for Excel. */
+/**
+ * The shell of every report: tabs in groups, the period and filters, then one table that can be sorted, exported and printed.
+ * Figures in minor units are shown in the tenant currency. The reports themselves are defined in reports/defs.ts.
+ */
 export default function Reports() {
   const { t, lang } = useT()
   const s = useSession()
   const tenant = s.tenant!
-  const d = tenant.currency_decimals
-  const [tab, setTab] = useState<Tab>('daily')
-  const [{ from, to }, setRange] = useState(R.rangeFor('month'))
-  const [branch, setBranch] = useState<string>('')
-  const [rows, setRows] = useState<Record<string, unknown>[] | null>(null)
-  const [extra, setExtra] = useState<R.KitchenRow[]>([])
   const costs = s.can('reports.costs')
+  const fx = useMemo(() => ({ decimals: tenant.currency_decimals, lang }), [tenant.currency_decimals, lang])
 
-  const tabs: { id: Tab; label: string; show: boolean }[] = [
-    { id: 'daily', label: 'Sales by day', show: true },
-    { id: 'items', label: 'Items', show: true },
-    { id: 'tenders', label: 'Payments', show: true },
-    { id: 'cashiers', label: 'Cashiers', show: true },
-    { id: 'kitchen', label: 'Kitchen times', show: s.has('kitchen') },
-    { id: 'menu', label: 'Menu engineering', show: costs },
-    { id: 'brands', label: 'Brands', show: true },
-    { id: 'channels', label: 'Sales channels', show: s.has('delivery') },
-    { id: 'commissions', label: 'Commissions', show: s.has('commissions') },
-    { id: 'promotions', label: 'Promotions', show: s.has('promotions') },
-    { id: 'exceptions', label: 'Exceptions', show: s.can('reports.exceptions') },
-    { id: 'vat', label: 'VAT', show: true },
-    { id: 'tb', label: 'Trial balance', show: s.can('finance.view') },
-  ]
+  const visible = REPORTS.filter((d) => d.show(s))
+  const [tab, setTab] = useState('daily')
+  const def = visible.find((d) => d.id === tab) ?? visible[0]
+  const [preset, setPreset] = useState<PresetId>('month')
+  const [{ from, to }, setRange] = useState(() => R.rangeFor('month'))
+  const [branch, setBranch] = useState('')
+  const [cashier, setCashier] = useState('')
+  const [category, setCategory] = useState('')
+  const [tender, setTender] = useState('')
+  const [picked, setPicked] = useState<{ id: string; sort: Sort } | null>(null)
+  const [res, setRes] = useState<Result | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [printing, setPrinting] = useState(false)
+  const [lists, setLists] = useState<Lists>({ staff: [], categories: [], error: null })
+  const [listsAttempt, setListsAttempt] = useState(0)
+
+  const uses = (f: FilterId) => def.filters?.includes(f) ?? false
+  const period = def.period !== false
+  const byBranch = !def.allBranches
+  const fCashier = uses('cashier') ? cashier : '', fCategory = uses('category') ? category : '', fTender = uses('tender') ? tender : ''
+  const badDates = !period ? null : !from || !to ? 'Choose the start and the end date.' : from > to ? 'The start date is after the end date.' : null
+  // everything the figures depend on: an answer is shown only while its key is still the one on screen
+  const key = [tenant.id, def.id, period ? `${from}:${to}` : '', byBranch ? branch : '', fCashier, fCategory, fTender, lang, costs ? 1 : 0, attempt].join('|')
 
   useEffect(() => {
-    const r: R.Range = { from, to, branchId: branch || null }
-    const m = (v: number) => num(v, d)
-    setRows(null)
-    void (async () => {
-      switch (tab) {
-        case 'daily': setRows((await R.daily(r)).map((x) => ({ [t('Day')]: x.day, [t('Invoices')]: x.invoices, [t('Gross sales')]: m(x.gross_sales), [t('Discounts')]: m(x.discounts), [t('Refunds')]: m(x.refunds), [t('Net sales')]: m(x.net_sales), [t('VAT')]: m(x.tax) }))); break
-        case 'items': setRows((await R.itemSales(r)).map((x) => ({ [t('Item')]: x.name, [t('Qty')]: Number(x.qty), [t('Sales')]: m(x.total), [t('Net')]: m(x.net),
-          ...(costs ? { [t('Cost')]: m(x.cost), [t('Margin')]: m(x.net - x.cost), [t('Margin %')]: x.net ? `${Math.round(((x.net - x.cost) / x.net) * 1000) / 10}%` : '—' } : {}) }))); break
-        case 'tenders': setRows((await R.tenders(r)).map((x) => ({ [t('Payment method')]: tenderLabel(x.tender, lang), [t('Status')]: t(x.status), [t('Count')]: x.count, [t('Amount')]: m(x.amount) }))); break
-        case 'cashiers': setRows((await R.cashiers(r)).map((x) => ({ [t('Cashier')]: x.cashier, [t('Invoices')]: x.invoices, [t('Sales')]: m(x.sales), [t('Discounts')]: m(x.discounts), [t('Refunds')]: m(x.refunds) }))); break
-        case 'kitchen': {
-          const rows = await R.kitchenTimes(r)
-          const sum = R.kitchenSummary(rows)
-          setRows(sum.map((x) => ({ [t('Station')]: x.station === '*' ? t('All stations') : x.station, [t('Tickets')]: x.tickets, [t('Average wait')]: R.mmss(x.wait), [t('Average preparation')]: R.mmss(x.prep),
-            [t('Average order time')]: R.mmss(x.total), [t('Average pickup')]: R.mmss(x.pickup), [t('On time')]: x.onTime == null ? '—' : `${x.onTime}%`, [t('Late')]: x.lateCount,
-            [t('Slowest')]: x.slowest ? `${x.slowest.order_ref} · ${R.mmss(x.slowest.total_s)}` : '—' })))
-          setExtra(rows); break
-        }
-        case 'menu': {
-          // Kasavana & Smith: popular = sold more than 70% of an equal share; profitable = margin per unit above the average
-          const it = (await R.itemSales(r)).filter((x) => x.item_id && Number(x.qty) > 0)   // menu items only (not fees or open lines)
-          const totQty = it.reduce((a, x) => a + Number(x.qty), 0), totMargin = it.reduce((a, x) => a + x.net - x.cost, 0)
-          const popLine = it.length ? (totQty / it.length) * 0.7 : 0, avgMargin = totQty ? totMargin / totQty : 0
-          const cls = (x: R.ItemRow) => { const pop = Number(x.qty) >= popLine, prof = (x.net - x.cost) / Number(x.qty) >= avgMargin
-            return pop && prof ? ['Star', 'Keep it prominent; protect quality and price.'] : pop ? ['Plowhorse', 'Popular but thin: raise the price a little or lower its cost.']
-              : prof ? ['Puzzle', 'Profitable but slow: promote it, move it up the menu, rename it.'] : ['Dog', 'Consider replacing or removing it.'] }
-          setRows(it.sort((a, b) => (b.net - b.cost) - (a.net - a.cost)).map((x) => { const [c, advice] = cls(x)
-            return { [t('Item')]: x.name, [t('Qty')]: Number(x.qty), [t('Net sales')]: m(x.net), [t('Margin per unit')]: m(Math.round((x.net - x.cost) / Number(x.qty))),
-              [t('Total margin')]: m(x.net - x.cost), [t('Class')]: t(c), [t('What to do')]: t(advice) } })); break
-        }
-        case 'brands': {
-          const [it, br, its] = await Promise.all([R.itemSales(r), supabase.from('brands').select('id, name').eq('tenant_id', tenant.id), supabase.from('items').select('id, brand_id').eq('tenant_id', tenant.id).not('brand_id', 'is', null)])
-          const brandOf = new Map(((its.data ?? []) as { id: string; brand_id: string }[]).map((x) => [x.id, x.brand_id]))
-          const names = new Map(((br.data ?? []) as { id: string; name: string }[]).map((x) => [x.id, x.name]))
-          const agg = new Map<string, { qty: number; net: number; cost: number }>()
-          for (const x of it) { const k = (x.item_id && brandOf.get(x.item_id)) || ''; const a = agg.get(k) ?? { qty: 0, net: 0, cost: 0 }; a.qty += Number(x.qty); a.net += x.net; a.cost += x.cost; agg.set(k, a) }
-          setRows([...agg.entries()].sort((a, b) => b[1].net - a[1].net).map(([k, a]) => ({ [t('Brand')]: k ? names.get(k) ?? '—' : t('No brand'), [t('Qty')]: a.qty, [t('Net sales')]: m(a.net),
-            ...(costs ? { [t('Margin')]: m(a.net - a.cost) } : {}) }))); break
-        }
-        case 'channels': setRows((await R.channelSales(r)).map((x) => ({ [t('Channel')]: x.channel === 'In store' ? t('In store') : x.channel, [t('Orders')]: x.orders, [t('Net sales')]: m(x.net_sales) }))); break
-        case 'commissions': setRows((await R.commissions(r)).map((x) => ({ [t('Staff')]: x.staff_name, [t('Lines')]: x.lines, [t('Net sales')]: m(x.net), [t('Commission')]: m(x.commission) }))); break
-        case 'promotions': setRows((await R.promoSales(r)).map((x) => ({ [t('Promotion')]: x.promotion, [t('Invoices')]: Number(x.invoices), [t('Qty')]: Number(x.qty), [t('Given away')]: m(Number(x.discount)), [t('Net sales')]: m(Number(x.net_sales)) }))); break
-        case 'exceptions': setRows((await R.exceptions(r)).map((x) => ({ [t('Time')]: new Date(x.created_at).toLocaleString(), [t('Action')]: t(R.ACTION_LABEL[x.action] ?? x.action), [t('By')]: x.user_name, [t('Approved by')]: x.approver_name ?? '', [t('Reason')]: x.reason ?? '', [t('Amount')]: x.amount != null ? m(x.amount) : '' }))); break
-        case 'vat': {
-          const dd = await R.daily(r)
-          const tot = dd.reduce((a, x) => ({ g: a.g + x.net_sales, v: a.v + x.tax }), { g: 0, v: 0 })
-          setRows([{ [t('Period')]: `${from} → ${to}`, [t('VAT rate')]: `${tenant.vat_rate}%`, [t('Sales incl. VAT')]: m(tot.g), [t('Sales excl. VAT')]: m(tot.g - tot.v), [t('Output VAT')]: m(tot.v) }]); break
-        }
-        case 'tb': setRows((await R.trialBalance(tenant.id)).map((x) => ({ [t('Code')]: x.code, [t('Account')]: lang === 'ar' ? x.name_ar : x.name_en, [t('Debit')]: m(x.debit), [t('Credit')]: m(x.credit), [t('Balance')]: m(x.balance) }))); break
-      }
-    })()
-  }, [tab, from, to, branch, d, t, lang, costs, tenant.id, tenant.vat_rate])
+    if (badDates) return
+    const ctrl = new AbortController()
+    const ctx: Ctx = {
+      t, lang, tenant, tax: taxLabel(tenant), costs, branches: s.branches,
+      range: { from, to, branchId: byBranch && branch ? branch : null, tenantId: tenant.id, tz: s.branches.find((b) => b.id === branch)?.timezone },
+      cashier: fCashier, category: fCategory, tender: fTender, opts: { signal: ctrl.signal, strict: true },
+    }
+    def.load(ctx).then(
+      (data) => { if (!ctrl.signal.aborted) setRes({ key, data }) },
+      // a load that was cancelled belongs to a report that is no longer on screen: say nothing
+      (e: unknown) => { if (!ctrl.signal.aborted) setRes({ key, error: friendly(e instanceof Error ? e.message : String((e as { message?: string })?.message ?? e)) }) },
+    )
+    return () => ctrl.abort()
+  }, [key, t])   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const cols = rows?.[0] ? Object.keys(rows[0]) : []
+  // the people and categories offered in the filters
+  useEffect(() => {
+    const ctrl = new AbortController(), o = { signal: ctrl.signal, strict: true }
+    Promise.all([
+      R.fetchAll<Lists['staff'][number]>('memberships', 'user_id, display_name', (q) => q.eq('tenant_id', tenant.id), ['display_name', 'user_id'], o),
+      R.fetchAll<Lists['categories'][number]>('categories', 'id, name, name_ar', (q) => q.eq('tenant_id', tenant.id), ['sort', 'name', 'id'], o),
+    ]).then(
+      ([staff, categories]) => { if (!ctrl.signal.aborted) setLists({ staff, categories, error: null }) },
+      (e: unknown) => { if (!ctrl.signal.aborted) setLists((l) => ({ ...l, error: friendly(e instanceof Error ? e.message : String(e)) })) },
+    )
+    return () => ctrl.abort()
+  }, [tenant.id, listsAttempt])
+
+  const cur = res && res.key === key && !badDates ? res : null
+  const data = cur?.data ?? null
+  const sort = picked && picked.id === def.id ? picked.sort : data?.sort ?? null
+  const rows = useMemo(() => (data ? sortRows(data.rows, sort, lang) : []), [data, sort, lang])
+  const totals = useMemo(() => (data && data.totals !== false && data.rows.length ? totalsOf(data.columns, data.rows) : null), [data])
+  const donePrinting = useCallback(() => setPrinting(false), [])
+
+  const pick = (id: PresetId) => { setPreset(id); if (id !== 'custom') setRange(R.rangeFor(id)) }
+  const nameOf = (r: { name: string; name_ar: string | null }) => (lang === 'ar' && r.name_ar ? r.name_ar : r.name)
+  const branchRow = s.branches.find((b) => b.id === branch)
+  // the period, branch and filters this table was made for: under the title on screen and on the printed page
+  const meta = [
+    period ? `${t('Period')}: ${from} → ${to}` : t('As of {date}', { date: today() }),
+    `${t('Branch')}: ${byBranch && branchRow ? nameOf(branchRow) : t('All branches')}`,
+    ...(fCashier ? [`${t('Cashier')}: ${lists.staff.find((x) => x.user_id === fCashier)?.display_name ?? ''}`] : []),
+    ...(fCategory ? [`${t('Category')}: ${nameOf(lists.categories.find((x) => x.id === fCategory) ?? { name: '', name_ar: null })}`] : []),
+    ...(fTender ? [`${t('Payment method')}: ${tenderName(fTender, lang, t)}`] : []),
+  ]
+  const exportCsv = () => {
+    if (!data) return
+    const body = rows.map((r) => data.columns.map((c) => cellText(c, r[c.key] ?? null, fx, true)))
+    if (totals) body.push(data.columns.map((c, i) => totalText(c, i, totals, fx, t('Total'), true)))
+    R.downloadCsvTable(`z-trust-${def.id}-${period ? `${from}-${to}` : today()}.csv`, data.columns.map((c) => c.label), body)
+  }
+
   return (
     <div className="page">
       <h1>{t('Reports')}</h1>
-      <div className="tabs">{tabs.filter((x) => x.show).map((x) => <button key={x.id} className={tab === x.id ? 'on' : ''} onClick={() => setTab(x.id)}>{t(x.label)}</button>)}</div>
-      <div className="filters">
-        <label className="field"><span>{t('From')}</span><input id="rep-from" type="date" value={from} onChange={(e) => setRange({ from: e.target.value, to })} /></label>
-        <label className="field"><span>{t('To')}</span><input id="rep-to" type="date" value={to} onChange={(e) => setRange({ from, to: e.target.value })} /></label>
-        <label className="field"><span>{t('Branch')}</span>
-          <select id="rep-branch" value={branch} onChange={(e) => setBranch(e.target.value)}>
-            <option value="">{t('All branches')}</option>{s.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select></label>
-        <button disabled={!rows?.length} onClick={() => R.downloadCsv(`z-trust-${tab}-${from}-${to}.csv`, rows ?? [])}>{t('Export CSV')}</button>
+      <div className="rep-groups">
+        {GROUPS.map((g) => {
+          const list = visible.filter((d) => d.group === g.id)
+          if (!list.length) return null
+          return (
+            <div key={g.id} className="tabs rep-group" role="group" aria-label={t(g.label)}>
+              <h3 className="rep-group-title muted small">{t(g.label)}</h3>
+              {list.map((d) => <button key={d.id} className={def.id === d.id ? 'on' : ''} aria-current={def.id === d.id ? 'true' : undefined} onClick={() => setTab(d.id)}>{t(d.label)}</button>)}
+            </div>
+          )
+        })}
       </div>
-      {tab === 'tb' && <p className="muted small">{t('All time, all branches. Debits must equal credits.')}</p>}
-      {tab === 'kitchen' && extra.length > 0 && <KitchenHours rows={extra} />}
-      {rows === null ? <p className="muted">{t('Loading…')}</p> : rows.length === 0 ? <Empty title={t('No data for this period')} /> : (
-        <div className="table-wrap"><table className="list">
-          <thead><tr>{cols.map((c) => <th key={c}>{c}</th>)}</tr></thead>
-          <tbody>{rows.map((r, i) => <tr key={i}>{cols.map((c) => <td key={c} className={typeof r[c] === 'number' || /^-?[\d.]+%?$/.test(String(r[c])) ? 'num' : ''}>{String(r[c] ?? '')}</td>)}</tr>)}</tbody>
-        </table></div>
+
+      <div className="chip-pick rep-presets" role="group" aria-label={t('Period')}>
+        {PRESETS.map((p) => <button key={p.id} type="button" className={period && preset === p.id ? 'on' : ''} aria-pressed={period && preset === p.id} disabled={!period} onClick={() => pick(p.id)}>{t(p.label)}</button>)}
+      </div>
+      <div className="filters">
+        <label className="field"><span>{t('From')}</span><input id="rep-from" type="date" value={from} max={to || undefined} disabled={!period} onChange={(e) => { setPreset('custom'); setRange({ from: e.target.value, to }) }} /></label>
+        <label className="field"><span>{t('To')}</span><input id="rep-to" type="date" value={to} min={from || undefined} disabled={!period} onChange={(e) => { setPreset('custom'); setRange({ from, to: e.target.value }) }} /></label>
+        <label className="field"><span>{t('Branch')}</span>
+          <select id="rep-branch" value={byBranch ? branch : ''} disabled={!byBranch} onChange={(e) => setBranch(e.target.value)}>
+            <option value="">{t('All branches')}</option>{s.branches.map((b) => <option key={b.id} value={b.id}>{nameOf(b)}</option>)}
+          </select></label>
+        {uses('cashier') && <label className="field"><span>{t('Cashier')}</span>
+          <select id="rep-cashier" value={cashier} onChange={(e) => setCashier(e.target.value)}>
+            <option value="">{t('All cashiers')}</option>{lists.staff.map((x) => <option key={x.user_id} value={x.user_id}>{x.display_name}</option>)}
+          </select></label>}
+        {uses('category') && <label className="field"><span>{t('Category')}</span>
+          <select id="rep-category" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="">{t('All categories')}</option>{lists.categories.map((x) => <option key={x.id} value={x.id}>{nameOf(x)}</option>)}
+          </select></label>}
+        {uses('tender') && <label className="field"><span>{t('Payment method')}</span>
+          <select id="rep-tender" value={tender} onChange={(e) => setTender(e.target.value)}>
+            <option value="">{t('All payment methods')}</option>{TENDERS.map((x) => <option key={x} value={x}>{tenderName(x, lang, t)}</option>)}
+          </select></label>}
+        <button disabled={!rows.length} onClick={exportCsv}><Download size={16} />{t('Export CSV')}</button>
+        <button className="ghost" id="rep-print" disabled={!rows.length} onClick={() => setPrinting(true)}><Printer size={16} />{t('Print')}</button>
+      </div>
+      {lists.error && (uses('cashier') || uses('category')) && (
+        <p className="error small" role="alert">{t('The filter lists could not be loaded.')} {t(lists.error)} <button className="small" onClick={() => setListsAttempt((x) => x + 1)}>{t('Try again')}</button></p>
       )}
+      {badDates && <p className="error" id="rep-date-error" role="alert">{t(badDates)}</p>}
+
+      <header className="row between wrap rep-head">
+        <h2 id="rep-title">{t(def.label)}</h2>
+        <span className="muted small">{meta.join(' · ')}{data ? ` · ${t('{n} rows', { n: data.rows.length })}` : ''}</span>
+      </header>
+      {def.id === 'tb' && <p className="muted small">{t('All time, all branches. Debits must equal credits.')}</p>}
+      {!period && def.id !== 'tb' && <p className="muted small">{t('This report shows the position now. The dates do not apply.')}{def.allBranches ? ` ${t('It covers every branch.')}` : ''}</p>}
+      {data?.notes?.map((x) => <p key={x} className="muted small">{x}</p>)}
+      {def.id === 'kitchen' && data?.kitchen && data.kitchen.length > 0 && <KitchenHours rows={data.kitchen} />}
+
+      {badDates ? null : !cur ? <p className="muted" role="status">{t('Loading…')}</p>
+        : cur.error != null ? (
+          <div className="error stack" id="rep-error" role="alert">
+            <strong>{t('This report could not be loaded.')}</strong>
+            <span>{t(cur.error)}</span>
+            <div><button id="rep-retry" onClick={() => setAttempt((x) => x + 1)}>{t('Try again')}</button></div>
+          </div>
+        ) : !rows.length ? <Empty title={t(period ? 'No data for this period' : 'Nothing to show')} />
+          : <ReportTable columns={cur.data.columns} rows={rows} totals={totals} sort={sort} onSort={(x) => setPicked({ id: def.id, sort: x })} fx={fx} />}
+
+      {printing && data && <ReportPrint title={t(def.label)} meta={meta} notes={data.notes ?? []} columns={data.columns} rows={rows} totals={totals} fx={fx} onDone={donePrinting} />}
     </div>
   )
 }

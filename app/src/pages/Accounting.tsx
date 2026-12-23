@@ -2,22 +2,26 @@ import { BankRec, CashFlow, CostCenters, Petty } from './accounting/Treasury'
 import JSZip from 'jszip'
 import { CheckCircle2, Download, FilePlus2, Lock, LockOpen, RotateCcw, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { QuickAdd } from '../components/QuickAdd'
 import { Empty, Modal, useApproval } from '../components/ui'
-import { useT } from '../lib/i18n'
+import { loc, rn, useName, useT } from '../lib/i18n'
 import { fmt, num as plain, toMinor } from '../lib/money'
 
 /** Display figures with thousands separators; CSV exports use plain() so Excel reads them as numbers. */
 const num = (v: number, d: number) => new Intl.NumberFormat('en', { minimumFractionDigits: d, maximumFractionDigits: d }).format(v / 10 ** d)
 import { downloadCsv, toCsv } from '../lib/reports'
 import { useSession } from '../lib/session'
-import { friendly, rpc, supabase } from '../lib/supabase'
+import { parseError, rpc, supabase } from '../lib/supabase'
+import { taxLabel } from '../lib/tax'
+import { monthStart, today } from '../lib/tz'
 import type { Supplier } from '../lib/types'
 
-interface Account { id: string; code: string; name_en: string; name_ar: string; type: string; section: string; system_key: string | null; is_system: boolean; is_active: boolean; parent_id?: string | null }
+interface Account { id: string; code: string; name_en: string; name_ar: string; type: string; section: string; system_key: string | null; is_system: boolean; is_active: boolean; parent_id?: string | null; description?: string | null }
 interface Verify { entries: number; first_entry: number | null; last_entry: number | null; hash_mismatches: number; chain_breaks: number; numbering_gaps: number; unbalanced_entries: number; total_debit: number; total_credit: number; problem_entries: number[]; last_hash: string | null; checked_at: string }
 interface Line { id: number; account_id: string; debit: number; credit: number; customer_id: string | null; supplier_id: string | null; branch_id: string | null }
 interface Entry { id: number; entry_no: number; entry_date: string; source_type: string; source_id: string | null; memo: string | null; reference: string | null; hash: string; prev_hash: string | null; created_at: string; created_by: string | null; approved_by: string | null; reversal_of: number | null; journal_lines: Line[] }
 interface Draft { id: string; entry_date: string; memo: string; reference: string | null; total: number; status: string; created_by: string; created_at: string; lines: { account_id: string; debit?: number; credit?: number }[]; review_note: string | null }
+interface Expense { id: string; entry_date: string; description: string; amount: number; vat: number; total: number; paid_from: string; reference: string | null; account_id: string; voided_at: string | null; void_reason: string | null }
 
 const SECTION: Record<string, string> = {
   current_asset: 'Current assets', non_current_asset: 'Non-current assets', contra_asset: 'Accumulated depreciation',
@@ -27,19 +31,27 @@ const SECTION: Record<string, string> = {
 const SOURCE: Record<string, string> = {
   sale: 'Sale', refund: 'Refund', cancel: 'Cancellation', collection: 'Collection', payment_link: 'Payment link', shift_variance: 'Cash over/short',
   stock_adjustment: 'Stock adjustment', stock_receipt: 'Goods received', goods_receipt: 'Goods received', manual: 'Manual journal', reversal: 'Reversal',
-  expense: 'Expense', supplier_payment: 'Supplier payment', opening: 'Opening balance',
+  expense: 'Expense', expense_void: 'Voided expense', supplier_payment: 'Supplier payment', opening: 'Opening balance',
 }
-const today = () => new Date().toISOString().slice(0, 10)
-const monthStart = () => today().slice(0, 8) + '01'
+/** Every account that holds money: the drawer, the safe, petty cash and the bank. */
+const CASH_KEYS = ['cash', 'cash_safe', 'petty_cash', 'bank']
+/** A plain message for a failed save or load (translated by the caller). */
+const keyOf = (e: unknown) => { const p = parseError(e); return p.kind === 'message' ? p.message : 'Not allowed' }
+const aName = (a: Pick<Account, 'name_en' | 'name_ar'>) => rn(a.name_en, a.name_ar)
+/** First day of the last finished month: the only kind of month that can be closed. */
+const lastMonthStart = () => { const [y, m] = monthStart().split('-').map(Number); return m === 1 ? `${y - 1}-12-01` : `${y}-${String(m - 1).padStart(2, '0')}-01` }
 
 function useAccounts(tenantId: string) {
+  const { t } = useT()
   const [accounts, setAccounts] = useState<Account[]>([])
+  const [error, setError] = useState<string | null>(null)
   const load = useCallback(async () => {
-    const { data } = await supabase.from('accounts').select('*').eq('tenant_id', tenantId).order('code')
-    setAccounts((data ?? []) as Account[])
-  }, [tenantId])
+    const { data, error: e } = await supabase.from('accounts').select('*').eq('tenant_id', tenantId).order('code')
+    if (e) { setError(t(keyOf(e))); return }
+    setError(null); setAccounts((data ?? []) as Account[])
+  }, [tenantId, t])
   useEffect(() => { void load() }, [load])
-  return { accounts, reload: load }
+  return { accounts, reload: load, error }
 }
 
 /** Audit-ready accounting: verifiable ledger, maker-checker journals, statements, periods and an exportable audit pack. */
@@ -85,36 +97,48 @@ function Overview({ go }: { go: (tab: string) => void }) {
   const { t, lang } = useT()
   const s = useSession()
   const tn = s.tenant!
+  const tax = taxLabel(tn)
+  const { accounts } = useAccounts(tn.id)
   const [v, setV] = useState<Verify | null>(null)
   const [busy, setBusy] = useState(false)
-  const [bal, setBal] = useState<Record<string, number>>({})
+  const [tb, setTb] = useState<{ account_id: string; closing: number }[]>([])
   const [vat, setVat] = useState<number | null>(null)
   const [drafts, setDrafts] = useState(0)
   const [closed, setClosed] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
-  const verify = useCallback(async () => { setBusy(true); try { setV(await rpc<Verify>('verify_ledger', { p_tenant: tn.id })) } finally { setBusy(false) } }, [tn.id])
+  const [err, setErr] = useState<string | null>(null)
+  // the running month cannot be closed, so the checklist is about the month that just ended
+  const period = lastMonthStart()
+  const verify = useCallback(async () => {
+    setBusy(true)
+    try { setV(await rpc<Verify>('verify_ledger', { p_tenant: tn.id })) } catch (e) { setErr(t(keyOf(e))) } finally { setBusy(false) }
+  }, [tn.id, t])
   useEffect(() => {
+    const fail = (e: unknown) => setErr(t(keyOf(e)))
     void verify()
-    void rpc<{ system_key: string | null; closing: number }[]>('fin_trial_balance', { p_tenant: tn.id, p_from: monthStart(), p_to: today(), p_branch: null }).then((rows) => {
-      const m: Record<string, number> = {}; for (const r of rows as unknown as Array<Account & { closing: number }>) if (r.code) m[(r as Account).code] = r.closing
-      setBal(m)
-    })
-    void rpc<{ net_vat: number }>('fin_vat_return', { p_tenant: tn.id, p_from: monthStart(), p_to: today() }).then((x) => setVat(x.net_vat))
-    void supabase.from('journal_drafts').select('id', { count: 'exact', head: true }).eq('tenant_id', tn.id).eq('status', 'draft').then(({ count }) => setDrafts(count ?? 0))
-    void supabase.from('fiscal_periods').select('period_start').eq('tenant_id', tn.id).eq('period_start', monthStart()).then(({ data }) => setClosed((data ?? []).length > 0))
-  }, [tn.id, verify])
+    rpc<{ account_id: string; closing: number }[]>('fin_trial_balance', { p_tenant: tn.id, p_from: monthStart(), p_to: today(), p_branch: null }).then(setTb).catch(fail)
+    rpc<{ net_vat: number }>('fin_vat_return', { p_tenant: tn.id, p_from: monthStart(), p_to: today() }).then((x) => setVat(x.net_vat)).catch(fail)
+    void supabase.from('journal_drafts').select('id', { count: 'exact', head: true }).eq('tenant_id', tn.id).eq('status', 'draft').then(({ count, error }) => { if (error) fail(error); else setDrafts(count ?? 0) })
+    void supabase.from('fiscal_periods').select('period_start').eq('tenant_id', tn.id).eq('period_start', period).then(({ data, error }) => { if (error) fail(error); else setClosed((data ?? []).length > 0) })
+  }, [tn.id, verify, period, t])
 
   const ok = v && v.hash_mismatches + v.chain_breaks + v.numbering_gaps + v.unbalanced_entries === 0
-  const cashBank = (bal['1010'] ?? 0) + (bal['1015'] ?? 0) + (bal['1020'] ?? 0)
+  // balances by what the account is for, not by its code: a business may renumber its chart
+  const keyById = useMemo(() => new Map(accounts.map((a) => [a.id, a.system_key])), [accounts])
+  const balOf = (keys: string[]) => tb.reduce((a, r) => (keys.includes(keyById.get(r.account_id) ?? '') ? a + Number(r.closing) : a), 0)
+  const cashBank = balOf(CASH_KEYS)
   const m = (x: number) => fmt(x, tn, lang)
+  const [py, pm] = period.split('-').map(Number)
+  const periodName = new Date(py, pm - 1, 1).toLocaleDateString(loc(lang), { month: 'long', year: 'numeric' })
 
   async function auditPack() {
     setMsg(t('Preparing audit pack…'))
-    try { await buildAuditPack(tn.id, tn.name, tn.currency_decimals, v); setMsg(t('Audit pack downloaded')) } catch (e) { setMsg((e as Error).message) }
+    try { await buildAuditPack(tn.id, tn.name, tn.currency_decimals, v); setMsg(t('Audit pack downloaded')) } catch (e) { setMsg(null); setErr(t(keyOf(e))) }
   }
 
   return (
     <div className="acc-overview">
+      {err && <p className="error" role="alert">{err}</p>}
       <section className={`panel integrity ${ok ? 'ok' : v ? 'bad' : ''}`}>
         <header>
           <div className="row">{ok ? <ShieldCheck size={26} /> : <ShieldAlert size={26} />}
@@ -138,13 +162,13 @@ function Overview({ go }: { go: (tab: string) => void }) {
 
       <div className="acc-kpis">
         <button className="kpi2" onClick={() => go('ledger')}><span className="kpi2-label">{t('Cash and bank')}</span><b className="kpi2-value">{m(cashBank)}</b></button>
-        <button className="kpi2" onClick={() => go('arap')}><span className="kpi2-label">{t('Receivables')}</span><b className="kpi2-value">{m(bal['1100'] ?? 0)}</b></button>
-        <button className="kpi2" onClick={() => go('arap')}><span className="kpi2-label">{t('Payables')}</span><b className="kpi2-value">{m(Math.max(0, -(bal['2010'] ?? 0)) || 0)}</b></button>
-        <button className="kpi2" onClick={() => go('statements')}><span className="kpi2-label">{vat != null && vat < 0 ? t('VAT refundable this month') : t('VAT due this month')}</span><b className="kpi2-value">{vat == null ? '…' : m(Math.abs(vat))}</b></button>
+        <button className="kpi2" onClick={() => go('arap')}><span className="kpi2-label">{t('Receivables')}</span><b className="kpi2-value">{m(balOf(['ar']))}</b></button>
+        <button className="kpi2" onClick={() => go('arap')}><span className="kpi2-label">{t('Payables')}</span><b className="kpi2-value">{m(Math.max(0, -balOf(['ap'])))}</b></button>
+        <button className="kpi2" onClick={() => go('statements')}><span className="kpi2-label">{vat != null && vat < 0 ? t('{tax} refundable this month', { tax }) : t('{tax} due this month', { tax })}</span><b className="kpi2-value">{vat == null ? '…' : m(Math.abs(vat))}</b></button>
       </div>
 
       <section className="panel">
-        <header><h2>{t('Month-end checklist')}</h2><span className={`pill ${closed ? '' : 'warn'}`}>{closed ? t('Closed') : t('Open')}</span></header>
+        <header><h2>{t('Month-end checklist')} <span className="muted small">· {periodName}</span></h2><span className={`pill ${closed ? '' : 'warn'}`}>{closed ? t('Closed') : t('Open')}</span></header>
         <ul className="checklist">
           <li className={ok ? 'done' : ''}><CheckCircle2 size={18} />{t('Ledger verifies with no breaks')}</li>
           <li className={drafts === 0 ? 'done' : ''}><CheckCircle2 size={18} />{drafts === 0 ? t('No draft journals waiting') : t('{n} draft journals waiting for approval', { n: drafts })}
@@ -170,6 +194,9 @@ async function buildAuditPack(tenantId: string, name: string, d: number, v: Veri
     supabase.from('audit_log').select('*').eq('tenant_id', tenantId).order('id').limit(100000),
     rpc<Array<{ code: string; name_en: string; opening: number; debit: number; credit: number; closing: number }>>('fin_trial_balance', { p_tenant: tenantId, p_from: '1900-01-01', p_to: today(), p_branch: null }),
   ])
+  // an audit pack with a file missing must not look complete
+  const bad = acc.error ?? ent.error ?? aud.error
+  if (bad) throw bad
   const accounts = (acc.data ?? []) as Account[]
   const byId = new Map(accounts.map((a) => [a.id, a]))
   const lines: Record<string, unknown>[] = []
@@ -202,42 +229,55 @@ async function buildAuditPack(tenantId: string, name: string, d: number, v: Veri
 
 // ---------------------------------------------------------------- journal
 function Journal() {
-  const { t, lang } = useT()
+  const { t } = useT()
   const s = useSession()
   const tn = s.tenant!
   const d = tn.currency_decimals
-  const { accounts } = useAccounts(tn.id)
+  const me = s.session?.user.id
+  const { accounts, error: accErr } = useAccounts(tn.id)
   const byId = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts])
-  const aname = (id: string) => { const a = byId.get(id); return a ? `${a.code} · ${lang === 'ar' ? a.name_ar : a.name_en}` : '…' }
+  const aname = (id: string) => { const a = byId.get(id); return a ? `${a.code} · ${aName(a)}` : '…' }
   const [from, setFrom] = useState(monthStart()); const [to, setTo] = useState(today())
   const [entries, setEntries] = useState<Entry[]>([])
   const [drafts, setDrafts] = useState<Draft[]>([])
   const [open, setOpen] = useState<number | null>(null)
   const [people, setPeople] = useState<Record<string, string>>({})
-  const [form, setForm] = useState(false)
+  const [form, setForm] = useState<null | { mode: 'new' | 'edit' | 'copy'; draft?: Draft }>(null)
   const [reverse, setReverse] = useState<Entry | null>(null)
   const [reject, setReject] = useState<Draft | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
   const approval = useApproval()
+  const canView = s.can('finance.view')
 
   const load = useCallback(async () => {
     const [e, dr, mb] = await Promise.all([
-      s.can('finance.view') ? supabase.from('journal_entries').select('*, journal_lines(*)').eq('tenant_id', tn.id).gte('entry_date', from).lte('entry_date', to).order('entry_no', { ascending: false }).limit(300) : Promise.resolve({ data: [] }),
+      canView ? supabase.from('journal_entries').select('*, journal_lines(*)').eq('tenant_id', tn.id).gte('entry_date', from).lte('entry_date', to).order('entry_no', { ascending: false }).limit(300) : Promise.resolve({ data: [], error: null }),
       supabase.from('journal_drafts').select('*').eq('tenant_id', tn.id).order('created_at', { ascending: false }).limit(50),
       supabase.from('memberships').select('user_id, display_name').eq('tenant_id', tn.id),
     ])
-    setEntries((e.data ?? []) as Entry[]); setDrafts((dr.data ?? []) as Draft[])
+    const bad = e.error ?? dr.error
+    setErr(bad ? t(keyOf(bad)) : null)
+    if (!e.error) setEntries((e.data ?? []) as Entry[])
+    if (!dr.error) setDrafts((dr.data ?? []) as Draft[])
     const m: Record<string, string> = {}; for (const x of mb.data ?? []) m[x.user_id] = x.display_name; setPeople(m)
-  }, [tn.id, from, to, s])
+  }, [tn.id, from, to, canView, t])
   useEffect(() => { void load() }, [load])
 
   async function post(dr: Draft) {
+    setNote(null)
     const r = await approval.run((pin) => rpc<number>('post_journal_draft', { p_id: dr.id, p_pin: pin ?? null }))
-    if (r !== null) await load()
+    if (r !== null) { setNote(t('Journal posted.')); await load() }
   }
   const pending = drafts.filter((x) => x.status === 'draft')
+  const rejected = drafts.filter((x) => x.status === 'rejected')
+  // a reversal points at the entry's internal id; people know entries by their JV number
+  const noOf = useMemo(() => new Map(entries.map((e) => [e.id, e.entry_no])), [entries])
+  const lineText = (dr: Draft) => dr.lines.map((l) => `${aname(l.account_id)} ${l.debit ? 'Dr ' + num(l.debit, d) : 'Cr ' + num(l.credit ?? 0, d)}`).join(' / ')
 
   return (
     <div className="stack">
+      {(err || accErr) && <p className="error" role="alert">{err ?? accErr}</p>}
       {pending.length > 0 && (
         <section className="panel warn-panel">
           <header><h2>{t('Waiting for approval')} <span className="badge-count">{pending.length}</span></h2></header>
@@ -245,22 +285,24 @@ function Journal() {
             <thead><tr><th>{t('Date')}</th><th>{t('Description')}</th><th>{t('Prepared by')}</th><th className="num">{t('Amount')}</th><th /></tr></thead>
             <tbody>{pending.map((dr) => (
               <tr key={dr.id}><td>{dr.entry_date}</td><td>{dr.memo}{dr.reference ? <span className="muted small"> · {dr.reference}</span> : null}
-                <div className="muted small">{dr.lines.map((l) => `${aname(l.account_id)} ${l.debit ? 'Dr ' + num(l.debit, d) : 'Cr ' + num(l.credit ?? 0, d)}`).join(' / ')}</div></td>
+                <div className="muted small">{lineText(dr)}</div></td>
                 <td>{people[dr.created_by] ?? '…'}</td><td className="num">{num(dr.total, d)}</td>
-                <td className="row end">{s.can('finance.post') && <button className="ghost small" onClick={() => setReject(dr)}>{t('Reject')}</button>}
+                <td className="row end">{dr.created_by === me && s.can('finance.journal') && <button className="ghost small" onClick={() => setForm({ mode: 'edit', draft: dr })}>{t('Edit')}</button>}
+                  {s.can('finance.post') && <button className="ghost small" onClick={() => setReject(dr)}>{t('Reject')}</button>}
                   <button className="primary small" onClick={() => void post(dr)}>{t('Approve and post')}</button></td></tr>))}</tbody>
           </table></div>
+          {approval.error && <p className="error" role="alert">{approval.error}</p>}
           <p className="muted small">{t('The person who prepared a journal cannot post it. Another approver enters their PIN.')}</p>
         </section>
       )}
+      {note && <p className="success" role="status">{note}</p>}
       <div className="filters">
         <label className="field"><span>{t('From')}</span><input id="jv-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="field"><span>{t('To')}</span><input id="jv-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
         <div className="grow" />
-        {s.can('finance.journal') && <button className="primary" onClick={() => setForm(true)}><FilePlus2 size={17} />{t('New journal entry')}</button>}
+        {s.can('finance.journal') && <button className="primary" onClick={() => setForm({ mode: 'new' })}><FilePlus2 size={17} />{t('New journal entry')}</button>}
       </div>
-      {approval.error && <p className="error">{approval.error}</p>}
-      {!s.can('finance.view') ? null : entries.length === 0 ? <Empty title={t('No journal entries in this period')} /> : (
+      {!canView ? null : entries.length === 0 ? <Empty title={t('No journal entries in this period')} /> : (
         <div className="table-wrap"><table className="list jv">
           <thead><tr><th>{t('No.')}</th><th>{t('Date')}</th><th>{t('Source')}</th><th>{t('Description')}</th><th className="num">{t('Amount')}</th><th>{t('Hash')}</th></tr></thead>
           <tbody>{entries.map((e) => {
@@ -270,12 +312,12 @@ function Journal() {
                 <tr tabIndex={0} onClick={() => setOpen(open === e.id ? null : e.id)} onKeyDown={(k) => { if (k.key === 'Enter') setOpen(open === e.id ? null : e.id) }} className={open === e.id ? 'open' : ''}>
                   <td className="mono">JV-{e.entry_no}</td><td>{e.entry_date}</td>
                   <td><span className={`pill src-${e.source_type}`}>{t(SOURCE[e.source_type] ?? e.source_type)}</span></td>
-                  <td>{e.memo}{e.reference && <span className="muted small"> · {e.reference}</span>}{e.reversal_of && <span className="muted small"> · {t('reverses')} #{e.reversal_of}</span>}</td>
+                  <td>{e.memo}{e.reference && <span className="muted small"> · {e.reference}</span>}{e.reversal_of && <span className="muted small"> · {t('reverses')}{noOf.has(e.reversal_of) ? ` JV-${noOf.get(e.reversal_of)}` : ''}</span>}</td>
                   <td className="num">{num(total, d)}</td><td className="mono muted small">{e.hash?.slice(0, 10)}</td>
                 </tr>
                 {open === e.id && (
                   <tr className="jv-detail"><td colSpan={6}>
-                    <table className="list compact"><tbody>{e.journal_lines.sort((a, b) => a.id - b.id).map((l) => (
+                    <table className="list compact"><tbody>{[...e.journal_lines].sort((a, b) => a.id - b.id).map((l) => (
                       <tr key={l.id}><td className={l.credit ? 'indent' : ''}>{aname(l.account_id)}</td><td className="num">{l.debit ? num(l.debit, d) : ''}</td><td className="num">{l.credit ? num(l.credit, d) : ''}</td></tr>))}</tbody></table>
                     <div className="row between wrap small muted">
                       <span>{t('Posted')} {new Date(e.created_at).toLocaleString()} · {people[e.created_by ?? ''] ?? t('System')}{e.approved_by ? ` · ${t('Approved by')} ${people[e.approved_by] ?? '…'}` : ''}</span>
@@ -286,57 +328,94 @@ function Journal() {
           })}</tbody>
         </table></div>
       )}
-      {drafts.some((x) => x.status === 'rejected') && (
-        <details className="panel"><summary>{t('Rejected journals')}</summary>
-          <ul className="plain">{drafts.filter((x) => x.status === 'rejected').map((x) => <li key={x.id}>{x.entry_date} · {x.memo} · <span className="bad">{x.review_note}</span></li>)}</ul>
+      {rejected.length > 0 && (
+        <details className="panel" open={rejected.some((x) => x.created_by === me)}><summary>{t('Rejected journals')}</summary>
+          <div className="table-wrap"><table className="list compact">
+            <tbody>{rejected.map((x) => <tr key={x.id}><td>{x.entry_date}</td><td>{x.memo}<div className="muted small">{lineText(x)}</div></td>
+              <td className="num">{num(x.total, d)}</td><td><span className="bad">{x.review_note}</span></td>
+              <td>{s.can('finance.journal') && <button className="ghost small" onClick={() => setForm({ mode: 'copy', draft: x })}>{t('Correct and resubmit')}</button>}</td></tr>)}</tbody>
+          </table></div>
         </details>)}
-      {form && <JournalForm accounts={accounts} onClose={() => setForm(false)} onSaved={async () => { setForm(false); await load() }} />}
+      {form && <JournalForm accounts={accounts} mode={form.mode} draft={form.draft} onClose={() => setForm(null)}
+        onSaved={async () => { setNote(form.mode === 'edit' ? t('Draft updated.') : t('Draft saved.')); setForm(null); await load() }} />}
       {reverse && <ReasonDialog title={`${t('Reverse')} JV-${reverse.entry_no}`} date onClose={() => setReverse(null)}
-        onSubmit={async (reason, date) => { const r = await approval.run(() => rpc('reverse_entry', { p_entry: reverse.id, p_date: date, p_reason: reason })); if (r !== null) { setReverse(null); await load() } }} />}
+        onSubmit={async (reason, date) => { await rpc('reverse_entry', { p_entry: reverse.id, p_date: date, p_reason: reason }); setReverse(null); await load() }} />}
       {reject && <ReasonDialog title={t('Reject journal')} onClose={() => setReject(null)}
-        onSubmit={async (reason) => { const r = await approval.run(() => rpc('reject_journal_draft', { p_id: reject.id, p_note: reason }).then(() => true)); if (r) { setReject(null); await load() } }} />}
+        onSubmit={async (reason) => { await rpc('reject_journal_draft', { p_id: reject.id, p_note: reason }); setReject(null); await load() }} />}
       {approval.dialog}
     </div>
   )
 }
 
-function ReasonDialog({ title, date, onSubmit, onClose }: { title: string; date?: boolean; onSubmit: (reason: string, date: string) => void; onClose: () => void }) {
+/** Asks why (and optionally for which date) before something that stays in the books. A failure is shown here, with what was typed kept. */
+function ReasonDialog({ title, date, hint, confirmLabel, danger, onSubmit, onClose }: {
+  title: string; date?: boolean; hint?: string; confirmLabel?: string; danger?: boolean; onSubmit: (reason: string, date: string) => Promise<void>; onClose: () => void
+}) {
   const { t } = useT()
   const [reason, setReason] = useState(''); const [dt, setDt] = useState(today())
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  async function go(e: React.FormEvent) {
+    e.preventDefault()
+    if (!reason.trim() || busy) return
+    setBusy(true); setErr(null)
+    try { await onSubmit(reason.trim(), dt) } catch (x) { setErr(t(keyOf(x))) } finally { setBusy(false) }
+  }
   return (
     <Modal title={title} onClose={onClose}>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); if (reason.trim()) onSubmit(reason.trim(), dt) }}>
+      <form className="stack" onSubmit={go}>
+        {hint && <p className="muted small">{hint}</p>}
         {date && <label className="field"><span>{t('Date')}</span><input id="rd-date" type="date" value={dt} onChange={(e) => setDt(e.target.value)} /></label>}
         <label className="field"><span>{t('Reason (required)')}</span><input id="rd-reason" autoFocus value={reason} onChange={(e) => setReason(e.target.value)} /></label>
-        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary" disabled={!reason.trim()}>{t('Confirm')}</button></div>
+        {err && <p className="error" role="alert">{err}</p>}
+        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className={danger ? 'danger' : 'primary'} disabled={!reason.trim() || busy}>{confirmLabel ?? t('Confirm')}</button></div>
       </form>
     </Modal>
   )
 }
 
-function JournalForm({ accounts, onClose, onSaved }: { accounts: Account[]; onClose: () => void; onSaved: () => void }) {
-  const { t, lang } = useT()
+/** New journal, the preparer's edit of a draft still waiting, or a new draft started from a rejected one. */
+function JournalForm({ accounts, mode, draft, onClose, onSaved }: { accounts: Account[]; mode: 'new' | 'edit' | 'copy'; draft?: Draft; onClose: () => void; onSaved: () => void }) {
+  const { t } = useT()
   const s = useSession()
   const d = s.tenant!.currency_decimals
-  const [f, setF] = useState({ date: today(), memo: '', reference: '' })
-  const [lines, setLines] = useState([{ account_id: '', debit: '', credit: '' }, { account_id: '', debit: '', credit: '' }])
+  const blank = { account_id: '', debit: '', credit: '' }
+  const [f, setF] = useState({ date: draft?.entry_date ?? today(), memo: draft?.memo ?? '', reference: draft?.reference ?? '' })
+  const [lines, setLines] = useState(() => {
+    const from = (draft?.lines ?? []).map((l) => ({ account_id: l.account_id, debit: l.debit ? plain(l.debit, d) : '', credit: l.credit ? plain(l.credit, d) : '' }))
+    return from.length >= 2 ? from : [...from, ...Array.from({ length: 2 - from.length }, () => ({ ...blank }))]
+  })
   const [err, setErr] = useState<string | null>(null)
-  const dr = lines.reduce((a, l) => a + (toMinor(l.debit || '0', d) || 0), 0), cr = lines.reduce((a, l) => a + (toMinor(l.credit || '0', d) || 0), 0)
-  const set = (i: number, p: Partial<(typeof lines)[number]>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)))
+  const [busy, setBusy] = useState(false)
+  const amt = (v: string) => (v.trim() ? toMinor(v, d) : 0)
+  const dr = lines.reduce((a, l) => a + (amt(l.debit) || 0), 0), cr = lines.reduce((a, l) => a + (amt(l.credit) || 0), 0)
+  const set = (i: number, p: Partial<(typeof lines)[number]>) => setLines((cur) => cur.map((l, j) => (j === i ? { ...l, ...p } : l)))
   const active = accounts.filter((a) => a.is_active)
   async function save(e: React.FormEvent) {
-    e.preventDefault(); setErr(null)
+    e.preventDefault()
+    if (busy) return
+    setErr(null)
+    const out: { account_id: string; debit?: number; credit?: number }[] = []
+    for (const l of lines) {
+      if (!l.account_id && !l.debit.trim() && !l.credit.trim()) continue
+      const de = amt(l.debit), c = amt(l.credit)
+      if (!Number.isFinite(de) || !Number.isFinite(c) || de < 0 || c < 0) { setErr(t('Enter a valid amount')); return }
+      if (!l.account_id) { setErr(t('Choose an account on every line')); return }
+      if (de === 0 && c === 0) continue
+      out.push(de ? { account_id: l.account_id, debit: de } : { account_id: l.account_id, credit: c })
+    }
+    setBusy(true)
     try {
-      await rpc('save_journal_draft', { p: { tenant_id: s.tenant!.id, branch_id: s.branch?.id ?? null, entry_date: f.date, memo: f.memo, reference: f.reference,
-        lines: lines.filter((l) => l.account_id && (l.debit || l.credit)).map((l) => l.debit ? { account_id: l.account_id, debit: toMinor(l.debit, d) } : { account_id: l.account_id, credit: toMinor(l.credit, d) }) } })
+      await rpc('save_journal_draft', { p: { id: mode === 'edit' ? draft?.id : null, tenant_id: s.tenant!.id, branch_id: s.branch?.id ?? null, entry_date: f.date, memo: f.memo.trim(), reference: f.reference.trim(), lines: out } })
       onSaved()
-    } catch (x) { setErr(t(friendly((x as Error).message))) }
+    } catch (x) { setErr(t(keyOf(x))); setBusy(false) }
   }
   return (
-    <Modal title={t('New journal entry')} onClose={onClose} wide>
+    <Modal title={mode === 'edit' ? t('Edit journal entry') : mode === 'copy' ? t('Correct and resubmit') : t('New journal entry')} onClose={onClose} wide>
       <form className="stack" onSubmit={save}>
+        {mode === 'copy' && draft?.review_note && <p className="amber-note">{t('Rejected because: {reason}', { reason: draft.review_note })}</p>}
         <div className="grid2">
-          <label className="field"><span>{t('Date')}</span><input id="jf-date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
+          <label className="field"><span>{t('Date')}</span><input id="jf-date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
           <label className="field"><span>{t('Reference (document number)')}</span><input id="jf-ref" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></label>
           <label className="field span2"><span>{t('Description')}</span><input id="jf-memo" required value={f.memo} onChange={(e) => setF({ ...f, memo: e.target.value })} placeholder={t('e.g. Opening balances, monthly depreciation, accrued rent')} /></label>
         </div>
@@ -344,19 +423,19 @@ function JournalForm({ accounts, onClose, onSaved }: { accounts: Account[]; onCl
           <thead><tr><th>{t('Account')}</th><th className="num">{t('Debit')}</th><th className="num">{t('Credit')}</th><th /></tr></thead>
           <tbody>{lines.map((l, i) => (
             <tr key={i}>
-              <td><select id={`jf-acc-${i}`} value={l.account_id} onChange={(e) => set(i, { account_id: e.target.value })}><option value="">—</option>
-                {active.map((a) => <option key={a.id} value={a.id}>{a.code} · {lang === 'ar' ? a.name_ar : a.name_en}</option>)}</select></td>
-              <td><input id={`jf-dr-${i}`} className="qty-in" inputMode="decimal" value={l.debit} onChange={(e) => set(i, { debit: e.target.value, credit: e.target.value ? '' : l.credit })} /></td>
-              <td><input id={`jf-cr-${i}`} className="qty-in" inputMode="decimal" value={l.credit} onChange={(e) => set(i, { credit: e.target.value, debit: e.target.value ? '' : l.debit })} /></td>
+              <td><select id={`jf-acc-${i}`} aria-label={t('Account')} value={l.account_id} onChange={(e) => set(i, { account_id: e.target.value })}><option value="">—</option>
+                {active.map((a) => <option key={a.id} value={a.id}>{a.code} · {aName(a)}</option>)}</select></td>
+              <td><input id={`jf-dr-${i}`} className="qty-in" aria-label={t('Debit')} inputMode="decimal" value={l.debit} onChange={(e) => set(i, { debit: e.target.value, credit: e.target.value ? '' : l.credit })} /></td>
+              <td><input id={`jf-cr-${i}`} className="qty-in" aria-label={t('Credit')} inputMode="decimal" value={l.credit} onChange={(e) => set(i, { credit: e.target.value, debit: e.target.value ? '' : l.debit })} /></td>
               <td>{lines.length > 2 && <button type="button" className="icon" aria-label={t('Remove')} onClick={() => setLines(lines.filter((_, j) => j !== i))}>✕</button>}</td>
             </tr>))}</tbody>
-          <tfoot><tr><td><button type="button" className="ghost small" onClick={() => setLines([...lines, { account_id: '', debit: '', credit: '' }])}>{t('Add line')}</button></td>
+          <tfoot><tr><td><button type="button" className="ghost small" onClick={() => setLines([...lines, { ...blank }])}>{t('Add line')}</button></td>
             <td className="num"><b>{num(dr, d)}</b></td><td className="num"><b>{num(cr, d)}</b></td><td /></tr></tfoot>
         </table></div>
         <p className={dr === cr && dr > 0 ? 'success' : 'muted'}>{dr === cr && dr > 0 ? t('Balanced') : t('Difference') + ': ' + num(Math.abs(dr - cr), d)}</p>
         <p className="muted small">{t('Saved as a draft. Another approver posts it; posted entries cannot be edited, only reversed.')}</p>
-        {err && <p className="error">{err}</p>}
-        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary" disabled={dr !== cr || dr === 0 || !f.memo.trim()}>{t('Save draft')}</button></div>
+        {err && <p className="error" role="alert">{err}</p>}
+        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary" disabled={dr !== cr || dr === 0 || !f.memo.trim() || busy}>{t('Save draft')}</button></div>
       </form>
     </Modal>
   )
@@ -374,17 +453,21 @@ function Statements() {
   const [branch, setBranch] = useState('')
   const [rows, setRows] = useState<Array<Record<string, unknown>>>([])
   const [vat, setVat] = useState<Record<string, number> | null>(null)
-  const name = (r: Record<string, unknown>) => String(lang === 'ar' ? r.name_ar : r.name_en)
+  const [err, setErr] = useState<string | null>(null)
+  const tax = taxLabel(tn)
+  const TITLE: Record<StatementKind, string> = { pl: t('Income statement'), bs: t('Balance sheet'), tb: t('Trial balance'), vat: t('{tax} return', { tax }) }
+  const name = (r: Record<string, unknown>) => rn(String(r.name_en ?? ''), r.name_ar == null ? null : String(r.name_ar))
   const n = (v: number) => num(v, d)
   const p = (v: number) => plain(v, d)
 
   useEffect(() => {
-    setRows([]); setVat(null)
-    if (kind === 'pl') void rpc<Array<Record<string, unknown>>>('fin_income_statement', { p_tenant: tn.id, p_from: from, p_to: to, p_branch: branch || null }).then(setRows)
-    if (kind === 'bs') void rpc<Array<Record<string, unknown>>>('fin_balance_sheet', { p_tenant: tn.id, p_as_of: to }).then(setRows)
-    if (kind === 'tb') void rpc<Array<Record<string, unknown>>>('fin_trial_balance', { p_tenant: tn.id, p_from: from, p_to: to, p_branch: branch || null }).then(setRows)
-    if (kind === 'vat') void rpc<Record<string, number>>('fin_vat_return', { p_tenant: tn.id, p_from: from, p_to: to }).then(setVat)
-  }, [kind, from, to, branch, tn.id])
+    setRows([]); setVat(null); setErr(null)
+    const fail = (e: unknown) => setErr(t(keyOf(e)))
+    if (kind === 'pl') rpc<Array<Record<string, unknown>>>('fin_income_statement', { p_tenant: tn.id, p_from: from, p_to: to, p_branch: branch || null }).then(setRows).catch(fail)
+    if (kind === 'bs') rpc<Array<Record<string, unknown>>>('fin_balance_sheet', { p_tenant: tn.id, p_as_of: to }).then(setRows).catch(fail)
+    if (kind === 'tb') rpc<Array<Record<string, unknown>>>('fin_trial_balance', { p_tenant: tn.id, p_from: from, p_to: to, p_branch: branch || null }).then(setRows).catch(fail)
+    if (kind === 'vat') rpc<Record<string, number>>('fin_vat_return', { p_tenant: tn.id, p_from: from, p_to: to }).then(setVat).catch(fail)
+  }, [kind, from, to, branch, tn.id, t])
 
   const sumOf = (secs: string[]) => rows.filter((r) => secs.includes(String(r.section))).reduce((a, r) => a + Number(r.amount ?? 0), 0)
   const block = (secs: string[]) => rows.filter((r) => secs.includes(String(r.section)))
@@ -413,8 +496,8 @@ function Statements() {
   return (
     <div className="stack">
       <div className="filters">
-        <div className="seg">{([['pl', 'Income statement'], ['bs', 'Balance sheet'], ['tb', 'Trial balance'], ['vat', 'VAT return']] as const).map(([k, l]) =>
-          <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{t(l)}</button>)}</div>
+        <div className="seg">{(['pl', 'bs', 'tb', 'vat'] as const).map((k) =>
+          <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{TITLE[k]}</button>)}</div>
         {kind !== 'bs' && <label className="field"><span>{t('From')}</span><input id="st-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>}
         <label className="field"><span>{kind === 'bs' ? t('As of') : t('To')}</span><input id="st-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
         {(kind === 'pl' || kind === 'tb') && s.branches.length > 1 && <label className="field"><span>{t('Branch')}</span>
@@ -422,8 +505,9 @@ function Statements() {
         <button onClick={() => downloadCsv(`z-trust-${kind}-${from}-${to}.csv`, exportRows() as Record<string, unknown>[])}><Download size={16} />{t('Export CSV')}</button>
       </div>
 
+      {err && <p className="error" role="alert">{err}</p>}
       <section className="panel statement">
-        <header className="st-head"><div><h2>{t({ pl: 'Income statement', bs: 'Balance sheet', tb: 'Trial balance', vat: 'VAT return' }[kind])}</h2>
+        <header className="st-head"><div><h2>{TITLE[kind]}</h2>
           <p className="muted small">{lang === 'ar' && tn.name_ar ? tn.name_ar : tn.name} · {kind === 'bs' ? `${t('As of')} ${to}` : `${from} → ${to}`} · {tn.currency}</p></div></header>
         {kind === 'pl' && (rows.length === 0 ? <Empty title={t('No activity in this period')} /> : (
           <table className="list st"><tbody>
@@ -462,12 +546,12 @@ function Statements() {
           <table className="list st"><tbody>
             <tr className="st-sec"><td colSpan={2}>{t('Sales')}</td></tr>
             <tr><td className="indent">{t('Taxable sales (net)')}</td><td className="num">{n(vat.sales_net)}</td></tr>
-            <tr><td className="indent">{t('Output VAT')}</td><td className="num">{n(vat.output_vat)}</td></tr>
+            <tr><td className="indent">{t('Output {tax}', { tax })}</td><td className="num">{n(vat.output_vat)}</td></tr>
             <tr className="st-sec"><td colSpan={2}>{t('Purchases and expenses')}</td></tr>
             <tr><td className="indent">{t('Expenses (net)')}</td><td className="num">{n(vat.expenses_net)}</td></tr>
             <tr><td className="indent">{t('Stock purchases (net)')}</td><td className="num">{n(vat.purchases_net)}</td></tr>
-            <tr><td className="indent">{t('Input VAT')}</td><td className="num">{n(vat.input_vat)}</td></tr>
-            <Total label={vat.net_vat >= 0 ? t('VAT payable') : t('VAT refundable')} value={Math.abs(vat.net_vat)} strong />
+            <tr><td className="indent">{t('Input {tax}', { tax })}</td><td className="num">{n(vat.input_vat)}</td></tr>
+            <Total label={vat.net_vat >= 0 ? t('{tax} payable', { tax }) : t('{tax} refundable', { tax })} value={Math.abs(vat.net_vat)} strong />
           </tbody></table>)}
       </section>
     </div>
@@ -476,26 +560,32 @@ function Statements() {
 
 // ---------------------------------------------------------------- ledger
 function Ledger() {
-  const { t, lang } = useT()
+  const { t } = useT()
   const s = useSession()
   const tn = s.tenant!
   const d = tn.currency_decimals
-  const { accounts } = useAccounts(tn.id)
+  const { accounts, error: accErr } = useAccounts(tn.id)
   const [acc, setAcc] = useState('')
   const [from, setFrom] = useState(monthStart()); const [to, setTo] = useState(today())
   const [rows, setRows] = useState<Array<{ entry_no: number | null; entry_date: string; source_type: string; memo: string; reference: string | null; debit: number | null; credit: number | null; balance: number; party: string | null }>>([])
+  const [err, setErr] = useState<string | null>(null)
   useEffect(() => { if (!acc && accounts.length) setAcc(accounts.find((a) => a.system_key === 'cash')?.id ?? accounts[0].id) }, [accounts, acc])
-  useEffect(() => { if (acc) void rpc<typeof rows>('fin_ledger', { p_tenant: tn.id, p_account: acc, p_from: from, p_to: to }).then(setRows) }, [acc, from, to, tn.id])
+  useEffect(() => {
+    if (!acc) return
+    setErr(null)
+    rpc<typeof rows>('fin_ledger', { p_tenant: tn.id, p_account: acc, p_from: from, p_to: to }).then(setRows).catch((e) => { setRows([]); setErr(t(keyOf(e))) })
+  }, [acc, from, to, tn.id, t])
   const a = accounts.find((x) => x.id === acc)
   return (
     <div className="stack">
       <div className="filters">
         <label className="field grow"><span>{t('Account')}</span><select id="lg-acc" value={acc} onChange={(e) => setAcc(e.target.value)}>
-          {accounts.map((x) => <option key={x.id} value={x.id}>{x.code} · {lang === 'ar' ? x.name_ar : x.name_en}</option>)}</select></label>
+          {accounts.map((x) => <option key={x.id} value={x.id}>{x.code} · {aName(x)}</option>)}</select></label>
         <label className="field"><span>{t('From')}</span><input id="lg-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="field"><span>{t('To')}</span><input id="lg-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
         <button onClick={() => downloadCsv(`ledger-${a?.code}-${from}-${to}.csv`, rows.map((r) => ({ entry: r.entry_no ? `JV-${r.entry_no}` : '', date: r.entry_date, source: r.source_type, description: r.memo, reference: r.reference ?? '', party: r.party ?? '', debit: r.debit ? plain(r.debit, d) : '', credit: r.credit ? plain(r.credit, d) : '', balance: plain(r.balance, d) })))}><Download size={16} />{t('Export CSV')}</button>
       </div>
+      {(err || accErr) && <p className="error" role="alert">{err ?? accErr}</p>}
       <div className="table-wrap"><table className="list">
         <thead><tr><th>{t('Date')}</th><th>{t('No.')}</th><th>{t('Description')}</th><th>{t('Party')}</th><th className="num">{t('Debit')}</th><th className="num">{t('Credit')}</th><th className="num">{t('Balance')}</th></tr></thead>
         <tbody>{rows.map((r, i) => (
@@ -516,11 +606,17 @@ function ArAp() {
   const [asOf, setAsOf] = useState(today())
   const [ar, setAr] = useState<AgingRow[]>([]); const [ap, setAp] = useState<AgingRow[]>([])
   const [pay, setPay] = useState<AgingRow | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  const canView = s.can('finance.view')
   const load = useCallback(async () => {
-    if (!s.can('finance.view')) return
-    setAr(await rpc<AgingRow[]>('fin_aging', { p_tenant: tn.id, p_kind: 'ar', p_as_of: asOf }))
-    setAp(await rpc<AgingRow[]>('fin_aging', { p_tenant: tn.id, p_kind: 'ap', p_as_of: asOf }))
-  }, [tn.id, asOf, s])
+    if (!canView) return
+    try {
+      setAr(await rpc<AgingRow[]>('fin_aging', { p_tenant: tn.id, p_kind: 'ar', p_as_of: asOf }))
+      setAp(await rpc<AgingRow[]>('fin_aging', { p_tenant: tn.id, p_kind: 'ap', p_as_of: asOf }))
+      setErr(null)
+    } catch (e) { setErr(t(keyOf(e))) }
+  }, [tn.id, asOf, canView, t])
   useEffect(() => { void load() }, [load])
   const Table = ({ rows, kind }: { rows: AgingRow[]; kind: 'ar' | 'ap' }) => rows.length === 0 ? <Empty title={kind === 'ar' ? t('No customer balances') : t('Nothing owed to suppliers')} /> : (
     <div className="table-wrap"><table className="list">
@@ -536,110 +632,181 @@ function ArAp() {
     <div className="stack">
       <div className="filters"><label className="field"><span>{t('As of')}</span><input id="ag-asof" type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></label>
         <p className="muted small grow">{t('Aged by document date; payments settle the oldest items first.')}</p></div>
+      {err && <p className="error" role="alert">{err}</p>}
+      {note && <p className="success" role="status">{note}</p>}
       <section className="panel"><header><h2>{t('Receivables (customers owe us)')}</h2><b>{fmt(ar.reduce((a, r) => a + r.total, 0), tn, lang)}</b></header><Table rows={ar} kind="ar" /></section>
       <section className="panel"><header><h2>{t('Payables (we owe suppliers)')}</h2><b>{fmt(ap.reduce((a, r) => a + r.total, 0), tn, lang)}</b></header><Table rows={ap} kind="ap" /></section>
-      {pay && <PayForm row={pay} onClose={() => setPay(null)} onDone={async () => { setPay(null); await load() }} />}
+      {pay && <PayForm row={pay} onClose={() => setPay(null)} onDone={async () => { setNote(t('Payment to {name} recorded.', { name: pay.party })); setPay(null); await load() }} />}
     </div>
   )
 }
 interface AgingRow { party_id: string | null; party: string; total: number; d0_30: number | null; d31_60: number | null; d61_90: number | null; d90_plus: number | null }
 
 function PayForm({ row, onClose, onDone }: { row: AgingRow; onClose: () => void; onDone: () => void }) {
-  const { t } = useT()
+  const { t, lang } = useT()
   const s = useSession()
-  const d = s.tenant!.currency_decimals
+  const tn = s.tenant!
+  const d = tn.currency_decimals
   const [f, setF] = useState({ amount: plain(row.total, d), from: 'bank', reference: '', date: today() })
   const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   async function save(e: React.FormEvent) {
-    e.preventDefault(); setErr(null)
-    try { await rpc('pay_supplier', { p: { tenant_id: s.tenant!.id, branch_id: s.branch!.id, supplier_id: row.party_id, amount: toMinor(f.amount, d), paid_from: f.from, reference: f.reference, entry_date: f.date } }); onDone() }
-    catch (x) { setErr((x as Error).message) }
+    e.preventDefault()
+    if (busy) return
+    const amount = toMinor(f.amount, d)
+    if (!Number.isFinite(amount) || amount <= 0) { setErr(t('Enter a valid amount')); return }
+    setBusy(true); setErr(null)
+    try {
+      await rpc('pay_supplier', { p: { tenant_id: tn.id, branch_id: s.branch!.id, supplier_id: row.party_id, amount, paid_from: f.from, reference: f.reference.trim(), entry_date: f.date } })
+      onDone()
+    } catch (x) {
+      // the database answers with the balance in minor units; say it as money
+      const owed = /balance owed \((-?\d+)\)/.exec((x as Error).message ?? '')
+      setErr(owed ? t('You can pay up to {v}: that is what is owed to this supplier.', { v: fmt(Number(owed[1]), tn, lang) }) : t(keyOf(x)))
+      setBusy(false)
+    }
   }
   return (
     <Modal title={`${t('Pay')} ${row.party}`} onClose={onClose}>
       <form className="stack" onSubmit={save}>
-        <label className="field"><span>{t('Amount')}</span><input id="pay-sup-amount" inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></label>
+        <label className="field"><span>{t('Amount')} ({tn.currency})</span><input id="pay-sup-amount" inputMode="decimal" required value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></label>
         <div className="seg"><button type="button" className={f.from === 'bank' ? 'on' : ''} onClick={() => setF({ ...f, from: 'bank' })}>{t('Bank')}</button><button type="button" className={f.from === 'cash' ? 'on' : ''} onClick={() => setF({ ...f, from: 'cash' })}>{t('Cash')}</button></div>
         <label className="field"><span>{t('Transfer / cheque reference')}</span><input id="pay-sup-ref" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></label>
-        <label className="field"><span>{t('Date')}</span><input id="pay-sup-date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
-        {err && <p className="error">{err}</p>}
-        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary">{t('Record payment')}</button></div>
+        <label className="field"><span>{t('Date')}</span><input id="pay-sup-date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
+        {err && <p className="error" role="alert">{err}</p>}
+        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary" disabled={busy}>{t('Record payment')}</button></div>
       </form>
     </Modal>
   )
 }
 
 // ---------------------------------------------------------------- expenses
+const PAID_FROM: Record<string, string> = { cash: 'Cash', petty_cash: 'Petty cash', bank: 'Bank', ap: 'Unpaid bill' }
+
 function Expenses() {
   const { t, lang } = useT()
   const s = useSession()
   const tn = s.tenant!
   const d = tn.currency_decimals
-  const { accounts } = useAccounts(tn.id)
-  const [rows, setRows] = useState<Array<{ id: string; entry_date: string; description: string; amount: number; vat: number; total: number; paid_from: string; reference: string | null; account_id: string }>>([])
+  const tax = taxLabel(tn)
+  const { accounts, reload: reloadAccounts, error: accErr } = useAccounts(tn.id)
+  const [rows, setRows] = useState<Expense[]>([])
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [open, setOpen] = useState(false)
+  const [voiding, setVoiding] = useState<Expense | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
   const load = useCallback(async () => {
-    const { data } = await supabase.from('expenses').select('*').eq('tenant_id', tn.id).order('entry_date', { ascending: false }).limit(200)
-    setRows((data ?? []) as typeof rows)
-  }, [tn.id])
-  useEffect(() => { void load(); void supabase.from('suppliers').select('*').eq('tenant_id', tn.id).eq('is_active', true).then(({ data }) => setSuppliers((data ?? []) as Supplier[])) }, [load, tn.id])
+    const { data, error } = await supabase.from('expenses').select('*').eq('tenant_id', tn.id).order('entry_date', { ascending: false }).order('created_at', { ascending: false }).limit(200)
+    if (error) { setErr(t(keyOf(error))); return }
+    setErr(null); setRows((data ?? []) as Expense[])
+  }, [tn.id, t])
+  useEffect(() => {
+    void load()
+    void supabase.from('suppliers').select('*').eq('tenant_id', tn.id).eq('is_active', true).order('name').then(({ data, error }) => { if (error) setErr(t(keyOf(error))); else setSuppliers((data ?? []) as Supplier[]) })
+  }, [load, tn.id, t])
   const expenseAccounts = accounts.filter((a) => a.is_active && ['operating_expense', 'other_expense', 'cogs', 'non_current_asset'].includes(a.section) && a.system_key !== 'inventory')
-  const an = (id: string) => { const a = accounts.find((x) => x.id === id); return a ? (lang === 'ar' ? a.name_ar : a.name_en) : '' }
+  const an = (id: string) => { const a = accounts.find((x) => x.id === id); return a ? aName(a) : '' }
+  const canVoid = s.can('finance.post')
+  // a voided expense stays on the list for the record, but it is no longer money spent
+  const live = rows.filter((r) => !r.voided_at)
+  const sum = (k: 'amount' | 'vat' | 'total') => live.reduce((a, r) => a + r[k], 0)
   return (
     <div className="stack">
-      <div className="row between"><p className="muted small">{t('Every expense posts to the ledger with its input VAT and payment source.')}</p>
-        {s.can('expenses.create') && <button className="primary" onClick={() => setOpen(true)}><FilePlus2 size={17} />{t('Record expense')}</button>}</div>
+      <div className="row between"><p className="muted small">{t('Every expense posts to the ledger with its input {tax} and payment source.', { tax })}</p>
+        {s.can('expenses.create') && <button className="primary" onClick={() => { setNote(null); setOpen(true) }}><FilePlus2 size={17} />{t('Record expense')}</button>}</div>
+      {(err || accErr) && <p className="error" role="alert">{err ?? accErr}</p>}
+      {note && <p className="success" role="status">{note}</p>}
       {rows.length === 0 ? <Empty title={t('No expenses recorded')} /> : (
         <div className="table-wrap"><table className="list">
-          <thead><tr><th>{t('Date')}</th><th>{t('Description')}</th><th>{t('Account')}</th><th>{t('Paid from')}</th><th className="num">{t('Net')}</th><th className="num">{t('VAT')}</th><th className="num">{t('Total')}</th></tr></thead>
-          <tbody>{rows.map((r) => <tr key={r.id}><td>{r.entry_date}</td><td>{r.description}{r.reference && <span className="muted small"> · {r.reference}</span>}</td><td>{an(r.account_id)}</td>
-            <td>{t({ cash: 'Cash', petty_cash: 'Petty cash', bank: 'Bank', ap: 'Unpaid bill' }[r.paid_from] ?? r.paid_from)}</td>
-            <td className="num">{num(r.amount, d)}</td><td className="num">{num(r.vat, d)}</td><td className="num"><b>{num(r.total, d)}</b></td></tr>)}</tbody>
+          <thead><tr><th>{t('Date')}</th><th>{t('Description')}</th><th>{t('Account')}</th><th>{t('Paid from')}</th><th className="num">{t('Net')}</th><th className="num">{tax}</th><th className="num">{t('Total')}</th>{canVoid && <th />}</tr></thead>
+          <tbody>{rows.map((r) => <tr key={r.id} className={r.voided_at ? 'voided dim' : ''}><td>{r.entry_date}</td>
+            <td><span className="void-text">{r.description}{r.reference && <span className="muted small"> · {r.reference}</span>}</span>
+              {r.voided_at && <> <span className="pill cancelled">{t('Voided')}</span>{r.void_reason && <span className="muted small void-why"> {r.void_reason}</span>}</>}</td>
+            <td>{an(r.account_id)}</td>
+            <td>{t(PAID_FROM[r.paid_from] ?? r.paid_from)}</td>
+            <td className="num">{num(r.amount, d)}</td><td className="num">{num(r.vat, d)}</td><td className="num"><b>{num(r.total, d)}</b></td>
+            {canVoid && <td>{!r.voided_at && <button className="ghost small" id={`ex-void-${r.id}`} onClick={() => { setNote(null); setVoiding(r) }}>{t('Void')}</button>}</td>}</tr>)}</tbody>
+          <tfoot><tr className="st-total"><td colSpan={4}>{t('Total')}{live.length !== rows.length && <span className="muted small"> · {t('voided expenses are not counted')}</span>}</td>
+            <td className="num">{num(sum('amount'), d)}</td><td className="num">{num(sum('vat'), d)}</td><td className="num"><b>{num(sum('total'), d)}</b></td>{canVoid && <td />}</tr></tfoot>
         </table></div>)}
-      {open && <ExpenseForm accounts={expenseAccounts} suppliers={suppliers} onClose={() => setOpen(false)} onSaved={async () => { setOpen(false); await load() }} />}
+      {open && <ExpenseForm accounts={expenseAccounts} suppliers={suppliers} onAccount={() => void reloadAccounts()}
+        onSupplier={(r) => setSuppliers((cur) => [...cur.filter((x) => x.id !== r.id), r].sort((a, b) => a.name.localeCompare(b.name)))}
+        onClose={() => setOpen(false)} onSaved={async () => { setOpen(false); setNote(t('Expense recorded.')); await load() }} />}
+      {voiding && <ReasonDialog title={t('Void expense')} confirmLabel={t('Void expense')} danger onClose={() => setVoiding(null)}
+        hint={t('{what} ({amount}) will be reversed in the ledger today. The expense stays on the list, marked as voided.', { what: voiding.description, amount: fmt(voiding.total, tn, lang) })}
+        onSubmit={async (reason) => { await rpc('void_expense', { p_id: voiding.id, p_reason: reason }); setVoiding(null); setNote(t('Expense voided.')); await load() }} />}
     </div>
   )
 }
 
-function ExpenseForm({ accounts, suppliers, onClose, onSaved }: { accounts: Account[]; suppliers: Supplier[]; onClose: () => void; onSaved: () => void }) {
-  const { t, lang } = useT()
+function ExpenseForm({ accounts, suppliers, onAccount, onSupplier, onClose, onSaved }: {
+  accounts: Account[]; suppliers: Supplier[]; onAccount: () => void; onSupplier: (r: Supplier) => void; onClose: () => void; onSaved: () => void
+}) {
+  const { t } = useT()
+  const nameOf = useName()
   const s = useSession()
   const tn = s.tenant!
   const d = tn.currency_decimals
+  const tax = taxLabel(tn)
   const [f, setF] = useState({ account_id: accounts.find((a) => a.code === '6100')?.id ?? '', description: '', total: '', withVat: tn.vat_rate > 0, paid_from: 'bank', supplier_id: '', reference: '', date: today(), cost_center_id: '' })
-  const [centers, setCenters] = useState<{ id: string; code: string; name: string }[]>([])
-  useEffect(() => { void supabase.from('cost_centers').select('id, code, name').eq('tenant_id', tn.id).eq('is_active', true).order('code').then(({ data }) => setCenters(data ?? [])) }, [tn.id])
+  const [centers, setCenters] = useState<{ id: string; code: string; name: string; name_ar?: string | null }[]>([])
+  // accounts added from this form show at once; the page's own list catches up in the background
+  const [added, setAdded] = useState<Account[]>([])
   const [err, setErr] = useState<string | null>(null)
-  const gross = toMinor(f.total || '0', d) || 0
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    void supabase.from('cost_centers').select('id, code, name, name_ar').eq('tenant_id', tn.id).eq('is_active', true).order('code').then(({ data, error }) => { if (error) setErr(t(keyOf(error))); else setCenters(data ?? []) })
+  }, [tn.id, t])
+  const accs = useMemo(() => [...accounts, ...added.filter((a) => !accounts.some((x) => x.id === a.id))].sort((a, b) => a.code.localeCompare(b.code)), [accounts, added])
+  const typed = f.total.trim() ? toMinor(f.total, d) : 0
+  const gross = Number.isFinite(typed) ? typed : 0
   const vat = f.withVat ? Math.round((gross * tn.vat_rate) / (100 + tn.vat_rate)) : 0
   async function save(e: React.FormEvent) {
-    e.preventDefault(); setErr(null)
+    e.preventDefault()
+    if (busy) return
+    setErr(null)
+    if (!Number.isFinite(typed) || typed <= 0) { setErr(t('Enter a valid amount')); return }
+    if (f.paid_from === 'ap' && !f.supplier_id) { setErr(t('Choose the supplier this bill is owed to')); return }
+    setBusy(true)
     try {
-      await rpc('record_expense', { p: { tenant_id: tn.id, branch_id: s.branch!.id, entry_date: f.date, account_id: f.account_id, description: f.description, amount: gross - vat, vat,
-        paid_from: f.paid_from, supplier_id: f.supplier_id || null, reference: f.reference, cost_center_id: f.cost_center_id || null } })
+      await rpc('record_expense', { p: { tenant_id: tn.id, branch_id: s.branch!.id, entry_date: f.date, account_id: f.account_id, description: f.description.trim(), amount: gross - vat, vat,
+        paid_from: f.paid_from, supplier_id: f.supplier_id || null, reference: f.reference.trim(), cost_center_id: f.cost_center_id || null } })
       onSaved()
-    } catch (x) { setErr((x as Error).message) }
+    } catch (x) { setErr(t(keyOf(x))); setBusy(false) }
   }
+  const showCentre = centers.length > 0 || s.can('finance.manage')
+  const showSupplier = f.paid_from === 'ap' || suppliers.length > 0 || s.can('suppliers.manage')
   return (
     <Modal title={t('Record expense')} onClose={onClose}>
       <form className="stack" onSubmit={save}>
-        <label className="field"><span>{t('Account')}</span><select id="ex-acc" required value={f.account_id} onChange={(e) => setF({ ...f, account_id: e.target.value })}>
-          <option value="">—</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.code} · {lang === 'ar' ? a.name_ar : a.name_en}</option>)}</select></label>
+        <div className="field"><span><label htmlFor="ex-acc">{t('Account')}</label></span>
+          <div className="with-add">
+            <select id="ex-acc" required value={f.account_id} onChange={(e) => setF({ ...f, account_id: e.target.value })}>
+              <option value="">—</option>{accs.map((a) => <option key={a.id} value={a.id}>{a.code} · {aName(a)}</option>)}</select>
+            <QuickAdd<Account> kind="expense_account" onCreated={(a) => { setAdded((cur) => [...cur, a]); setF((cur) => ({ ...cur, account_id: a.id })); onAccount() }} />
+          </div></div>
         <label className="field"><span>{t('Description')}</span><input id="ex-desc" required value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></label>
         <div className="grid2">
-          <label className="field"><span>{t('Total paid')}</span><input id="ex-total" inputMode="decimal" required value={f.total} onChange={(e) => setF({ ...f, total: e.target.value })} /></label>
-          <label className="field"><span>{t('Date')}</span><input id="ex-date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
+          <label className="field"><span>{t('Total paid')} ({tn.currency})</span><input id="ex-total" inputMode="decimal" required value={f.total} onChange={(e) => setF({ ...f, total: e.target.value })} /></label>
+          <label className="field"><span>{t('Date')}</span><input id="ex-date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
         </div>
-        {tn.vat_rate > 0 && <label className="check"><input id="ex-vat" type="checkbox" checked={f.withVat} onChange={(e) => setF({ ...f, withVat: e.target.checked })} />{t('Includes VAT {r}% (tax invoice received)', { r: tn.vat_rate })}</label>}
-        <p className="muted small">{t('Net')} {num(gross - vat, d)} · {t('VAT')} {num(vat, d)}</p>
-        <div className="seg">{(['bank', 'cash', 'petty_cash', 'ap'] as const).map((k) => <button type="button" key={k} className={f.paid_from === k ? 'on' : ''} onClick={() => setF({ ...f, paid_from: k })}>{t({ cash: 'Cash', petty_cash: 'Petty cash', bank: 'Bank', ap: 'Unpaid bill' }[k])}</button>)}</div>
-        {centers.length > 0 && <label className="field"><span>{t('Cost centre')}</span><select id="ex-cc" value={f.cost_center_id} onChange={(e) => setF({ ...f, cost_center_id: e.target.value })}><option value="">{t('The branch\'s cost centre')}</option>{centers.map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}</select></label>}
-        {(f.paid_from === 'ap' || suppliers.length > 0) && <label className="field"><span>{t('Supplier')}{f.paid_from === 'ap' ? '' : ` (${t('optional')})`}</span>
-          <select id="ex-sup" value={f.supplier_id} required={f.paid_from === 'ap'} onChange={(e) => setF({ ...f, supplier_id: e.target.value })}><option value="">—</option>{suppliers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>}
+        {tn.vat_rate > 0 && <label className="check"><input id="ex-vat" type="checkbox" checked={f.withVat} onChange={(e) => setF({ ...f, withVat: e.target.checked })} />{t('Includes {tax} {r}% (tax invoice received)', { tax, r: tn.vat_rate })}</label>}
+        <p className="muted small">{t('Net')} {num(gross - vat, d)} · {tax} {num(vat, d)}</p>
+        <div className="seg">{(['bank', 'cash', 'petty_cash', 'ap'] as const).map((k) => <button type="button" key={k} className={f.paid_from === k ? 'on' : ''} onClick={() => setF({ ...f, paid_from: k })}>{t(PAID_FROM[k])}</button>)}</div>
+        {showCentre && <div className="field"><span><label htmlFor="ex-cc">{t('Cost centre')}</label></span>
+          <div className="with-add">
+            <select id="ex-cc" value={f.cost_center_id} onChange={(e) => setF({ ...f, cost_center_id: e.target.value })}><option value="">{t('The branch\'s cost centre')}</option>{centers.map((c) => <option key={c.id} value={c.id}>{c.code} · {nameOf(c)}</option>)}</select>
+            <QuickAdd<{ id: string; code: string; name: string; name_ar: string | null }> kind="cost_center" onCreated={(c) => { setCenters((cur) => [...cur, c].sort((a, b) => a.code.localeCompare(b.code))); setF((cur) => ({ ...cur, cost_center_id: c.id })) }} />
+          </div></div>}
+        {showSupplier && <div className="field"><span><label htmlFor="ex-sup">{t('Supplier')}{f.paid_from === 'ap' ? '' : ` (${t('optional')})`}</label></span>
+          <div className="with-add">
+            <select id="ex-sup" value={f.supplier_id} required={f.paid_from === 'ap'} onChange={(e) => setF({ ...f, supplier_id: e.target.value })}><option value="">—</option>{suppliers.map((x) => <option key={x.id} value={x.id}>{nameOf(x)}</option>)}</select>
+            <QuickAdd<Supplier> kind="supplier" onCreated={(r) => { onSupplier(r); setF((cur) => ({ ...cur, supplier_id: r.id })) }} />
+          </div></div>}
         <label className="field"><span>{t('Invoice / receipt number')}</span><input id="ex-ref" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></label>
-        {err && <p className="error">{err}</p>}
-        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary" disabled={!gross}>{t('Save')}</button></div>
+        {err && <p className="error" role="alert">{err}</p>}
+        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary" disabled={busy}>{t('Save')}</button></div>
       </form>
     </Modal>
   )
@@ -650,19 +817,42 @@ function Accounts() {
   const { t, lang } = useT()
   const s = useSession()
   const tn = s.tenant!
-  const { accounts, reload } = useAccounts(tn.id)
+  const { accounts, reload, error: loadErr } = useAccounts(tn.id)
   const [f, setF] = useState({ code: '', name_en: '', name_ar: '', section: 'operating_expense', parent_id: '' })
   const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [rowErr, setRowErr] = useState<{ id: string; text: string } | null>(null)
+  const [edit, setEdit] = useState<null | { id: string; code: string; name_en: string; name_ar: string; description: string }>(null)
+  const [editErr, setEditErr] = useState<string | null>(null)
+  const canManage = s.can('finance.manage')
   const typeOf: Record<string, string> = { current_asset: 'asset', non_current_asset: 'asset', contra_asset: 'asset', current_liability: 'liability', non_current_liability: 'liability',
     equity: 'equity', revenue: 'income', other_income: 'income', cogs: 'expense', operating_expense: 'expense', other_expense: 'expense' }
   async function add(e: React.FormEvent) {
-    e.preventDefault(); setErr(null)
+    e.preventDefault()
+    if (busy) return
+    setBusy(true); setErr(null)
     const r = await supabase.from('accounts').insert({ tenant_id: tn.id, code: f.code.trim(), name_en: f.name_en.trim(), name_ar: f.name_ar.trim() || f.name_en.trim(), section: f.section, type: typeOf[f.section], parent_id: f.parent_id || null })
-    if (r.error) setErr(r.error.message); else { setF({ ...f, code: '', name_en: '', name_ar: '', parent_id: '' }); await reload() }
+    setBusy(false)
+    if (r.error) setErr(t(keyOf(r.error))); else { setF({ ...f, code: '', name_en: '', name_ar: '', parent_id: '' }); await reload() }
+  }
+  async function setActive(a: Account, on: boolean) {
+    setRowErr(null)
+    const { error } = await supabase.from('accounts').update({ is_active: on }).eq('id', a.id)
+    if (error) setRowErr({ id: a.id, text: t(keyOf(error)) }); else await reload()
+  }
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!edit || busy) return
+    if (!edit.name_en.trim()) { setEditErr(t('Fill in the required fields')); return }
+    setBusy(true); setEditErr(null)
+    const { error } = await supabase.from('accounts').update({ name_en: edit.name_en.trim(), name_ar: edit.name_ar.trim() || edit.name_en.trim(), description: edit.description.trim() || null }).eq('id', edit.id)
+    setBusy(false)
+    if (error) setEditErr(t(keyOf(error))); else { setEdit(null); await reload() }
   }
   const sections = Object.keys(SECTION)
   return (
     <div className="stack">
+      {loadErr && <p className="error" role="alert">{loadErr}</p>}
       {sections.map((sec) => {
         // parents first, each followed by its sub-accounts (indented)
         const inSec = accounts.filter((a) => a.section === sec)
@@ -673,24 +863,39 @@ function Accounts() {
         return (
           <section key={sec} className="panel">
             <header><h2>{t(SECTION[sec])}</h2><span className="muted small">{list.length}</span></header>
-            <table className="list compact"><tbody>{list.map((a) => (
-              <tr key={a.id} className={a.is_active ? '' : 'dim'}><td className="mono">{a.code}</td><td style={{ paddingInlineStart: `${depth(a) * 18 + 8}px` }}>{depth(a) > 0 ? '└ ' : ''}{lang === 'ar' ? a.name_ar : a.name_en}<span className="muted small"> · {lang === 'ar' ? a.name_en : a.name_ar}</span></td>
+            <div className="table-wrap"><table className="list compact"><tbody>{list.map((a) => (
+              <tr key={a.id} className={a.is_active ? '' : 'dim'}><td className="mono">{a.code}</td><td style={{ paddingInlineStart: `${depth(a) * 18 + 8}px` }}>{depth(a) > 0 ? '└ ' : ''}{aName(a)}<span className="muted small"> · {lang === 'ar' ? a.name_en : a.name_ar}</span>
+                {a.description && <div className="muted small">{a.description}</div>}
+                {rowErr?.id === a.id && <div className="error small" role="alert">{rowErr.text}</div>}</td>
                 <td>{a.is_system ? <span className="pill">{t('System')}</span> : <span className="pill warn">{t('custom')}</span>}</td>
-                <td className="num">{s.can('finance.manage') && <label className="check"><input id={`acc-act-${a.id}`} type="checkbox" checked={a.is_active} onChange={async (e) => { await supabase.from('accounts').update({ is_active: e.target.checked }).eq('id', a.id); await reload() }} />{t('Active')}</label>}</td></tr>))}</tbody></table>
+                <td className="num"><div className="row end">
+                  {canManage && !a.is_system && <button className="ghost small" id={`acc-edit-${a.id}`} onClick={() => { setEditErr(null); setEdit({ id: a.id, code: a.code, name_en: a.name_en, name_ar: a.name_ar ?? '', description: a.description ?? '' }) }}>{t('Edit')}</button>}
+                  {canManage && <label className="check"><input id={`acc-act-${a.id}`} type="checkbox" checked={a.is_active} onChange={(e) => void setActive(a, e.target.checked)} />{t('Active')}</label>}</div></td></tr>))}</tbody></table></div>
           </section>)
       })}
-      {s.can('finance.manage') && (
+      {canManage && (
         <form className="panel grid2" onSubmit={add}>
           <h2 className="span2">{t('Add account')}</h2>
           <label className="field"><span>{t('Code')}</span><input id="na-code" required pattern="[0-9]{3,6}" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} placeholder="6950" /></label>
           <label className="field"><span>{t('Statement section')}</span><select id="na-sec" value={f.section} onChange={(e) => setF({ ...f, section: e.target.value })}>{sections.map((x) => <option key={x} value={x}>{t(SECTION[x])}</option>)}</select></label>
           <label className="field"><span>{t('Name (English)')}</span><input id="na-en" required value={f.name_en} onChange={(e) => setF({ ...f, name_en: e.target.value })} /></label>
           <label className="field"><span>{t('Under (parent account)')}</span><select id="na-parent" value={f.parent_id} onChange={(e) => setF({ ...f, parent_id: e.target.value })}><option value="">—</option>
-            {accounts.filter((a) => a.type === typeOf[f.section]).map((a) => <option key={a.id} value={a.id}>{a.code} · {lang === 'ar' ? a.name_ar : a.name_en}</option>)}</select></label>
+            {accounts.filter((a) => a.type === typeOf[f.section]).map((a) => <option key={a.id} value={a.id}>{a.code} · {aName(a)}</option>)}</select></label>
           <label className="field"><span>{t('Name (Arabic)')}</span><input id="na-ar" dir="rtl" value={f.name_ar} onChange={(e) => setF({ ...f, name_ar: e.target.value })} /></label>
-          {err && <p className="error span2">{err}</p>}
-          <div className="row end span2"><button className="primary">{t('Add account')}</button></div>
+          {err && <p className="error span2" role="alert">{err}</p>}
+          <div className="row end span2"><button className="primary" disabled={busy}>{t('Add account')}</button></div>
         </form>)}
+      {edit && (
+        <Modal title={`${t('Edit account')} ${edit.code}`} onClose={() => setEdit(null)}>
+          <form className="stack" onSubmit={saveEdit}>
+            <label className="field"><span>{t('Name (English)')}</span><input id="ea-en" required autoFocus value={edit.name_en} onChange={(e) => setEdit({ ...edit, name_en: e.target.value })} /></label>
+            <label className="field"><span>{t('Name (Arabic)')}</span><input id="ea-ar" dir="rtl" value={edit.name_ar} onChange={(e) => setEdit({ ...edit, name_ar: e.target.value })} /></label>
+            <label className="field"><span>{t('Description')}</span><textarea id="ea-desc" rows={2} value={edit.description} onChange={(e) => setEdit({ ...edit, description: e.target.value })} placeholder={t('What belongs in this account')} /></label>
+            <p className="muted small">{t('The code and the statement section stay as they are, so past entries keep their place.')}</p>
+            {editErr && <p className="error" role="alert">{editErr}</p>}
+            <div className="row end"><button type="button" className="ghost" onClick={() => setEdit(null)}>{t('Cancel')}</button><button className="primary" disabled={busy}>{t('Save')}</button></div>
+          </form>
+        </Modal>)}
     </div>
   )
 }
@@ -703,24 +908,29 @@ function Periods() {
   const [closed, setClosed] = useState<Record<string, { closed_at: string; closed_by: string }>>({})
   const [people, setPeople] = useState<Record<string, string>>({})
   const [reopen, setReopen] = useState<{ y: number; m: number } | null>(null)
+  const [err, setErr] = useState<string | null>(null)
   const approval = useApproval()
   const load = useCallback(async () => {
     const [p, mb] = await Promise.all([supabase.from('fiscal_periods').select('*').eq('tenant_id', tn.id), supabase.from('memberships').select('user_id, display_name').eq('tenant_id', tn.id)])
+    if (p.error) { setErr(t(keyOf(p.error))); return }
+    setErr(null)
     const m: Record<string, { closed_at: string; closed_by: string }> = {}; for (const r of p.data ?? []) m[r.period_start] = r; setClosed(m)
     const pp: Record<string, string> = {}; for (const r of mb.data ?? []) pp[r.user_id] = r.display_name; setPeople(pp)
-  }, [tn.id])
+  }, [tn.id, t])
   useEffect(() => { void load() }, [load])
-  const months = Array.from({ length: 12 }, (_, i) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i); return { y: d.getFullYear(), m: d.getMonth() + 1, current: i === 0, key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01` } })
+  // the last twelve months of the shop's calendar, newest first
+  const [cy, cm] = today().split('-').map(Number)
+  const months = Array.from({ length: 12 }, (_, i) => { const dt = new Date(Date.UTC(cy, cm - 1 - i, 1)); const y = dt.getUTCFullYear(), m = dt.getUTCMonth() + 1; return { y, m, current: i === 0, key: `${y}-${String(m).padStart(2, '0')}-01` } })
   return (
     <div className="stack">
       <p className="muted small">{t('A closed period accepts no new entries from any source. Only finished months can be closed; only the owner can reopen one, with a reason kept in the audit log.')}</p>
-      {approval.error && <p className="error">{approval.error}</p>}
+      {(err || approval.error) && <p className="error" role="alert">{err ?? approval.error}</p>}
       <div className="periods">
         {months.map((p) => {
           const c = closed[p.key]
           return (
             <div key={p.key} className={`period ${c ? 'closed' : ''}`}>
-              <div className="period-name">{new Date(p.y, p.m - 1, 1).toLocaleDateString(lang === 'ar' ? 'ar-u-nu-latn' : 'en-GB', { month: 'long', year: 'numeric' })}</div>
+              <div className="period-name">{new Date(p.y, p.m - 1, 1).toLocaleDateString(loc(lang), { month: 'long', year: 'numeric' })}</div>
               <div className="period-state">{c ? <><Lock size={15} />{t('Closed')}</> : p.current ? <><LockOpen size={15} />{t('In progress')}</> : <><LockOpen size={15} />{t('Open')}</>}</div>
               {c && <div className="muted small">{people[c.closed_by] ?? '…'} · {new Date(c.closed_at).toLocaleDateString()}</div>}
               {!c && !p.current && s.can('finance.close') && <button className="small" onClick={async () => { const r = await approval.run(() => rpc('close_period', { p_tenant: tn.id, p_year: p.y, p_month: p.m }).then(() => true)); if (r) await load() }}>{t('Close period')}</button>}
@@ -729,7 +939,7 @@ function Periods() {
         })}
       </div>
       {reopen && <ReasonDialog title={t('Reopen period')} onClose={() => setReopen(null)}
-        onSubmit={async (reason) => { const r = await approval.run(() => rpc('reopen_period', { p_tenant: tn.id, p_year: reopen.y, p_month: reopen.m, p_reason: reason }).then(() => true)); if (r) { setReopen(null); await load() } }} />}
+        onSubmit={async (reason) => { await rpc('reopen_period', { p_tenant: tn.id, p_year: reopen.y, p_month: reopen.m, p_reason: reason }); setReopen(null); await load() }} />}
       {approval.dialog}
     </div>
   )

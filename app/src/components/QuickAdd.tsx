@@ -8,7 +8,7 @@ import { friendly, supabase } from '../lib/supabase'
 import { Modal } from './ui'
 
 type Kind = 'supplier' | 'customer' | 'category' | 'brand' | 'item' | 'service' | 'ingredient' | 'cost_center' | 'expense_account' | 'table' | 'zone'
-interface Field { key: string; label: string; required?: boolean; rtl?: boolean; numeric?: boolean; money?: boolean; initial?: string }
+interface Field { key: string; label: string; required?: boolean; rtl?: boolean; numeric?: boolean; money?: boolean; initial?: string; options?: string[] }
 interface Def { title: string; table: string; perm: string | null; fields: Field[]; fixed?: Record<string, unknown>; branch?: boolean }
 
 const NAME: Field = { key: 'name', label: 'Name', required: true }
@@ -22,7 +22,7 @@ const DEFS: Record<Kind, Def> = {
   service: { title: 'Add service', table: 'items', perm: 'catalog.manage',
     fields: [NAME, NAME_AR, { key: 'price', label: 'Price', money: true, required: true }, { key: 'duration_min', label: 'Duration (minutes)', numeric: true, initial: '30' }], fixed: { item_type: 'service', track_stock: false } },
   ingredient: { title: 'Add ingredient', table: 'items', perm: 'catalog.manage',
-    fields: [NAME, NAME_AR, { key: 'unit', label: 'Unit', initial: 'pcs' }, { key: 'cost', label: 'Cost', money: true }], fixed: { item_type: 'ingredient', price: 0, track_stock: true } },
+    fields: [NAME, NAME_AR, { key: 'unit', label: 'Unit', initial: 'kg', options: ['pcs', 'kg', 'g', 'l', 'ml', 'box', 'pack'] }, { key: 'cost', label: 'Cost', money: true }], fixed: { item_type: 'ingredient', price: 0, track_stock: true } },
   cost_center: { title: 'Add cost centre', table: 'cost_centers', perm: 'finance.manage', fields: [{ key: 'code', label: 'Code', required: true }, NAME, NAME_AR] },
   expense_account: { title: 'Add expense account', table: 'accounts', perm: 'finance.manage', fields: [{ key: 'name_en', label: 'Name', required: true }, { key: 'name_ar', label: 'Name (Arabic)', rtl: true }] },
   table: { title: 'Add table', table: 'dining_tables', perm: 'settings.manage', branch: true,
@@ -71,6 +71,11 @@ export function QuickAdd<T extends { id: string }>({ kind, onCreated, label, pre
       Object.assign(row, { code: String(Number.isFinite(last) && last > 0 ? last + 1 : 6900), type: 'expense', section: 'operating_expense', name_ar: row.name_ar || row.name_en })
     }
     if (kind === 'table' && !row.area) row.area = 'Main'
+    if (kind === 'category') {
+      // a new category goes to the end of the list
+      const { data } = await supabase.from('categories').select('sort').eq('tenant_id', tn.id).order('sort', { ascending: false }).limit(1)
+      row.sort = (Number(data?.[0]?.sort) || 0) + 1
+    }
     Object.assign(row, preset ?? {})
     setBusy(true); setErr(null)
     const { data, error } = await supabase.from(k.table).insert(row).select().single()
@@ -89,8 +94,10 @@ export function QuickAdd<T extends { id: string }>({ kind, onCreated, label, pre
           <form className="stack" onSubmit={save}>
             {k.fields.map((x, i) => (
               <label key={x.key} className="field"><span>{t(x.label)}</span>
-                <input id={`qa-${x.key}`} autoFocus={i === 0} required={x.required} dir={x.rtl ? 'rtl' : undefined} inputMode={x.numeric ? 'numeric' : x.money ? 'decimal' : undefined}
-                  value={f[x.key] ?? ''} onChange={(e) => setF({ ...f, [x.key]: x.numeric ? e.target.value.replace(/\D/g, '') : e.target.value })} /></label>))}
+                {x.options ? (
+                  <select id={`qa-${x.key}`} value={f[x.key] ?? ''} onChange={(e) => setF({ ...f, [x.key]: e.target.value })}>{x.options.map((o) => <option key={o} value={o}>{t(o)}</option>)}</select>
+                ) : <input id={`qa-${x.key}`} autoFocus={i === 0} required={x.required} dir={x.rtl ? 'rtl' : undefined} inputMode={x.numeric ? 'numeric' : x.money ? 'decimal' : undefined}
+                  value={f[x.key] ?? ''} onChange={(e) => setF({ ...f, [x.key]: x.numeric ? e.target.value.replace(/\D/g, '') : e.target.value })} />}</label>))}
             {err && <p className="error">{err}</p>}
             <div className="row end"><button type="button" className="ghost" onClick={() => setOpen(false)}>{t('Cancel')}</button><button className="primary" disabled={busy}>{t('Save')}</button></div>
           </form>

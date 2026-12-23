@@ -1,25 +1,33 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Banknote, Bike, ChefHat, CreditCard, Gift, Hand, Inbox, Keyboard, LayoutGrid, Minus, MonitorSmartphone, PauseCircle, Plus, Save, ScanLine, Search, StickyNote, Tag, Ticket, UserRound, UsersRound, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Banknote, Bike, ChefHat, CreditCard, Gift, Hand, Inbox, Keyboard, LayoutGrid, Minus, MonitorSmartphone, PauseCircle, Plus, Save, ScanLine, Search, StickyNote, Tag, Ticket, Trash2, UserRound, UsersRound, X } from 'lucide-react'
 import { SCAN_FIRST } from '../lib/business'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { useConfirm } from '../components/Confirm'
 import { CustomerPicker } from '../components/CustomerPicker'
 import { methodsFor, PayDialog } from '../components/PayDialog'
 import { ModifierDialog, StaffPicker, TablesDialog, VariantPicker } from '../components/pos/Dialogs'
 import { DeliveryDialog, GiftCardDialog, IncomingOrders, type DeliveryInfo, type DeliveryZone } from '../components/pos/Growth'
+import { parseQty, showQty } from '../components/pos/qty'
+import { QuickAdd } from '../components/QuickAdd'
 import { PrintReceipt, Receipt, type ReceiptData } from '../components/Receipt'
-import { ApprovalDialog, Modal, useApproval } from '../components/ui'
-import { useName, useT } from '../lib/i18n'
+import { ApprovalDialog, Empty, Modal, modalOpen, useApproval } from '../components/ui'
+import { loc, useName, useT } from '../lib/i18n'
 import { calcCart, calcLine, fmt, num, pgRound, toMinor } from '../lib/money'
 import { hubConnected, hubSend, useHub } from '../lib/hub'
 import { enqueueSale, loadCatalog, saveCatalog, useOnline, type Catalog } from '../lib/offline'
 import { applyPromotions } from '../lib/promotions'
 import { useSession } from '../lib/session'
 import { getShift, norm } from '../lib/shift'
-import { parseError, publicAppUrl, rpc, supabase, uuid } from '../lib/supabase'
+import { friendly, parseError, publicAppUrl, rpc, supabase, uuid } from '../lib/supabase'
+import { taxLabel } from '../lib/tax'
+import { shopTz } from '../lib/tz'
 import type { CartLine, Customer, CustomerPackage, DiningTable, Item, ModifierOption, OnlineOrder, OpenOrder, Sale, TenderEntry } from '../lib/types'
 
 type Mode = 'touch' | 'keys'
-type Held = { id: string; at: string; lines: CartLine[]; customer: Customer | null; note?: string }
+type OrderType = 'takeaway' | 'dine_in' | 'delivery'
+/** A parked sale: the cart and everything that came with it, so it comes back exactly as it was left */
+type Held = { id: string; at: string; lines: CartLine[]; customer: Customer | null; note?: string
+  ctx?: CheckoutContext | null; delivery?: DeliveryInfo | null; coupon?: string | null; orderType?: OrderType; table?: string }
 /** Checkout handed over from another screen (calendar, job card, table) */
 export interface CheckoutContext {
   lines: CartLine[]; customer: Customer | null; label?: string
@@ -32,6 +40,56 @@ export interface CheckoutContext {
 const ls = {
   get<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : d } catch { return d } },
   set(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* ignore */ } },
+  remove(k: string) { try { localStorage.removeItem(k) } catch { /* ignore */ } },
+}
+const heldList = (v: unknown): Held[] => (Array.isArray(v) ? (v as Held[]).filter((h) => h && Array.isArray(h.lines)) : [])
+/** Parked sales of one business and branch. Sales parked before they were kept apart (one list per device) move to the till that finds them. */
+function readHeld(key: string, tenantId: string): Held[] {
+  const mine = heldList(ls.get<unknown>(key, []))
+  const old = heldList(ls.get<unknown>('zt.held', []))
+  if (!old.length) return mine
+  const take = old.filter((h) => !h.customer?.tenant_id || h.customer.tenant_id === tenantId)
+  const next = [...mine, ...take.filter((h) => !mine.some((m) => m.id === h.id))]
+  const rest = old.filter((h) => !take.includes(h))
+  ls.set(key, next)
+  if (rest.length) ls.set('zt.held', rest); else ls.remove('zt.held')
+  return next
+}
+
+/** Every row of a query, in pages of 1000, until the exact count the server reports is reached. A failed page fails the whole read. */
+async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null; count: number | null }>): Promise<T[]> {
+  const out: T[] = []
+  for (;;) {
+    const { data, error, count } = await page(out.length, out.length + 999)
+    if (error) throw new Error(error.message)
+    out.push(...((data ?? []) as T[]))
+    if (!data?.length || (count != null ? out.length >= count : data.length < 1000)) return out
+  }
+}
+async function rowsOf<T>(q: PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>): Promise<T[]> {
+  const { data, error } = await q
+  if (error) throw new Error(error.message)
+  return (data ?? []) as T[]
+}
+
+/** what makes a table order "changed since the last save" */
+const sigOf = (lines: CartLine[]) => JSON.stringify(lines.map((l) => [l.key, l.item_id, l.qty, l.note ?? '', (l.modifiers ?? []).map((m) => m.id), l.staff_id ?? '']))
+/** a scanned or typed text that reads like a barcode or SKU rather than a product name */
+const looksLikeCode = (v: string) => /^[A-Za-z0-9._-]{3,}$/.test(v) && /\d/.test(v)
+const PLAN_REFUSAL = /over the limits of its package|is not part of your current package/
+const MAX_QTY = 999_999
+
+let toneCtx: AudioContext | null = null
+/** a short low tone: the scan did not find anything (the cashier is looking at the customer, not the screen) */
+function lowTone() {
+  try {
+    toneCtx ??= new AudioContext()
+    void toneCtx.resume()
+    const o = toneCtx.createOscillator(), g = toneCtx.createGain()
+    o.type = 'square'; o.frequency.value = 170; o.connect(g); g.connect(toneCtx.destination)
+    g.gain.setValueAtTime(0.16, toneCtx.currentTime); g.gain.exponentialRampToValueAtTime(0.001, toneCtx.currentTime + 0.28)
+    o.start(); o.stop(toneCtx.currentTime + 0.28)
+  } catch { /* no sound on this device */ }
 }
 
 export default function Pos() {
@@ -39,22 +97,31 @@ export default function Pos() {
   const nameOf = useName()
   const s = useSession()
   const online = useOnline()
-  const loc = useLocation()
+  const loc_ = useLocation()
   const nav = useNavigate()
   const tenant = s.tenant!
   const st = tenant.settings ?? {}
   const d = tenant.currency_decimals
   const shiftId = getShift(s.branch?.id, s.session?.user.id)
+  const heldKey = `zt.held.${tenant.id}.${s.branch?.id ?? 'none'}`
 
   const [catalog, setCatalog] = useState<Catalog | null>(null)
+  // the catalogue read from the server: idle while offline, failed when any page of it could not be read
+  const [loadState, setLoadState] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle')
+  const [loadErr, setLoadErr] = useState<string | null>(null)
+  const [cacheChecked, setCacheChecked] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
   const [mode, setMode] = useState<Mode>(() => ls.get<Mode>('zt.posmode', matchMedia('(pointer: coarse)').matches || !SCAN_FIRST.has(s.tenant?.business_profile ?? '') ? 'touch' : 'keys'))
   const [q, setQ] = useState('')
+  const [miss, setMiss] = useState<string | null>(null)
   const [cat, setCat] = useState<string | null>(null)
   const [lines, setLines] = useState<CartLine[]>([])
   const [sel, setSel] = useState(0)
   const [customer, setCustomer] = useState<Customer | null>(null)
   const [dialog, setDialog] = useState<null | 'pay' | 'customer' | 'qty' | 'discount' | 'held' | 'coupon' | 'staff' | 'tables' | 'delivery' | 'incoming'>(null)
-  const [held, setHeld] = useState<Held[]>(() => ls.get<Held[]>('zt.held', []))
+  // the customer picker opened from the pay or delivery dialog sits on top of it
+  const [pickOver, setPickOver] = useState(false)
+  const [heldSt, setHeldSt] = useState(() => ({ key: heldKey, list: readHeld(heldKey, tenant.id) }))
   const [saleNote, setSaleNote] = useState('')
   const [noteSale, setNoteSale] = useState(false)
   const [cartDisc, setCartDisc] = useState(false)
@@ -62,7 +129,7 @@ export default function Pos() {
   const [printing, setPrinting] = useState<ReceiptData | null>(null)
   const [preApproval, setPreApproval] = useState<null | ((pin: string) => void)>(null)
   const [busy, setBusy] = useState(false)
-  const [orderType, setOrderType] = useState<'takeaway' | 'dine_in' | 'delivery'>('takeaway')
+  const [orderType, setOrderType] = useState<OrderType>('takeaway')
   const [table, setTable] = useState('')
   const [noteFor, setNoteFor] = useState<number | null>(null)
   const [variantOf, setVariantOf] = useState<Item | null>(null)
@@ -70,10 +137,17 @@ export default function Pos() {
   const [weighFor, setWeighFor] = useState<Item | null>(null)
   const [coupon, setCoupon] = useState<string | null>(null)
   const [ctx, setCtx] = useState<CheckoutContext | null>(null)
+  // the table order as it was last saved; Close asks only when the lines differ from it
+  const [savedSig, setSavedSig] = useState(() => sigOf([]))
   const [pkgs, setPkgs] = useState<CustomerPackage[]>([])
   const [points, setPoints] = useState<number | null>(null)
   const [splitKeys, setSplitKeys] = useState<string[] | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
+  const [warn, setWarn] = useState<string | null>(null)
+  const [planErr, setPlanErr] = useState<string | null>(null)
+  // payments keyed in the pay dialog for a sale that did not go through
+  const [kept, setKept] = useState<null | { tenders: TenderEntry[]; change: number; due: number; customerId: string | null }>(null)
+  const [copied, setCopied] = useState<string | null>(null)
   const [giftFor, setGiftFor] = useState<Item | null>(null)
   const [serialFor, setSerialFor] = useState<Item | null>(null)
   const [priceList, setPriceList] = useState<{ pct: number; prices: Record<string, number> } | null>(null)
@@ -84,47 +158,72 @@ export default function Pos() {
   const [delivery, setDelivery] = useState<DeliveryInfo | null>(null)
   const [incoming, setIncoming] = useState<OnlineOrder[]>([])
   const approval = useApproval()
+  const confirm = useConfirm()
   const search = useRef<HTMLInputElement>(null)
+  const catTenant = useRef(tenant.id)
+  // a code scanned while the catalogue is still arriving is looked up again once it has
+  const pendingScan = useRef<string | null>(null)
+  const onKey = useRef<(e: KeyboardEvent) => void>(() => undefined)
+
+  // another branch (or business) has its own parked sales
+  if (heldSt.key !== heldKey) setHeldSt({ key: heldKey, list: readHeld(heldKey, tenant.id) })
+  const held = heldSt.key === heldKey ? heldSt.list : []
+  const saveHeld = (list: Held[]) => { ls.set(heldKey, list); setHeldSt({ key: heldKey, list }) }
 
   // ---- catalog: cached copy first, then refresh when online
+  const wantsDelivery = s.has('delivery'), wantsMods = s.has('modifiers'), wantsPromos = s.has('promotions')
+  const branchId = s.branch?.id
   useEffect(() => {
-    let live = true
-    void loadCatalog(tenant.id).then((c) => { if (live && c) setCatalog(c) })
-    if (online) {
-      const none = Promise.resolve({ data: [] as never[], error: null })
-      void Promise.all([
-        supabase.from('items').select('*').eq('tenant_id', tenant.id).eq('is_active', true).neq('item_type', 'ingredient').order('name').limit(5000),
-        supabase.from('categories').select('*').eq('tenant_id', tenant.id).order('sort'),
-        supabase.from('customers').select('*').eq('tenant_id', tenant.id).order('name').limit(2000),
-        s.branch ? supabase.from('kitchen_stations').select('id, name, is_default, sort').eq('branch_id', s.branch.id).eq('is_active', true) : none,
-        s.branch && s.has('delivery') ? supabase.from('delivery_channels').select('id, display_name, platform').eq('branch_id', s.branch.id).eq('is_active', true) : none,
-        s.has('modifiers') ? supabase.from('modifier_groups').select('*').eq('tenant_id', tenant.id).order('sort') : none,
-        s.has('modifiers') ? supabase.from('modifier_options').select('*').eq('tenant_id', tenant.id).eq('is_active', true).order('sort') : none,
-        s.has('modifiers') ? supabase.from('item_modifier_groups').select('item_id, group_id, sort').eq('tenant_id', tenant.id) : none,
-        s.has('promotions') ? supabase.from('promotions').select('*').eq('tenant_id', tenant.id).eq('is_active', true) : none,
-        supabase.from('memberships').select('user_id, display_name, bookable, color, is_driver').eq('tenant_id', tenant.id).eq('is_active', true).order('display_name'),
-      ]).then(([i, c, cu, ks, dc, mg, mo, ig, pr, sf]) => {
-        if (i.error || !live) return
-        const next = {
-          items: (i.data ?? []) as Item[], categories: c.data ?? [], customers: (cu.data ?? []) as Customer[], stations: (ks.data ?? []).length,
-          stationList: (ks.data ?? []) as Catalog['stationList'], channels: (dc.data ?? []) as Catalog['channels'],
-          modGroups: (mg.data ?? []) as Catalog['modGroups'], modOptions: (mo.data ?? []) as Catalog['modOptions'], itemGroups: (ig.data ?? []) as Catalog['itemGroups'],
-          promos: (pr.data ?? []) as Catalog['promos'], staff: (sf.data ?? []) as Catalog['staff'],
-        }
-        setCatalog({ ...next, savedAt: new Date().toISOString() })
-        void saveCatalog(tenant.id, next)
-      })
-    }
+    let live = true, fresh = false
+    const tid = tenant.id
+    if (catTenant.current !== tid) { catTenant.current = tid; setCatalog(null) }
+    setCacheChecked(false)
+    loadCatalog(tid).then((c) => { if (live && c && !fresh) setCatalog(c) }, () => undefined).then(() => { if (live) setCacheChecked(true) })
+    if (!online) { setLoadState('idle'); return () => { live = false } }
+    setLoadState('loading'); setLoadErr(null)
+    const none = Promise.resolve([] as never[])
+    void (async () => {
+      try {
+        // big lists come in pages of 1000 (the server caps one answer), each with a fixed order so no row is skipped or repeated
+        const [items, categories, customers, stationList, channels, modGroups, modOptions, itemGroups, promos, staff] = await Promise.all([
+          allRows<Item>((a, b) => supabase.from('items').select('*', { count: 'exact' }).eq('tenant_id', tid).eq('is_active', true).neq('item_type', 'ingredient').order('name').order('id').range(a, b)),
+          rowsOf<Catalog['categories'][number]>(supabase.from('categories').select('*').eq('tenant_id', tid).order('sort')),
+          allRows<Customer>((a, b) => supabase.from('customers').select('*', { count: 'exact' }).eq('tenant_id', tid).order('name').order('id').range(a, b)),
+          branchId ? rowsOf<NonNullable<Catalog['stationList']>[number]>(supabase.from('kitchen_stations').select('id, name, is_default, sort').eq('branch_id', branchId).eq('is_active', true)) : none,
+          branchId && wantsDelivery ? rowsOf<NonNullable<Catalog['channels']>[number]>(supabase.from('delivery_channels').select('id, display_name, platform').eq('branch_id', branchId).eq('is_active', true)) : none,
+          wantsMods ? rowsOf<NonNullable<Catalog['modGroups']>[number]>(supabase.from('modifier_groups').select('*').eq('tenant_id', tid).order('sort')) : none,
+          wantsMods ? allRows<ModifierOption>((a, b) => supabase.from('modifier_options').select('*', { count: 'exact' }).eq('tenant_id', tid).eq('is_active', true).order('sort').order('id').range(a, b)) : none,
+          wantsMods ? allRows<NonNullable<Catalog['itemGroups']>[number]>((a, b) => supabase.from('item_modifier_groups').select('item_id, group_id, sort', { count: 'exact' }).eq('tenant_id', tid).order('item_id').order('group_id').range(a, b)) : none,
+          wantsPromos ? rowsOf<NonNullable<Catalog['promos']>[number]>(supabase.from('promotions').select('*').eq('tenant_id', tid).eq('is_active', true)) : none,
+          rowsOf<NonNullable<Catalog['staff']>[number]>(supabase.from('memberships').select('user_id, display_name, bookable, color, is_driver').eq('tenant_id', tid).eq('is_active', true).order('display_name')),
+        ])
+        if (!live) return
+        const next = { items, categories, customers, stations: stationList.length, stationList, channels, modGroups, modOptions, itemGroups, promos, staff }
+        fresh = true
+        setCatalog({ ...next, savedAt: new Date().toISOString() }); setLoadState('ready')
+        saveCatalog(tid, next).catch(() => { if (live) setWarn(t('This device could not keep a copy of the products for selling offline.')) })
+      } catch (e) {
+        // the copy saved on this device stays as it is: a half-read catalogue must never replace it
+        if (live) { setLoadErr(friendly((e as Error).message ?? '')); setLoadState('failed') }
+      }
+    })()
     return () => { live = false }
-  }, [tenant.id, online, s.branch, s])
+  }, [tenant.id, online, branchId, wantsDelivery, wantsMods, wantsPromos, reloadKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** a record added from the till goes into the catalogue on screen and into the copy kept for offline */
+  const patchCatalog = (fn: (c: Catalog) => Catalog) => {
+    if (!catalog) return
+    const next = fn(catalog)
+    setCatalog(next)
+    saveCatalog(tenant.id, next).catch(() => undefined)
+  }
 
   // ---- checkout handed over from the calendar, a job card or a table
   useEffect(() => {
-    const c = (loc.state as { checkout?: CheckoutContext } | null)?.checkout
+    const c = (loc_.state as { checkout?: CheckoutContext } | null)?.checkout
     if (!c) return
     setCtx(c); setLines(c.lines); setCustomer(c.customer); setSel(0)
-    nav(loc.pathname, { replace: true, state: null })
-  }, [loc.state, loc.pathname, nav])
+    nav(loc_.pathname, { replace: true, state: null })
+  }, [loc_.state, loc_.pathname, nav])
 
   // ---- the customer's price list (wholesale, VIP…): re-price lines that were not changed by hand
   useEffect(() => {
@@ -145,17 +244,25 @@ export default function Pos() {
     if (!listId || !online) { apply(null); return () => { live = false } }
     void Promise.all([supabase.from('price_lists').select('discount_pct, is_active').eq('id', listId).maybeSingle(),
                       supabase.from('price_list_items').select('item_id, price').eq('list_id', listId)])
-      .then(([pl, pi]) => apply(pl.data?.is_active ? { pct: Number(pl.data.discount_pct), prices: Object.fromEntries(((pi.data ?? []) as { item_id: string; price: number }[]).map((x) => [x.item_id, Number(x.price)])) } : null))
+      .then(([pl, pi]) => {
+        // a price list that could not be read must not pass silently as "no price list"
+        if ((pl.error || pi.error) && live) setWarn(t('This customer’s price list could not be loaded. The usual prices are used.'))
+        apply(!pl.error && !pi.error && pl.data?.is_active ? { pct: Number(pl.data.discount_pct), prices: Object.fromEntries(((pi.data ?? []) as { item_id: string; price: number }[]).map((x) => [x.item_id, Number(x.price)])) } : null)
+      })
     return () => { live = false }
   }, [customer?.price_list_id, online]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- delivery zones (own delivery)
+  const ownDelivery = s.has('own_delivery')
   useEffect(() => {
-    if (!s.has('own_delivery') || !online) return
+    if (!ownDelivery || !online) return
     void supabase.from('delivery_zones').select('id, name, name_ar, fee, min_order, eta_min, branch_id').eq('tenant_id', tenant.id).eq('is_active', true).order('name')
-      .then(({ data }) => setZones(((data ?? []) as (DeliveryZone & { branch_id: string | null })[]).filter((z) => !z.branch_id || z.branch_id === s.branch?.id)))
-  }, [tenant.id, online, s])
-  /** own delivery chosen or changed: the zone's fee is a line on the bill (VAT as any other line) */
+      .then(({ data, error }) => {
+        if (error) { setWarn(t('The delivery zones could not be loaded.')); return }
+        setZones(((data ?? []) as (DeliveryZone & { branch_id: string | null })[]).filter((z) => !z.branch_id || z.branch_id === branchId))
+      })
+  }, [tenant.id, online, ownDelivery, branchId]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** own delivery chosen or changed: the zone's fee is a line on the bill (taxed as any other line) */
   const applyDelivery = (d2: DeliveryInfo | null) => {
     setDelivery(d2)
     setLines((cur) => {
@@ -164,47 +271,41 @@ export default function Pos() {
     })
   }
   // ---- the customer's loyalty tier and punch cards
+  const extrasFailed = () => setWarn(t('This customer’s points, cards or packages could not be loaded.'))
   useEffect(() => {
     setTier(null); setPunches([])
     if (!customer || !online) return
-    void rpc<{ id: string | null; name: string; name_ar: string | null; earn_multiplier: number }[]>('customer_tier', { p_customer: customer.id }).then((r) => setTier(r[0]?.id ? r[0] : null)).catch(() => setTier(null))
-    void rpc<typeof punches>('customer_punches', { p_customer: customer.id }).then(setPunches).catch(() => setPunches([]))
+    void rpc<{ id: string | null; name: string; name_ar: string | null; earn_multiplier: number }[]>('customer_tier', { p_customer: customer.id }).then((r) => setTier(r[0]?.id ? r[0] : null)).catch(() => { setTier(null); extrasFailed() })
+    void rpc<typeof punches>('customer_punches', { p_customer: customer.id }).then(setPunches).catch(() => { setPunches([]); extrasFailed() })
   }, [customer, online]) // eslint-disable-line react-hooks/exhaustive-deps
   const redeemPunch = (p: (typeof punches)[number]) => {
     const it = items.find((i) => i.id === p.reward_item_id)
-    if (!it) return
+    if (!it) { setWarn(t('The reward of this card is not on sale any more.')); return }
     setLines((cur) => [...cur, { key: uuid(), item_id: it.id, name: it.name, name_ar: it.name_ar, qty: 1, unit_price: it.price, list_price: it.price, discount: 0, tax_rate: it.tax_rate ?? tenant.vat_rate, punch_program_id: p.program_id }])
   }
 
   // ---- the customer's packages and points
+  const wantsPackages = s.has('memberships'), wantsLoyalty = s.has('loyalty')
   useEffect(() => {
     setPkgs([]); setPoints(null)
     if (!customer || !online) return
-    if (s.has('memberships')) void supabase.from('customer_packages').select('*').eq('customer_id', customer.id).eq('status', 'active').then(({ data }) => setPkgs((data ?? []) as CustomerPackage[]))
-    if (s.has('loyalty')) void rpc<number>('customer_points', { p_customer: customer.id }).then(setPoints).catch(() => setPoints(null))
-  }, [customer, online, s])
+    if (wantsPackages) void supabase.from('customer_packages').select('*').eq('customer_id', customer.id).eq('status', 'active').then(({ data, error }) => { if (error) extrasFailed(); else setPkgs((data ?? []) as CustomerPackage[]) })
+    if (wantsLoyalty) void rpc<number>('customer_points', { p_customer: customer.id }).then(setPoints).catch(() => { setPoints(null); extrasFailed() })
+  }, [customer, online, wantsPackages, wantsLoyalty]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // QR / kiosk orders waiting for staff
+  const wantsQr = s.has('qr_ordering')
   const loadIncoming = useCallback(async () => {
-    if (!s.has('qr_ordering') || !s.branch || !online) return
-    const { data } = await supabase.from('online_orders').select('*').eq('branch_id', s.branch.id).in('status', ['pending', 'accepted']).is('sale_id', null).order('created_at')
+    if (!wantsQr || !branchId || !online) return
+    const { data, error } = await supabase.from('online_orders').select('*').eq('branch_id', branchId).in('status', ['pending', 'accepted']).is('sale_id', null).order('created_at')
+    if (error) return   // asked again every ten seconds; the last good list stays on screen
     setIncoming(((data ?? []) as OnlineOrder[]).filter((o) => o.status === 'pending' || o.source === 'kiosk'))
-  }, [s, online])
+  }, [wantsQr, branchId, online])
   useEffect(() => { void loadIncoming(); const id = window.setInterval(() => void loadIncoming(), 10_000); return () => clearInterval(id) }, [loadIncoming])
-  function payKiosk(o: OnlineOrder) {
-    const cl: CartLine[] = o.lines.map((l) => {
-      const it = items.find((x) => x.id === l.item_id)
-      const mods = (catalog?.modOptions ?? []).filter((m) => (l.modifiers ?? []).includes(m.id))
-      return { key: l.key, item_id: l.item_id, name: it?.name ?? l.name, name_ar: it?.name_ar ?? null, qty: Number(l.qty), unit_price: Number(l.unit_price), list_price: Number(l.unit_price),
-               discount: 0, tax_rate: it?.tax_rate ?? tenant.vat_rate, note: l.note ?? undefined, modifiers: mods.map((m) => ({ id: m.id, name: m.name, name_ar: m.name_ar, price: m.price })) }
-    })
-    setDialog(null); setCtx({ lines: cl, customer: null, online_order_id: o.id, label: `${t('Kiosk')} #${o.number}` }); setLines(cl); setSel(0)
-  }
 
   useEffect(() => ls.set('zt.posmode', mode), [mode])
-  useEffect(() => ls.set('zt.held', held), [held])
 
-  const items = catalog?.items ?? []
+  const items = useMemo(() => catalog?.items ?? [], [catalog])
   const filtered = useMemo(() => {
     const n = norm(q)
     // variants appear through their template, unless searched for
@@ -213,7 +314,7 @@ export default function Pos() {
   }, [items, q, cat])
 
   // promotions are recalculated on every change; the server applies the same rules and caps the claim
-  const priced = useMemo(() => s.has('promotions') ? applyPromotions(lines, catalog?.promos ?? [], items, coupon) : lines, [lines, catalog?.promos, items, coupon, s])
+  const priced = useMemo(() => wantsPromos ? applyPromotions(lines, catalog?.promos ?? [], items, coupon) : lines, [lines, catalog?.promos, items, coupon, wantsPromos])
   const payLines = useMemo(() => (splitKeys ? priced.filter((l) => splitKeys.includes(l.key)) : priced), [priced, splitKeys])
   const totals = useMemo(() => calcCart(payLines, tenant.prices_include_tax), [payLines, tenant.prices_include_tax])
   const deposit = ctx?.deposit ? Math.min(ctx.deposit, totals.total - totals.packages) : 0
@@ -250,45 +351,131 @@ export default function Pos() {
     if (i.item_type === 'gift_card') return setGiftFor(i)
     if ((i as Item & { track_serial?: boolean }).track_serial) return setSerialFor(i)
     if (i.is_template) return setVariantOf(i)
-    if (s.has('modifiers') && groupsOf(i.id).length) return setModFor(i)
+    if (wantsMods && groupsOf(i.id).length) return setModFor(i)
     if (i.sold_by_weight && qty == null) return setWeighFor(i)
     addLine(i, qty ?? 1)
-  }, [groupsOf, addLine, s])
+  }, [groupsOf, addLine, wantsMods])
 
+  /** nothing has this code: say so where the cashier will notice (bar, tone, red box) and empty the box for the next scan */
+  function notFound(text: string) {
+    setMiss(text); setQ(''); setMsg(null); lowTone()
+    search.current?.focus()
+  }
   // "3*" then scan/enter = quantity 3; scale labels carry the PLU and the weight or price
-  function submitSearch() {
-    const raw = q.trim()
+  function scan(raw: string) {
+    if (!raw) return
     const pre = st.scale_prefix ?? '20', len = st.scale_plu_len ?? 5
     if (s.has('weighed') && /^\d{13}$/.test(raw) && raw.startsWith(pre)) {
       const plu = raw.slice(pre.length, pre.length + len), val = Number(raw.slice(pre.length + len, 12))
       const it = items.find((x) => x.plu && Number(x.plu) === Number(plu))
       if (it) {
         const qty = st.scale_mode === 'price' ? Math.round((val / Math.max(it.price, 1)) * 1000) / 1000 : val / 1000
-        addLine(it, qty); setQ(''); return
+        addLine(it, qty); setQ(''); setMiss(null); return
       }
     }
-    const m = raw.match(/^(\d+(?:\.\d+)?)\*(.*)$/)
-    const qty = m ? parseFloat(m[1]) : undefined
+    const m = raw.match(/^(\d+(?:[.,]\d+)?)\*(.*)$/)
+    const typedQty = m ? parseQty(m[1]) : NaN
+    const qty = typedQty > 0 ? typedQty : undefined
     const code = m ? m[2].trim() : raw
+    if (m && !code) return   // "3*" alone: the code is still to come
     const exact = items.find((i) => i.barcode === code || (i.sku && i.sku.toLowerCase() === code.toLowerCase()))
-    const pick = exact ?? (filtered.length === 1 ? filtered[0] : null)
-    if (pick) { add(pick, qty); setQ('') }
+    const n = norm(code)
+    // one product left by the search is what Enter adds; with a quantity prefix the search runs on the code part
+    const byName = m ? items.filter((i) => (!cat || i.category_id === cat) && (norm(i.name).includes(n) || norm(i.name_ar ?? '').includes(n))) : filtered
+    const pick = exact ?? (byName.length === 1 ? byName[0] : null)
+    if (pick) { add(pick, qty); setQ(''); setMiss(null); return }
+    if (byName.length > 1) return   // several products match: the cashier picks one from the list
+    // the catalogue is still arriving: wait for it rather than call a product unknown
+    if (loadState === 'loading') { pendingScan.current = raw; setQ(''); setMsg(t('Still loading the products. {code} is looked up as soon as they arrive.', { code })); return }
+    notFound(code)
+  }
+  useEffect(() => {
+    if (loadState === 'loading' || !pendingScan.current) return
+    const raw = pendingScan.current
+    pendingScan.current = null
+    setMsg(null); scan(raw)
+  }, [loadState, catalog]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** an item added from the till: into the catalogue and straight onto the ticket */
+  function itemAdded(row: Item) {
+    patchCatalog((c) => ({ ...c, items: [...c.items.filter((x) => x.id !== row.id), row].sort((a, b) => a.name.localeCompare(b.name)) }))
+    setMiss(null); setQ('')
+    addLine(row, 1)
   }
 
   // a line with a serial number is one unit; scan another serial for a second one
   const setQty = (idx: number, qty: number) => setLines((cur) => qty <= 0 ? cur.filter((_, i) => i !== idx) : cur.map((l, i) => (i === idx ? { ...l, qty: l.serials?.length ? 1 : qty } : l)))
-  const park = () => { if (!lines.length) return; setHeld((h) => [...h, { id: uuid(), at: new Date().toISOString(), lines, customer, note: saleNote || undefined }]); clear() }
-  const recall = (h: Held) => {
-    // the sale on screen is parked first so nothing is lost
-    setHeld((cur) => [...cur.filter((x) => x.id !== h.id), ...(lines.length ? [{ id: uuid(), at: new Date().toISOString(), lines, customer, note: saleNote || undefined }] : [])])
-    setLines(h.lines); setCustomer(h.customer); setSaleNote(h.note ?? ''); setSel(0)
-  }
-  const clear = () => { setLines([]); setCustomer(null); setSaleNote(''); setSel(0); setTable(''); setCtx(null); setCoupon(null); setSplitKeys(null); setMsg(null); setDelivery(null) }
+  // the selection never points past the last line (after a line is removed)
+  useEffect(() => { if (sel > 0 && sel >= lines.length) setSel(Math.max(lines.length - 1, 0)) }, [sel, lines.length])
+
   const hasKitchen = s.has('kitchen') && (catalog?.stations ?? 0) > 0
   const hub = useHub()
   const showImages = Boolean(st.pos_show_images)
-  const isTable = Boolean(ctx?.open_order_id || ctx?.table || (ctx?.label && !ctx.appointment_id && !ctx.work_order_id && !ctx.online_order_id))
+  // a table or a tab; an exchange, a quotation, a booking or a job card are counter sales that carry a context
+  const isTable = Boolean(ctx?.open_order_id || ctx?.table || (ctx?.label && !ctx.appointment_id && !ctx.work_order_id && !ctx.online_order_id && !ctx.exchange && !ctx.sales_doc_id))
   const usesStaff = s.has('commissions') || s.has('appointments')
+  const tableDirty = isTable && sigOf(lines) !== savedSig
+  const canPark = !isTable && (lines.length > 0 || Boolean(ctx?.exchange))
+  const canAddItem = online && s.can('catalog.manage')
+
+  /** back to an empty till, without asking (after a sale, a park, or once the cashier has confirmed) */
+  const reset = () => {
+    setLines([]); setCustomer(null); setSaleNote(''); setSel(0); setTable(''); setCtx(null); setCoupon(null); setSplitKeys(null); setMsg(null); setDelivery(null)
+    setKept(null); setPlanErr(null); setSavedSig(sigOf([])); approval.setError(null)
+  }
+  const snapshot = (): Held => ({ id: uuid(), at: new Date().toISOString(), lines, customer, note: saleNote || undefined, ctx, delivery, coupon, orderType, table })
+  const park = () => { if (!canPark) return; saveHeld([...held, snapshot()]); reset() }
+  /** leaving a table: its unsaved changes are lost, so ask first; an unchanged table closes at once */
+  const leaveTable = async () => !tableDirty || await confirm({ title: t('Close this order without saving?'), body: t('What was added or changed since the last save will be lost.'), confirmLabel: t('Close without saving'), danger: true })
+  /** Clear / Close: asks before anything on the ticket is thrown away */
+  async function askClear() {
+    if (isTable) { if (!(await leaveTable())) return }
+    else if (lines.length || ctx?.exchange) {
+      const body = ctx?.exchange
+        ? t('The exchange is dropped: nothing is returned on invoice {n} and the items on this ticket are removed.', { n: ctx.exchange.number })
+        : t('Everything on the ticket is removed. Lines: {n}. Total: {total}.', { n: lines.length, total: fmt(totals.total, tenant, lang) })
+      if (!(await confirm({ title: t('Clear this sale?'), body, confirmLabel: t('Start over'), danger: true }))) return
+    }
+    reset()
+  }
+  /** before another order takes the screen: a counter sale is parked so nothing is lost; a changed table asks */
+  async function makeRoom(): Promise<Held[] | null> {
+    if (isTable) return (await leaveTable()) ? held : null
+    return canPark ? [...held, snapshot()] : held
+  }
+  async function recall(h: Held) {
+    const list = await makeRoom()
+    if (!list) return
+    saveHeld(list.filter((x) => x.id !== h.id))
+    reset()
+    setLines(h.lines); setCustomer(h.customer); setSaleNote(h.note ?? ''); setCtx(h.ctx ?? null); setDelivery(h.delivery ?? null); setCoupon(h.coupon ?? null)
+    setOrderType(h.orderType ?? 'takeaway'); setTable(h.table ?? '')
+  }
+  async function dropHeld(h: Held) {
+    const total = fmt(calcCart(h.lines, tenant.prices_include_tax).total, tenant, lang)
+    const body = h.ctx?.exchange
+      ? t('Lines: {n}. Total: {total}. The exchange on invoice {inv} is dropped with it.', { n: h.lines.length, total, inv: h.ctx.exchange.number })
+      : t('Lines: {n}. Total: {total}. It cannot be brought back.', { n: h.lines.length, total })
+    if (!(await confirm({ title: t('Delete this parked sale?'), body, confirmLabel: t('Delete'), danger: true }))) return
+    saveHeld(held.filter((x) => x.id !== h.id))
+  }
+  async function payKiosk(o: OnlineOrder) {
+    setDialog(null)
+    const list = await makeRoom()
+    if (!list) return
+    const parked = list.length > held.length
+    if (parked) saveHeld(list)
+    const cl: CartLine[] = o.lines.map((l) => {
+      const it = items.find((x) => x.id === l.item_id)
+      const mods = (catalog?.modOptions ?? []).filter((m) => (l.modifiers ?? []).includes(m.id))
+      return { key: l.key, item_id: l.item_id, name: it?.name ?? l.name, name_ar: it?.name_ar ?? null, qty: Number(l.qty), unit_price: Number(l.unit_price), list_price: Number(l.unit_price),
+               discount: 0, tax_rate: it?.tax_rate ?? tenant.vat_rate, note: l.note ?? undefined, modifiers: mods.map((m) => ({ id: m.id, name: m.name, name_ar: m.name_ar, price: m.price })) }
+    })
+    // what was parked took its customer, note and delivery with it
+    if (parked || isTable) reset()
+    setKept(null); setSplitKeys(null)
+    setCtx({ lines: cl, customer: null, online_order_id: o.id, label: `${t('Kiosk')} #${o.number}` }); setLines(cl); setSel(0)
+    if (parked) setMsg(t('The sale that was on screen is parked.'))
+  }
 
   // ---- customer display (a second window or screen on this device)
   useEffect(() => {
@@ -300,32 +487,42 @@ export default function Pos() {
     ch.close()
   })
 
-  // ---- keyboard mode shortcuts
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => {
-      if (dialog || done || approval.dialog || preApproval || noteFor !== null || variantOf || modFor || weighFor || giftFor) return
-      const map: Record<string, () => void> = {
-        F2: () => search.current?.focus(),
-        F3: () => setDialog('customer'),
-        F4: () => lines.length && setDialog('qty'),
-        F6: () => lines.length && setDialog('discount'),
-        F7: () => lines.length && setNoteFor(sel),
-        F8: () => lines.length && setDialog('pay'),
-        F9: () => (lines.length && !isTable ? park() : setDialog('held')),
-        F10: () => lines.length && setCartDisc(true),
-        ArrowDown: () => setSel((x) => Math.min(x + 1, lines.length - 1)),
-        ArrowUp: () => setSel((x) => Math.max(x - 1, 0)),
-        Delete: () => lines.length && setQty(sel, 0),
-      }
-      const fn = map[e.key]
-      if (fn) { e.preventDefault(); fn() }
-      else if ((e.key === '+' || e.key === '-') && document.activeElement !== search.current && lines[sel]) {
-        e.preventDefault(); setQty(sel, lines[sel].qty + (e.key === '+' ? 1 : -1))
-      }
+  // ---- keyboard shortcuts. The handler is replaced on every render so it always sees the ticket as it is now.
+  onKey.current = (e: KeyboardEvent) => {
+    // a dialog on top owns the keyboard: no shortcut reaches the ticket behind it
+    if (!shiftId || !s.branch || modalOpen() || printing) return
+    const el = document.activeElement as HTMLElement | null
+    const typing = Boolean(el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable))
+    const inSearch = el === search.current
+    const map: Record<string, () => void> = {
+      F2: () => search.current?.focus(),
+      F3: () => setDialog('customer'),
+      F4: () => lines.length && setDialog('qty'),
+      F6: () => lines.length && setDialog('discount'),
+      F7: () => lines.length && setNoteFor(sel),
+      F8: () => { if (!payLines.length || busy) return; if (due <= 0) void finish([], 0); else setDialog('pay') },
+      F9: () => (canPark ? park() : setDialog('held')),
+      F10: () => lines.length && setCartDisc(true),
     }
+    const fn = map[e.key]
+    if (fn) { e.preventDefault(); fn(); return }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      // in a field other than the search box the arrows belong to the field
+      if (typing && !inSearch) return
+      e.preventDefault(); setSel((x) => (e.key === 'ArrowDown' ? Math.min(x + 1, Math.max(lines.length - 1, 0)) : Math.max(x - 1, 0)))
+    } else if (e.key === 'Delete') {
+      // while typing, Delete edits the text; in the empty search box it removes the selected line
+      if (typing && !(inSearch && q === '')) return
+      if (lines[sel]) { e.preventDefault(); setQty(sel, 0) }
+    } else if ((e.key === '+' || e.key === '-') && !typing && lines[sel]) {
+      e.preventDefault(); setQty(sel, lines[sel].qty + (e.key === '+' ? 1 : -1))
+    }
+  }
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => onKey.current(e)
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
-  }, [dialog, done, lines, sel, approval.dialog, preApproval, noteFor, variantOf, modFor, weighFor, giftFor])
+  }, [])
 
   // ---- package sessions on a service line
   const pkgFor = (l: CartLine) => pkgs.find((p) => p.kind === 'sessions' && (p.sessions_total ?? 0) - p.sessions_used >= l.qty && (!p.covers || (l.item_id && p.covers.includes(l.item_id))))
@@ -333,26 +530,44 @@ export default function Pos() {
     const l = lines[idx]
     if (l.customer_package_id) return setLines(lines.map((x, i) => (i === idx ? { ...x, customer_package_id: null, package_value: null } : x)))
     const p = pkgFor(l); if (!p) return
-    const value = await rpc<number>('package_session_value', { p_id: p.id, p_sessions: Math.round(l.qty) })
-    setLines(lines.map((x, i) => (i === idx ? { ...x, qty: Math.round(x.qty), customer_package_id: p.id, package_value: Math.min(value, Math.round(x.qty * x.unit_price)) } : x)))
+    try {
+      const value = await rpc<number>('package_session_value', { p_id: p.id, p_sessions: Math.round(l.qty) })
+      setLines((cur) => cur.map((x) => (x.key === l.key ? { ...x, qty: Math.round(x.qty), customer_package_id: p.id, package_value: Math.min(value, Math.round(x.qty * x.unit_price)) } : x)))
+    } catch (e) { approval.setError(t(posError(e))) }
+  }
+
+  /** a refusal because of the package: said in plain words, with the way out for the owner. true = handled here */
+  const planRefusal = (e: unknown) => {
+    const m = (e as { message?: string })?.message ?? ''
+    if (!PLAN_REFUSAL.test(m)) return false
+    setPlanErr(friendly(m)); return true
   }
 
   // ---- table orders: save / send to the kitchen
   async function saveTable(fire: boolean) {
     if (!ctx) return
-    setBusy(true); setMsg(null)
+    setBusy(true); setMsg(null); setPlanErr(null)
     try {
-      const o = await approval.run((pin) => rpc<OpenOrder>('save_open_order', { p: {
-        id: ctx.open_order_id ?? null, branch_id: s.branch!.id, table_id: ctx.table?.id ?? null, label: ctx.label ?? null, customer_id: customer?.id ?? null, fire, approver_pin: pin ?? null,
-        lines: lines.map((l) => ({ key: l.key, item_id: l.item_id, qty: l.qty, note: l.note ?? null, modifiers: (l.modifiers ?? []).map((m) => m.id), staff_id: l.staff_id ?? null })) } }))
+      const sent = lines
+      const o = await approval.run(async (pin) => {
+        try {
+          return await rpc<OpenOrder>('save_open_order', { p: {
+            id: ctx.open_order_id ?? null, branch_id: s.branch!.id, table_id: ctx.table?.id ?? null, label: ctx.label ?? null, customer_id: customer?.id ?? null, fire, approver_pin: pin ?? null,
+            lines: sent.map((l) => ({ key: l.key, item_id: l.item_id, qty: l.qty, note: l.note ?? null, modifiers: (l.modifiers ?? []).map((m) => m.id), staff_id: l.staff_id ?? null })) } })
+        } catch (e) { if (planRefusal(e)) return null; throw e }
+      })
       if (o) {
-        if (fire) { clear(); setMsg(t('Sent to the kitchen')) }
-        else { setCtx({ ...ctx, open_order_id: o.id }); setLines(lines.map((l) => ({ ...l, fired: o.lines.find((x) => x.key === l.key)?.fired ?? l.fired }))); setMsg(t('Saved')) }
+        if (fire) { reset(); setMsg(t('Sent to the kitchen')) }
+        else { setCtx({ ...ctx, open_order_id: o.id }); setLines(sent.map((l) => ({ ...l, fired: o.lines.find((x) => x.key === l.key)?.fired ?? l.fired }))); setSavedSig(sigOf(sent)); setMsg(t('Saved')) }
       }
     } finally { setBusy(false) }
   }
-  function openTable(o: OpenOrder | null, tb: DiningTable | null, label?: string) {
+  async function openTable(o: OpenOrder | null, tb: DiningTable | null, label?: string) {
     setDialog(null)
+    const list = await makeRoom()
+    if (!list) return
+    const parked = list.length > held.length
+    if (parked) saveHeld(list)
     const cl: CartLine[] = (o?.lines ?? []).map((l) => {
       const it = items.find((x) => x.id === l.item_id)
       const mods = (catalog?.modOptions ?? []).filter((m) => (l.modifiers as unknown as string[] ?? []).includes(m.id))
@@ -360,8 +575,11 @@ export default function Pos() {
                discount: 0, tax_rate: it?.tax_rate ?? tenant.vat_rate, note: l.note ?? undefined, fired: Boolean(l.fired),
                modifiers: mods.map((m) => ({ id: m.id, name: m.name, name_ar: m.name_ar, price: m.price })), staff_id: (l.staff_id as string | null) ?? null }
     })
+    // what was parked took its customer, note and delivery with it; another table's leftovers do not carry over either
+    if (parked || isTable) reset()
     setCtx({ lines: cl, customer: null, open_order_id: o?.id, table: tb, label: o?.label ?? tb?.name ?? label })
-    setLines(cl); setSel(0); setOrderType('dine_in'); setTable(tb?.name ?? '')
+    setLines(cl); setSel(0); setOrderType('dine_in'); setTable(tb?.name ?? ''); setSavedSig(sigOf(cl)); setSplitKeys(null)
+    if (parked) setMsg(t('The sale that was on screen is parked.'))
   }
 
   // ---- completing the sale
@@ -414,12 +632,14 @@ export default function Pos() {
     hubSend({ type: 'ticket.new', tickets })
   }
 
-  async function finish(tenders: TenderEntry[], change: number, pin?: string) {
-    setDialog(null); setCashBack(0)
+  /** viaDialog: the payments were keyed in the pay dialog; they are kept until the sale goes through */
+  async function finish(tenders: TenderEntry[], change: number, pin?: string, viaDialog = false) {
+    setDialog(null); setPickOver(false); setCashBack(0); setPlanErr(null)
+    setKept(viaDialog && tenders.length ? { tenders, change, due, customerId: customer?.id ?? null } : null)
     // discount above my own limit: ask for a PIN before sending (works offline too; the server re-checks it)
     const lim = s.limit('sale.discount')
     if (!pin && totals.discount > 0 && s.role !== 'owner' && (!s.can('sale.discount') || (lim !== null && totals.discountPct > lim))) {
-      setPreApproval(() => (p: string) => { setPreApproval(null); void finish(tenders, change, p) })
+      setPreApproval(() => (p: string) => { setPreApproval(null); void finish(tenders, change, p, viaDialog) })
       return
     }
     setBusy(true)
@@ -428,7 +648,8 @@ export default function Pos() {
     const offlineSale = async () => {
       if (tenders.some((x) => x.tender === 'payment_link')) { approval.setError(t('Payment links need internet.')); return }
       if (needsServer) { approval.setError(t('This checkout needs internet (package, deposit, points or table).')); return }
-      await enqueueSale(payload)
+      // if the device cannot store it, the sale did not happen: say so before the goods leave
+      try { await enqueueSale(payload) } catch { approval.setError(t('This sale could not be saved on this device. Nothing was recorded: try again before handing over the goods.')); return }
       const ref = `OFF-${String(payload.client_id).slice(0, 8).toUpperCase()}`
       sendToHub(String(payload.client_id), ref)
       setDone({ receipt: receiptFromCart(tenders, change, ref, true), links: [] })
@@ -450,8 +671,12 @@ export default function Pos() {
           }
           return await rpc<Sale>('complete_sale', { p: { ...payload, approver_pin: p ?? payload.approver_pin } })
         }
-        catch (e) { if (/Failed to fetch|NetworkError|fetch failed|Load failed|network/i.test((e as Error).message ?? '')) { networkDown = true; return null } throw e }
-      }).catch(() => null)
+        catch (e) {
+          if (/Failed to fetch|NetworkError|fetch failed|Load failed|network/i.test((e as Error).message ?? '')) { networkDown = true; return null }
+          if (planRefusal(e)) return null
+          throw e
+        }
+      }).catch((e: unknown) => { approval.setError(t(posError(e))); return null })
       if (networkDown) { await offlineSale(); return }
       if (sale) {
         sendToHub(String(payload.client_id), sale.number)
@@ -466,10 +691,11 @@ export default function Pos() {
   function afterSale() {
     if (ctx?.open_order_id && splitKeys) {
       const rest = lines.filter((l) => !splitKeys.includes(l.key))
-      if (rest.length) { setLines(rest); setCtx({ ...ctx, lines: rest }); setSplitKeys(null); setSel(0); return }
+      if (rest.length) { setLines(rest); setCtx({ ...ctx, lines: rest }); setSplitKeys(null); setSel(0); setSavedSig(sigOf(rest)); setKept(null); return }
     }
-    clear()
+    reset()
   }
+  const copy = (url: string) => { void (navigator.clipboard?.writeText(url) ?? Promise.reject(new Error('no clipboard'))).then(() => setCopied(url), () => setCopied(`!${url}`)) }
 
   if (!s.branch) return <div className="page"><p>{t('No branch available.')}</p></div>
   if (!shiftId) {
@@ -485,14 +711,52 @@ export default function Pos() {
   const line = lines[sel]
   const staffName = (id?: string | null) => catalog?.staff?.find((m) => m.user_id === id)?.display_name
   const hasCoupons = (catalog?.promos ?? []).some((p) => p.coupon_code)
+  const tz = shopTz(s.branch.timezone)
+  const clockOf = (iso: string) => new Date(iso).toLocaleTimeString(loc(lang), { hour: '2-digit', minute: '2-digit', timeZone: tz })
+  const typed = q.trim()
+  // what the product area shows when there is nothing to tap
+  const grid: 'ok' | 'loading' | 'failed' | 'offline' | 'none' | 'nomatch' | 'emptycat' =
+    !catalog ? (!cacheChecked || loadState === 'loading' ? 'loading' : loadState === 'failed' ? 'failed' : online ? 'loading' : 'offline')
+    : filtered.length > 0 ? 'ok'
+    : typed ? 'nomatch'
+    : items.length === 0 ? (loadState === 'loading' ? 'loading' : 'none')
+    : cat ? 'emptycat' : 'none'
+  const retry = () => setReloadKey((x) => x + 1)
+  const addItemButton = (code: string) => canAddItem && (
+    <span className="row wrap">
+      <QuickAdd<Item> kind="item" label preset={looksLikeCode(code) ? { barcode: code } : undefined} onCreated={itemAdded} />
+      {looksLikeCode(code) && <span className="small">{t('Barcode {code} is saved with it.', { code })}</span>}
+    </span>)
+  const gridNote: ReactNode =
+    grid === 'loading' ? <div className="empty span2 grid-note" role="status"><strong>{t('Loading the products…')}</strong></div>
+    : grid === 'failed' ? (
+      <div className="empty span2 grid-note" role="alert"><strong>{t('The products could not be loaded')}</strong>
+        <span>{loadErr ? t(loadErr) : t('Check the internet connection.')}</span>
+        <span><button onClick={retry}>{t('Try again')}</button></span></div>)
+    : grid === 'offline' ? (
+      <div className="empty span2 grid-note" role="status"><strong>{t('No internet, and no products are saved on this device yet')}</strong>
+        <span>{t('Connect once: the till keeps a copy of the products and can then sell without internet.')}</span>
+        <span><button onClick={retry}>{t('Try again')}</button></span></div>)
+    : grid === 'nomatch' ? (
+      <div className="empty span2 grid-note" role="status"><strong>{t('Nothing matches “{q}”', { q: typed })}</strong>
+        <span>{cat ? t('Only this category was searched.') : t('Check the spelling, or scan the barcode again.')}</span>
+        {cat && <span><button onClick={() => setCat(null)}>{t('Search all categories')}</button></span>}
+        {addItemButton(typed)}</div>)
+    : grid === 'emptycat' ? (
+      <div className="empty span2 grid-note" role="status"><strong>{t('No products in this category')}</strong>
+        <span><button onClick={() => setCat(null)}>{t('Show all products')}</button></span></div>)
+    : grid === 'none' ? <p className="muted span2">{t('No products yet.')} <Link to="/products">{t('Add products')}</Link></p>
+    : null
+  const shownMax = mode === 'touch' ? 200 : 100
+  const keptFor = kept && kept.due === due && kept.customerId === (customer?.id ?? null) ? { entries: kept.tenders, change: kept.change } : undefined
   return (
     <div className={`pos ${mode} ${showImages ? 'with-images' : ''}`}>
       <section className="pos-left">
         <div className="pos-search">
-          <label className="search-box">
+          <label className={`search-box ${miss ? 'miss' : ''}`}>
             <Search size={18} aria-hidden="true" />
-            <input id="pos-search" ref={search} autoFocus={mode === 'keys'} placeholder={t('Scan barcode or search (F2)')}
-                   value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submitSearch() } }} />
+            <input id="pos-search" ref={search} autoFocus={mode === 'keys'} placeholder={t('Scan barcode or search (F2)')} aria-invalid={miss ? true : undefined}
+                   value={q} onChange={(e) => { setQ(e.target.value); if (miss) setMiss(null) }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); scan(q.trim()) } }} />
             {q && <button className="icon" aria-label={t('Clear')} onClick={() => setQ('')}><X size={16} /></button>}
           </label>
           <div className="seg" role="group" aria-label={t('Input mode')}>
@@ -500,6 +764,14 @@ export default function Pos() {
             <button className={mode === 'keys' ? 'on' : ''} onClick={() => setMode('keys')}><Keyboard size={16} aria-hidden="true" />{t('Keyboard')}</button>
           </div>
         </div>
+        {miss && (
+          <div id="pos-miss" className="error row between wrap" role="alert">
+            <b>{looksLikeCode(miss) ? t('No product has the code {code}', { code: miss }) : t('Nothing matches “{q}”', { q: miss })}</b>
+            {addItemButton(miss)}
+            <button className="icon" aria-label={t('Dismiss')} onClick={() => { setMiss(null); search.current?.focus() }}><X size={16} /></button>
+          </div>)}
+        {catalog && loadState === 'failed' && (
+          <p id="pos-stale" className="amber-note" role="status">{t('The products could not be refreshed. The till is using the copy saved on this device.')} <button className="link" onClick={retry}>{t('Try again')}</button></p>)}
         <div className="cats">
           <button className={!cat ? 'on' : ''} onClick={() => setCat(null)} style={{ ['--cat' as string]: 'var(--ink)' }}>{t('All')}<em>{items.filter((x) => !x.parent_id).length}</em></button>
           {(catalog?.categories ?? []).map((c, idx) => (
@@ -509,7 +781,7 @@ export default function Pos() {
         </div>
         {mode === 'touch' ? (
           <div className="tiles">
-            {filtered.slice(0, 200).map((i) => {
+            {filtered.slice(0, shownMax).map((i) => {
               const inCart = lines.filter((l) => l.item_id === i.id || items.find((x) => x.id === l.item_id)?.parent_id === i.id).reduce((a, l) => a + l.qty, 0)
               const idx = (catalog?.categories ?? []).findIndex((c) => c.id === i.category_id)
               const label = nameOf(i)
@@ -520,21 +792,25 @@ export default function Pos() {
                     : <span className="tile-mono" aria-hidden="true">{label.trim().charAt(0)}</span>}
                   <span className="tile-name">{label}</span>
                   <span className="tile-price">{num(i.price, d)}{i.sold_by_weight ? <small>/{t('kg')}</small> : ''}</span>
-                  {(i.is_template || (s.has('modifiers') && groupsOf(i.id).length > 0)) && <span className="tile-more" aria-hidden="true">⋯</span>}
-                  {inCart > 0 && <span className="tile-qty" aria-label={t('In cart')}>{Number(inCart.toFixed(3))}</span>}
+                  {(i.is_template || (wantsMods && groupsOf(i.id).length > 0)) && <span className="tile-more" aria-hidden="true">⋯</span>}
+                  {inCart > 0 && <span className="tile-qty" aria-label={t('In cart')}>{showQty(inCart)}</span>}
                 </button>
               )
             })}
-            {items.length === 0 && <p className="muted">{t('No products yet.')} <Link to="/products">{t('Add products')}</Link></p>}
+            {gridNote}
+            {filtered.length > shownMax && <p className="muted small span2">{t('Showing the first {n}. Type a name or scan to find the rest.', { n: shownMax })}</p>}
           </div>
-        ) : (
-          <table className="list keys">
-            <thead><tr><th>{t('Item')}</th><th>{t('Barcode')}</th><th className="num">{t('Price')}</th></tr></thead>
-            <tbody>{filtered.slice(0, 100).map((i) => (
-              <tr key={i.id} tabIndex={0} onClick={() => add(i)} onKeyDown={(e) => { if (e.key === 'Enter') add(i) }}>
-                <td>{nameOf(i)}</td><td className="mono">{i.barcode}</td><td className="num">{num(i.price, d)}</td></tr>
-            ))}</tbody>
-          </table>
+        ) : grid !== 'ok' ? <div className="stack">{gridNote}</div> : (
+          <>
+            <table className="list keys">
+              <thead><tr><th>{t('Item')}</th><th>{t('Barcode')}</th><th className="num">{t('Price')}</th></tr></thead>
+              <tbody>{filtered.slice(0, shownMax).map((i) => (
+                <tr key={i.id} tabIndex={0} onClick={() => add(i)} onKeyDown={(e) => { if (e.key === 'Enter') add(i) }}>
+                  <td>{nameOf(i)}</td><td className="mono">{i.barcode}</td><td className="num">{num(i.price, d)}</td></tr>
+              ))}</tbody>
+            </table>
+            {filtered.length > shownMax && <p className="muted small">{t('Showing the first {n}. Type a name or scan to find the rest.', { n: shownMax })}</p>}
+          </>
         )}
       </section>
 
@@ -554,19 +830,19 @@ export default function Pos() {
             {hub.status !== 'off' && <span className={`hub-badge ${hub.status}`} title={t('Branch hub')}>{hub.status === 'connected' ? t('Kitchen via hub') : t('Hub reconnecting…')}</span>}
           </div>
         )}
-        {ctx && (ctx.appointment_id || ctx.work_order_id || ctx.online_order_id) && (
+        {ctx && !isTable && (ctx.appointment_id || ctx.work_order_id || ctx.online_order_id || ctx.exchange || ctx.sales_doc_id) && (
           <div className="ctx-bar"><Ticket size={15} aria-hidden="true" />{ctx.label}{deposit > 0 && <span className="pill">{t('Deposit')} −{num(deposit, d)}</span>}{ctx.exchange && <span className="pill">{t('Returned')} {num(ctx.exchange.credit, d)}</span>}
-            <button className="icon" aria-label={t('Clear')} onClick={clear}><X size={14} /></button></div>)}
+            <button className="icon" aria-label={t('Clear')} onClick={() => void askClear()}><X size={14} /></button></div>)}
         <header className="cart-head">
           <button className="ghost" onClick={() => setDialog('customer')}><UserRound size={16} aria-hidden="true" />{customer ? customer.name : t('Walk-in customer')} <kbd>F3</kbd>
             {points != null && <em className="badge pts">{t('{n} pts', { n: points })}</em>}{tier && <em className="badge tier">{lang === 'ar' && tier.name_ar ? tier.name_ar : tier.name}{Number(tier.earn_multiplier) !== 1 ? ` ×${Number(tier.earn_multiplier)}` : ''}</em>}</button>
-          {!isTable && <button className="ghost" disabled={!lines.length} onClick={park} title={t('Park this sale and start a new one')}><PauseCircle size={16} aria-hidden="true" />{t('Park')} <kbd>F9</kbd></button>}
+          {!isTable && <button className="ghost" disabled={!canPark} onClick={park} title={t('Park this sale and start a new one')}><PauseCircle size={16} aria-hidden="true" />{t('Park')} <kbd>F9</kbd></button>}
         </header>
         {!isTable && held.length > 0 && (
           <div className="park-chips" aria-label={t('Parked sales')}>
             {held.map((h) => (
-              <button key={h.id} className="chipbtn" onClick={() => recall(h)} title={t('Recall')}>
-                <PauseCircle size={13} aria-hidden="true" />{h.customer?.name ?? new Date(h.at).toLocaleTimeString(lang === 'ar' ? 'ar-KW' : 'en-GB', { hour: '2-digit', minute: '2-digit' })}
+              <button key={h.id} className="chipbtn" onClick={() => void recall(h)} title={t('Recall')}>
+                <PauseCircle size={13} aria-hidden="true" />{h.ctx?.exchange ? h.ctx.label : h.customer?.name ?? h.ctx?.label ?? clockOf(h.at)}
                 <b>{num(calcCart(h.lines, tenant.prices_include_tax).total, d)}</b></button>))}
             <button className="chipbtn ghost" onClick={() => setDialog('held')}>{t('All')}</button>
           </div>)}
@@ -576,7 +852,7 @@ export default function Pos() {
             {lang === 'ar' && p.name_ar ? p.name_ar : p.name} · {Math.min(Number(p.punches), p.punches_needed)}/{p.punches_needed}{ready ? ` · ${t('Redeem')}` : ''}</button> })}</div>}
         {saleNote && <button className="sale-note" onClick={() => setNoteSale(true)}><StickyNote size={14} aria-hidden="true" />{saleNote}</button>}
         <div className="paper">
-          <div className="paper-head"><span>{isTable ? ctx?.label : t('Ticket')}</span><span>{Number(lines.reduce((a, l) => a + l.qty, 0).toFixed(3))} {t('items')}</span></div>
+          <div className="paper-head"><span>{isTable ? ctx?.label : t('Ticket')}</span><span>{showQty(lines.reduce((a, l) => a + l.qty, 0))} {t('items')}</span></div>
           <ul className="cart-lines">
             {priced.map((l, i) => {
               const c = calcLine(l, tenant.prices_include_tax)
@@ -586,7 +862,7 @@ export default function Pos() {
                   <div className="cl-main">
                     {splitKeys && <input type="checkbox" aria-label={t('Pay now')} checked={inSplit} onClick={(e) => e.stopPropagation()}
                       onChange={(e) => setSplitKeys(e.target.checked ? [...splitKeys, l.key] : splitKeys.filter((k) => k !== l.key))} />}
-                    <span className="cl-q">{Number(l.qty.toFixed(3))}×</span>
+                    <span className="cl-q">{showQty(l.qty)}×</span>
                     <span className="cl-name">{nameOf(l)}{l.fired && <ChefHat size={13} className="fired" aria-label={t('Sent to the kitchen')} />}</span>
                     <span className="cl-lead" aria-hidden="true" />
                     <span className="cl-total">{num(c.total, d)}</span>
@@ -604,7 +880,7 @@ export default function Pos() {
                   {i === sel && (
                     <div className="cl-qty">
                       <button className="icon" aria-label="-" onClick={(e) => { e.stopPropagation(); setQty(i, l.qty - 1) }}><Minus size={16} /></button>
-                      <span>{Number(l.qty.toFixed(3))}</span>
+                      <span>{showQty(l.qty)}</span>
                       <button className="icon" aria-label="+" onClick={(e) => { e.stopPropagation(); setQty(i, l.qty + 1) }}><Plus size={16} /></button>
                       <span className="cl-unit muted">@ {num(l.unit_price, d)}</span>
                       {pkgs.length > 0 && (l.customer_package_id || pkgFor(l)) && (
@@ -613,12 +889,12 @@ export default function Pos() {
                 </li>
               )
             })}
-            {lines.length === 0 && <li className="empty-cart"><ScanLine size={28} aria-hidden="true" />{t('Scan or tap a product to start a sale')}</li>}
+            {lines.length === 0 && <li className="empty-cart"><ScanLine size={28} aria-hidden="true" />{ctx?.exchange ? t('Scan or tap what the customer takes instead') : t('Scan or tap a product to start a sale')}</li>}
           </ul>
           <div className="paper-totals">
             {totals.promo > 0 && <div className="promo"><span>{t('Promotions')}</span><span>−{num(totals.promo, d)}</span></div>}
             {totals.discount > 0 && <div><span>{t('Discount')}</span><span>−{num(totals.discount, d)} ({totals.discountPct}%)</span></div>}
-            <div><span>{t('VAT')}</span><span>{num(totals.tax, d)}</span></div>
+            <div><span>{taxLabel(tenant)}</span><span>{num(totals.tax, d)}</span></div>
             {(totals.packages > 0 || deposit > 0) && <div><span>{t('Total')}</span><span>{fmt(totals.total, tenant, lang)}</span></div>}
             {totals.packages > 0 && <div><span>{t('Paid by package')}</span><span>−{num(totals.packages, d)}</span></div>}
             {deposit > 0 && <div><span>{t('Deposit paid')}</span><span>−{num(deposit, d)}</span></div>}
@@ -637,9 +913,14 @@ export default function Pos() {
           {hasCoupons && <button onClick={() => setDialog('coupon')}><Tag size={15} aria-hidden="true" />{coupon ?? t('Coupon')}</button>}
           <button disabled={!line} onClick={() => setQty(sel, 0)}>{t('Remove')} <kbd>Del</kbd></button>
           {isTable && lines.length > 1 && <button onClick={() => setSplitKeys(splitKeys ? null : lines.map((l) => l.key))}>{splitKeys ? t('Pay all') : t('Split bill')}</button>}
-          <button disabled={!lines.length && !ctx} onClick={clear}>{isTable ? t('Close') : t('Clear')}</button>
+          <button disabled={!lines.length && !ctx} onClick={() => void askClear()}>{isTable ? t('Close') : t('Clear')}</button>
         </div>
-        {approval.error && <p className="error">{approval.error}</p>}
+        {approval.error && <p className="error" role="alert">{approval.error}</p>}
+        {planErr && (
+          <p id="pos-plan" className="error" role="alert">{t(planErr)}{' '}
+            {s.role === 'owner' ? <Link to="/subscription">{t('Open Subscription')}</Link> : t('Ask the owner to open Subscription.')}</p>)}
+        {keptFor && !dialog && !busy && !done && !preApproval && <p className="muted small" role="status">{t('The payments you entered are kept: press Pay to see them again.')}</p>}
+        {warn && <p className="amber-note row between" role="status"><span>{warn}</span><button className="icon" aria-label={t('Dismiss')} onClick={() => setWarn(null)}><X size={14} /></button></p>}
         {msg && <p className="success" role="status">{msg}</p>}
         {isTable && (
           <div className="pay-row table-row">
@@ -659,21 +940,27 @@ export default function Pos() {
 
       {dialog === 'pay' && (
         <PayDialog total={due} tenant={tenant} customer={customer} online={online} channels={catalog?.channels ?? []} cod={Boolean(delivery)} giftCards={s.has('gift_cards')}
-                   points={s.has('loyalty') ? points : null}
-                   onClose={() => setDialog(null)} onConfirm={(tn, ch) => void finish(tn, ch)} onPickCustomer={() => setDialog('customer')} />
-      )}
-      {dialog === 'customer' && catalog && (
-        <CustomerPicker tenantId={tenant.id} customers={catalog.customers} online={online}
-          onPick={(c) => { setCustomer(c); setDialog(null) }} onClose={() => setDialog(null)}
-          onCreated={(c) => setCatalog({ ...catalog, customers: [...catalog.customers, c] })} />
+                   points={wantsLoyalty ? points : null} initial={keptFor} covered={pickOver}
+                   onClose={() => setDialog(null)} onConfirm={(tn, ch) => void finish(tn, ch, undefined, true)} onPickCustomer={() => setPickOver(true)} />
       )}
       {dialog === 'qty' && line && (
-        <NumberDialog title={t('Quantity')} initial={String(line.qty)} onClose={() => setDialog(null)}
-          onSave={(v) => { const n = parseFloat(v); if (n >= 0) setQty(sel, n); setDialog(null) }} />
+        <NumberDialog title={t('Quantity')} initial={showQty(line.qty)} onClose={() => setDialog(null)}
+          onSave={(v) => {
+            const n = parseQty(v)
+            if (!Number.isFinite(n)) return t('Enter the quantity as a number, for example 2 or 1.5')
+            if (n > MAX_QTY) return t('That quantity is too large. Check that a barcode was not scanned into this box.')
+            if (line.serials?.length && n > 1) return t('This line has a serial number, so it is one unit. Scan the next serial for another one.')
+            setQty(sel, Math.round(n * 1000) / 1000); setDialog(null)
+          }} />
       )}
       {weighFor && (
         <NumberDialog title={t('Weight of {name} (kg)', { name: nameOf(weighFor) })} initial="" onClose={() => setWeighFor(null)}
-          onSave={(v) => { const n = parseFloat(v); if (n > 0) addLine(weighFor, Math.round(n * 1000) / 1000); setWeighFor(null) }} />
+          onSave={(v) => {
+            const n = parseQty(v)
+            if (!Number.isFinite(n) || n <= 0) return t('Enter the weight in kg, for example 0.250')
+            if (n > MAX_QTY) return t('That weight is too large. Check that a barcode was not scanned into this box.')
+            addLine(weighFor, Math.round(n * 1000) / 1000); setWeighFor(null)
+          }} />
       )}
       {variantOf && <VariantPicker template={variantOf} items={items} tenant={tenant} onClose={() => setVariantOf(null)} onPick={(v) => { setVariantOf(null); add(v) }} />}
       {modFor && <ModifierDialog item={modFor} groups={groupsOf(modFor.id)} options={catalog?.modOptions ?? []} decimals={d} onClose={() => setModFor(null)}
@@ -688,23 +975,38 @@ export default function Pos() {
       )}
       {dialog === 'coupon' && (
         <TextDialog title={t('Coupon code')} initial={coupon ?? ''} suggestions={[]} onClose={() => setDialog(null)}
-          onSave={(v) => { setCoupon(v.trim().toUpperCase() || null); setDialog(null) }} />
+          onSave={(v) => {
+            const code = v.trim().toUpperCase()
+            if (code && !(catalog?.promos ?? []).some((p) => (p.coupon_code ?? '').toUpperCase() === code)) return t('No promotion uses this code. Check the spelling.')
+            setCoupon(code || null); setDialog(null)
+          }} />
       )}
       {serialFor && s.branch && <SerialDialog item={serialFor} branchId={s.branch.id} taken={lines.flatMap((l) => l.serials ?? [])} onClose={() => setSerialFor(null)}
         onPick={(serial) => { const it = serialFor; setSerialFor(null); addLine(it, 1, [], serial) }} />}
       {giftFor && <GiftCardDialog item={giftFor} decimals={d} onClose={() => setGiftFor(null)}
         onAdd={(amount, code) => { const it = giftFor; setGiftFor(null); setLines((cur) => [...cur, { key: uuid(), item_id: it.id, name: it.name, name_ar: it.name_ar, qty: 1, unit_price: amount, list_price: amount, discount: 0, tax_rate: 0, gift_code: code || undefined }]); setSel(lines.length) }} />}
       {dialog === 'delivery' && <DeliveryDialog customer={customer} drivers={(catalog?.staff ?? []).filter((m) => (m as { is_driver?: boolean }).is_driver)} initial={delivery}
-        onPickCustomer={() => setDialog('customer')} onClose={() => setDialog(null)} onSave={(d2) => { applyDelivery(d2); setDialog(null) }} zones={zones} decimals={d} />}
-      {dialog === 'incoming' && <IncomingOrders orders={incoming} tenant={tenant} onClose={() => setDialog(null)} onChanged={() => void loadIncoming()} onPay={payKiosk} />}
-      {dialog === 'tables' && <TablesDialog branchId={s.branch.id} tenant={tenant} onClose={() => setDialog(null)} onOpen={openTable} />}
+        onPickCustomer={() => setPickOver(true)} onClose={() => setDialog(null)} onSave={(d2) => { applyDelivery(d2); setDialog(null) }} zones={zones} decimals={d} />}
+      {/* after the pay and delivery dialogs, so that it opens on top of them and they keep what was typed */}
+      {(dialog === 'customer' || pickOver) && catalog && (
+        <CustomerPicker tenantId={tenant.id} customers={catalog.customers} online={online}
+          onPick={(c) => { setCustomer(c); if (pickOver) setPickOver(false); else setDialog(null) }} onClose={() => { if (pickOver) setPickOver(false); else setDialog(null) }}
+          onCreated={(c) => patchCatalog((cur) => ({ ...cur, customers: [...cur.customers, c] }))} />
+      )}
+      {dialog === 'incoming' && <IncomingOrders orders={incoming} tenant={tenant} onClose={() => setDialog(null)} onChanged={() => void loadIncoming()} onPay={(o) => void payKiosk(o)} />}
+      {dialog === 'tables' && <TablesDialog branchId={s.branch.id} tenant={tenant} onClose={() => setDialog(null)} onOpen={(o, tb, label) => void openTable(o, tb, label)} />}
       {dialog === 'held' && (
         <Modal title={t('Held sales')} onClose={() => setDialog(null)}>
           <div className="stack">
-            <button className="primary" disabled={!lines.length} onClick={() => { park(); setDialog(null) }}>{t('Hold current sale')}</button>
+            <button className="primary" disabled={!canPark} onClick={() => { park(); setDialog(null) }}>{t('Hold current sale')}</button>
+            {held.length === 0 && <Empty title={t('No parked sales')} hint={t('Park a sale to serve the next customer, then bring it back from here.')} />}
             <ul className="pick-list">{held.map((h) => (
-              <li key={h.id}><button onClick={() => { recall(h); setDialog(null) }}>
-                <b>{new Date(h.at).toLocaleTimeString()}</b><span>{h.lines.length} {t('items')} · {fmt(calcCart(h.lines, tenant.prices_include_tax).total, tenant, lang)}</span></button></li>
+              <li key={h.id} className="held-row">
+                <button onClick={() => { setDialog(null); void recall(h) }}>
+                  <b>{clockOf(h.at)}{h.customer ? ` · ${h.customer.name}` : ''}{h.ctx?.label ? ` · ${h.ctx.label}` : ''}</b>
+                  <span>{h.lines.length} {t('items')} · {fmt(calcCart(h.lines, tenant.prices_include_tax).total, tenant, lang)}{h.delivery ? ` · ${t('Own delivery')}` : ''}</span></button>
+                <button className="icon held-del" aria-label={t('Delete')} title={t('Delete')} onClick={() => void dropHeld(h)}><Trash2 size={16} /></button>
+              </li>
             ))}</ul>
           </div>
         </Modal>
@@ -731,9 +1033,11 @@ export default function Pos() {
                 <div key={k.token} className="linkbox">
                   <code>{url}</code>
                   <div className="row">
-                    <button onClick={() => { navigator.clipboard?.writeText(url).catch(() => undefined) }}>{t('Copy link')}</button>
+                    <button onClick={() => copy(url)}>{t('Copy link')}</button>
                     <a className="button" href={`https://wa.me/${(done.receipt.customer?.phone ?? '').replace(/\D/g, '')}?text=${text}`} target="_blank" rel="noreferrer">{t('Send by WhatsApp')}</a>
                   </div>
+                  {copied === url && <span className="success small" role="status">{t('Copied')}</span>}
+                  {copied === `!${url}` && <span className="error small" role="alert">{t('Could not copy. Select the link and copy it by hand.')}</span>}
                 </div>
               )
             })}
@@ -745,6 +1049,7 @@ export default function Pos() {
         </Modal>
       )}
       {printing && <PrintReceipt data={printing} tenant={tenant} branch={s.branch} onDone={() => setPrinting(null)} />}
+      {confirm.element}
     </div>
   )
 }
@@ -762,13 +1067,17 @@ export function PrintButtons({ onPrint }: { onPrint: (paper: '80' | '58' | 'a4')
   )
 }
 
-function NumberDialog({ title, initial, onSave, onClose }: { title: string; initial: string; onSave: (v: string) => void; onClose: () => void }) {
+/** onSave answers with the reason when the value cannot be used; the dialog then stays open with what was typed. */
+function NumberDialog({ title, initial, onSave, onClose }: { title: string; initial: string; onSave: (v: string) => string | void; onClose: () => void }) {
   const { t } = useT()
   const [v, setV] = useState(initial)
+  const [err, setErr] = useState<string | null>(null)
+  const input = useRef<HTMLInputElement>(null)
   return (
     <Modal title={title} onClose={onClose}>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); onSave(v) }}>
-        <input id="number-dialog" autoFocus inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()} />
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); const why = onSave(v); if (why) { setErr(why); input.current?.select() } }}>
+        <input id="number-dialog" ref={input} autoFocus inputMode="decimal" value={v} aria-invalid={err ? true : undefined} onChange={(e) => { setV(e.target.value); setErr(null) }} onFocus={(e) => e.target.select()} />
+        {err && <p className="error" role="alert">{err}</p>}
         <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary">{t('Save')}</button></div>
       </form>
     </Modal>
@@ -798,30 +1107,47 @@ function DiscountDialog({ lineTotal, decimals, onSave, onClose, title }: { lineT
   const { t } = useT()
   const [kind, setKind] = useState<'pct' | 'amt'>('pct')
   const [v, setV] = useState('')
-  const minor = kind === 'pct' ? Math.round((lineTotal * (parseFloat(v) || 0)) / 100) : toMinor(v || '0', decimals)
-  const ok = Number.isFinite(minor) && minor >= 0 && minor <= lineTotal
+  const [err, setErr] = useState<string | null>(null)
+  // an empty box means no discount (it also takes an earlier discount off)
+  const pct = v.trim() ? parseQty(v) : 0
+  const minor = kind === 'pct' ? Math.round((lineTotal * pct) / 100) : v.trim() ? toMinor(v, decimals) : 0
+  const why = (): string | null => {
+    if (kind === 'pct') {
+      if (!Number.isFinite(pct)) return t('Enter the percentage as a number, for example 10')
+      if (pct > 100) return t('A discount cannot be more than 100%')
+      return null
+    }
+    if (!Number.isFinite(minor) || minor < 0) return t('Enter a valid amount')
+    if (minor > lineTotal) return t('The discount cannot be more than {v}', { v: num(lineTotal, decimals) })
+    return null
+  }
+  const ok = why() === null
   return (
     <Modal title={title ?? t('Line discount')} onClose={onClose}>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); if (ok) onSave(minor) }}>
-        <div className="seg"><button type="button" className={kind === 'pct' ? 'on' : ''} onClick={() => setKind('pct')}>%</button>
-          <button type="button" className={kind === 'amt' ? 'on' : ''} onClick={() => setKind('amt')}>{t('Amount')}</button></div>
-        <input id="discount-value" autoFocus inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} />
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); const w = why(); if (w) setErr(w); else onSave(minor) }}>
+        <div className="seg"><button type="button" className={kind === 'pct' ? 'on' : ''} onClick={() => { setKind('pct'); setErr(null) }}>%</button>
+          <button type="button" className={kind === 'amt' ? 'on' : ''} onClick={() => { setKind('amt'); setErr(null) }}>{t('Amount')}</button></div>
+        <input id="discount-value" autoFocus inputMode="decimal" value={v} aria-invalid={err ? true : undefined} onChange={(e) => { setV(e.target.value); setErr(null) }} />
         <p className="muted">{t('Discount')}: {num(ok ? minor : 0, decimals)}</p>
+        {err && <p className="error" role="alert">{err}</p>}
         <p className="muted small">{t('Discounts above your limit need a manager PIN.')}</p>
-        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary" disabled={!ok}>{t('Apply')}</button></div>
+        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary">{t('Apply')}</button></div>
       </form>
     </Modal>
   )
 }
 
-function TextDialog({ title, initial, suggestions, onSave, onClose }: { title: string; initial: string; suggestions: string[]; onSave: (v: string) => void; onClose: () => void }) {
+/** onSave may answer with a reason (as in NumberDialog); the dialog then stays open. */
+function TextDialog({ title, initial, suggestions, onSave, onClose }: { title: string; initial: string; suggestions: string[]; onSave: (v: string) => string | void; onClose: () => void }) {
   const { t } = useT()
   const [v, setV] = useState(initial)
+  const [err, setErr] = useState<string | null>(null)
   return (
     <Modal title={title} onClose={onClose}>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); onSave(v) }}>
-        <input id="line-note" autoFocus value={v} onChange={(e) => setV(e.target.value)} maxLength={120} />
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); const why = onSave(v); if (why) setErr(why) }}>
+        <input id="line-note" autoFocus value={v} onChange={(e) => { setV(e.target.value); setErr(null) }} maxLength={120} />
         {suggestions.length > 0 && <div className="quick">{suggestions.map((x) => <button type="button" key={x} className="chipbtn" onClick={() => setV(v ? `${v}, ${x}` : x)}>{x}</button>)}</div>}
+        {err && <p className="error" role="alert">{err}</p>}
         <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary">{t('Save')}</button></div>
       </form>
     </Modal>
@@ -833,20 +1159,37 @@ export const posError = (e: unknown) => { const p = parseError(e); return p.kind
 /** Serial / IMEI: pick one in stock at this branch, or scan it. */
 function SerialDialog({ item, branchId, taken, onPick, onClose }: { item: Item; branchId: string; taken: string[]; onPick: (serial: string) => void; onClose: () => void }) {
   const { t } = useT()
+  const nameOf = useName()
   const [list, setList] = useState<string[]>([])
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [v, setV] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const takenKey = taken.join('|')
   useEffect(() => {
+    let live = true
     void supabase.from('item_serials').select('serial').eq('item_id', item.id).eq('branch_id', branchId).eq('status', 'in_stock').order('serial').limit(200)
-      .then(({ data }) => setList(((data ?? []) as { serial: string }[]).map((x) => x.serial).filter((x) => !taken.includes(x))))
-  }, [item.id, branchId, taken])
-  const ok = v.trim().length > 0 && !taken.includes(v.trim().toUpperCase())
+      .then(({ data, error }) => {
+        if (!live) return
+        if (error) { setState('failed'); return }
+        setList(((data ?? []) as { serial: string }[]).map((x) => x.serial).filter((x) => !taken.includes(x))); setState('ready')
+      })
+    return () => { live = false }
+  }, [item.id, branchId, takenKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  function save() {
+    const serial = v.trim().toUpperCase()
+    if (!serial) { setErr(t('Scan or type the serial number')); return }
+    if (taken.includes(serial)) { setErr(t('This serial number is already on the ticket')); return }
+    onPick(serial)
+  }
   return (
-    <Modal title={`${t('Serial / IMEI')} · ${item.name}`} onClose={onClose}>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); if (ok) onPick(v.trim().toUpperCase()) }}>
-        <input id="serial-in" autoFocus placeholder={t('Scan or type the serial number')} value={v} onChange={(e) => setV(e.target.value)} />
+    <Modal title={`${t('Serial / IMEI')} · ${nameOf(item)}`} onClose={onClose}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); save() }}>
+        <input id="serial-in" autoFocus placeholder={t('Scan or type the serial number')} value={v} onChange={(e) => { setV(e.target.value); setErr(null) }} />
         {list.length > 0 && <div className="chips">{list.filter((x) => !v || x.includes(v.trim().toUpperCase())).slice(0, 30).map((x) => <button type="button" key={x} className="chipbtn" onClick={() => onPick(x)}>{x}</button>)}</div>}
-        {list.length === 0 && <p className="muted small">{t('No serial numbers in stock at this branch.')}</p>}
-        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary" disabled={!ok}>{t('Add')}</button></div>
+        {state === 'ready' && list.length === 0 && <p className="muted small">{t('No serial numbers in stock at this branch.')}</p>}
+        {state === 'failed' && <p className="amber-note" role="status">{t('The serial numbers in stock could not be loaded. Scan or type the serial instead.')}</p>}
+        {err && <p className="error" role="alert">{err}</p>}
+        <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button className="primary">{t('Add')}</button></div>
       </form>
     </Modal>
   )
@@ -856,12 +1199,15 @@ function SerialDialog({ item, branchId, taken, onPick, onClose }: { item: Item; 
 export function ReceiptShare({ token, phone }: { token: string; phone: string }) {
   const { t } = useT()
   const s = useSession()
+  const [copied, setCopied] = useState<null | 'yes' | 'no'>(null)
   const url = `${publicAppUrl}/r/${token}`
   const text = encodeURIComponent(`${s.tenant!.name}: ${t('Your receipt')} ${url}`)
   return (
     <div className="linkbox"><span className="muted small">{t('Digital receipt')}</span><code>{url}</code>
-      <div className="row"><button onClick={() => { navigator.clipboard?.writeText(url).catch(() => undefined) }}>{t('Copy link')}</button>
+      <div className="row"><button onClick={() => { void (navigator.clipboard?.writeText(url) ?? Promise.reject(new Error('no clipboard'))).then(() => setCopied('yes'), () => setCopied('no')) }}>{t('Copy link')}</button>
         <a className="button" href={`https://wa.me/${phone.replace(/\D/g, '')}?text=${text}`} target="_blank" rel="noreferrer">{t('Send by WhatsApp')}</a>
-        <a className="button" href={`mailto:?subject=${encodeURIComponent(s.tenant!.name)}&body=${text}`}>{t('Email')}</a></div></div>
+        <a className="button" href={`mailto:?subject=${encodeURIComponent(s.tenant!.name)}&body=${text}`}>{t('Email')}</a></div>
+      {copied === 'yes' && <span className="success small" role="status">{t('Copied')}</span>}
+      {copied === 'no' && <span className="error small" role="alert">{t('Could not copy. Select the link and copy it by hand.')}</span>}</div>
   )
 }
