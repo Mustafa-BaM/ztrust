@@ -199,6 +199,20 @@ reset role;
 do $$ begin
   assert (select source from appointments a join customers c on c.id = a.customer_id where c.phone = '+96550002222') = 'online', 'online source';
 end $$;
+-- an archived customer books online again with the same phone: no second record, and the customer is active again
+update customers set is_active = false where phone = '+96550002222' and tenant_id = (select id from tenants where booking_slug = 'mega-test');
+set role anon;
+do $$ declare slots jsonb; r jsonb; begin
+  slots := booking_slots('mega-test', pg_temp.v('b')::uuid, array[pg_temp.v('colour')::uuid], pg_temp.v('day')::date);
+  r := book_online('mega-test', jsonb_build_object('branch_id', pg_temp.v('b'), 'staff_id', pg_temp.v('S'), 'service_ids', jsonb_build_array(pg_temp.v('colour')),
+        'starts_at', slots->0->>'starts_at', 'name', 'Huda', 'phone', '+965 5000 2222'));
+  assert r->>'id' is not null, 'an archived customer can book online';
+end $$;
+reset role;
+do $$ begin
+  assert (select count(*) from customers where phone = '+96550002222' and tenant_id = (select id from tenants where booking_slug = 'mega-test')) = 1, 'no second customer for the same phone';
+  assert (select is_active and archived_at is null from customers where phone = '+96550002222' and tenant_id = (select id from tenants where booking_slug = 'mega-test')), 'the booking brought the customer back';
+end $$;
 
 -- checkout the appointment: haircut by Noura → commission 10% of net; the appointment is completed
 do $$ declare f record; begin for f in select p.oid::regprocedure s from pg_proc p where p.pronamespace = pg_my_temp_schema() loop execute format('grant execute on function %s to public', f.s); end loop; end $$;

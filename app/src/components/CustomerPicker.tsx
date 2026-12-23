@@ -18,7 +18,9 @@ export function CustomerPicker({ tenantId, customers, online, onPick, onClose, o
   const [busy, setBusy] = useState(false)
   const list = useMemo(() => {
     const s = q.trim().toLowerCase()
-    return (s ? customers.filter((c) => c.name.toLowerCase().includes(s) || (c.phone ?? '').includes(s)) : customers).slice(0, 30)
+    // archived customers are not offered; new business with one brings them back on its own
+    const live = customers.filter((c) => c.is_active !== false)
+    return (s ? live.filter((c) => c.name.toLowerCase().includes(s) || (c.phone ?? '').includes(s)) : live).slice(0, 30)
   }, [q, customers])
   const phone = looksLikePhone(q.trim()) ? q.trim() : null
 
@@ -26,6 +28,11 @@ export function CustomerPicker({ tenantId, customers, online, onPick, onClose, o
     if (busy || name.trim().length < 2) return
     setErr(null); setBusy(true)
     const { data, error } = await supabase.from('customers').insert({ tenant_id: tenantId, name: name.trim(), phone }).select().single()
+    if (error && phone && /duplicate key value.*customers.*phone/.test(error.message)) {
+      // the number belongs to an archived customer the cashier cannot see: use that customer, the sale brings them back
+      const { data: old } = await supabase.from('customers').select('*').eq('tenant_id', tenantId).eq('phone', phone).maybeSingle()
+      if (old && (old as Customer).is_active === false) { setBusy(false); onPick(old as Customer); return }
+    }
     setBusy(false)
     // the name and phone stay as typed so the cashier can correct them
     if (error) { setErr(t(friendly(error.message))); return }
