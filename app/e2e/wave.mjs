@@ -140,6 +140,15 @@ assert(await p.evaluate(() => document.documentElement.scrollWidth <= window.inn
 await p.screenshot({ path: `${SHOTS}/wave-reports.png`, fullPage: true })
 log(`reports: ${tabs.length} reports open without an error`)
 
+// ---------- the guide answers on every main screen
+for (const r of ['/pos', '/shift', '/sales', '/customers', '/products', '/inventory', '/dashboard', '/reports', '/subscription', '/settings']) {
+  await p.goto(APP + r); await p.click('#help-btn'); await p.locator('.help-q').first().waitFor()
+  await p.locator('.help-q').first().click(); await p.locator('.help-steps li').first().waitFor()
+  assert(!(await p.locator('.help-panel').innerText()).includes('[['), `guide on ${r} shows screen labels, not placeholders`)
+  await p.keyboard.press('Escape')
+}
+log('guide: questions and steps on every main screen')
+
 // ---------- 8. the Free package as the owner meets it
 sql(`update branches set is_active = false where id='${b2}'`)
 sql(`update tenants set plan='free' where id='${T}'`)
