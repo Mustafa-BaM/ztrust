@@ -940,3 +940,12 @@ table.compare td svg { vertical-align: middle } table.compare td svg.lucide-minu
 .task-check { width: 40px; height: 40px; min-height: 40px; padding: 0; border-radius: 50%; flex: none; justify-content: center; color: var(--muted) }
 .task-check:hover { color: var(--good); border-color: var(--good) } .task-check.on { color: var(--good) }
 .seg .badge { margin-inline-start: 6px }
+.tb-help { width: 36px; height: 36px; min-height: 36px; padding: 0; border-radius: 50%; justify-content: center; color: var(--muted) } .tb-help:hover { color: var(--accent) }
+.help-panel { min-width: min(520px, 82vw) }
+.help-search { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: var(--r-md); padding: 0 12px; background: var(--surface) }
+.help-search input { border: 0; outline: 0; background: none; flex: 1; min-width: 0; box-shadow: none }
+.help-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 60vh; overflow: auto }
+.help-list > li { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface) } .help-list > li.open { border-color: var(--accent) }
+.help-q { width: 100%; border: 0; background: none; justify-content: flex-start; text-align: start; font-weight: 600; padding: 10px 12px; min-height: 44px; white-space: normal }
+.help-a { padding: 0 12px 12px } .help-steps { margin: 0; padding-inline-start: 22px; display: grid; gap: 6px } .help-ui { color: var(--accent); white-space: nowrap }
+.help-tip { margin: 10px 0 0; background: var(--amber-soft); color: var(--amber-ink); border-radius: var(--r-sm); padding: 8px 10px; font-size: .88rem }

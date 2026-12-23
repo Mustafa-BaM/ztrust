@@ -10,6 +10,7 @@ import { usePrefs } from '../lib/prefs'
 import { useSession } from '../lib/session'
 import { rpc } from '../lib/supabase'
 import { CommandPalette } from './CommandPalette'
+import { Help } from './Help'
 import { ThemePicker } from './ThemePicker'
 import { Logo } from './ui'
 
@@ -108,6 +109,7 @@ export default function Layout() {
             <button className={`status ${online ? 'ok' : 'off'}`} onClick={() => void flushOutbox()} title={t('Sync now')}>
               <i />{online ? t('Online') : t('Offline')}{queued > 0 && <em>{t('{n} waiting to sync', { n: queued })}</em>}
             </button>
+            <Help />
             <ThemePicker />
           </div>
         </header>
