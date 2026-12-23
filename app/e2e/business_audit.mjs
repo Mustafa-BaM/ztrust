@@ -33,7 +33,7 @@ for (const pr of profiles) {
   const r = { key: pr.key, name: pr.name, family: pr.family, pos_mode: pr.pos_mode, shots: [], issues: [] }
   try {
     await p.goto(APP)
-    await p.getByRole('button', { name: 'Start 7-day free trial' }).click()
+    await p.getByRole('button', { name: 'Start 14-day free trial' }).click()
     await p.fill('#login-email', email); await p.fill('#login-password', PASS); await p.getByRole('button', { name: 'Create account' }).click()
     await p.selectOption('#ob-country', COUNTRY[pr.family] ?? 'KW'); await p.getByRole('button', { name: 'Next' }).click()
     await p.locator('.choice.profile').filter({ has: p.locator('b', { hasText: new RegExp(`^${pr.name}$`) }) }).click()

@@ -43,7 +43,7 @@ const page = async () => { const c = await browser.newContext({ viewport: { widt
 // ---------- owner sets up a café with a kitchen printer and creates the hub token
 const [, owner] = await page()
 await owner.goto(DEV)
-await owner.getByRole('button', { name: 'Start 7-day free trial' }).click()
+await owner.getByRole('button', { name: 'Start 14-day free trial' }).click()
 await owner.fill('#login-email', mail('own')); await owner.fill('#login-password', PASS); await owner.getByRole('button', { name: 'Create account' }).click()
 await owner.selectOption('#ob-country', 'KW'); await owner.getByRole('button', { name: 'Next' }).click()
 await owner.getByRole('button', { name: /^Café/ }).click(); await owner.getByRole('button', { name: 'Next' }).click()

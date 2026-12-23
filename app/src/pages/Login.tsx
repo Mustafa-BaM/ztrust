@@ -52,7 +52,7 @@ export default function Login() {
         {!isConfigured && <p className="error">{t('Supabase is not configured. Copy .env.example to .env.local and add your project URL and anon key.')}</p>}
         <div className="tabs">
           <button className={mode !== 'signup' ? 'on' : ''} onClick={() => go('signin')}>{t('Sign in')}</button>
-          <button className={mode === 'signup' ? 'on' : ''} onClick={() => go('signup')}>{t('Start 7-day free trial')}</button>
+          <button className={mode === 'signup' ? 'on' : ''} onClick={() => go('signup')}>{t('Start 14-day free trial')}</button>
         </div>
         <form className="stack" onSubmit={submit}>
           <label className="field"><span>{t('E-mail')}</span>

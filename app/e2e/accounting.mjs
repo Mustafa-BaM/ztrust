@@ -21,7 +21,7 @@ const newPage = async () => { const c = await browser.newContext({ viewport: { w
 // owner: Saudi retailer, VAT 15% inclusive
 const owner = await newPage()
 await owner.goto(APP)
-await owner.getByRole('button', { name: 'Start 7-day free trial' }).click()
+await owner.getByRole('button', { name: 'Start 14-day free trial' }).click()
 await owner.fill('#login-email', mail('own')); await owner.fill('#login-password', PASS); await owner.getByRole('button', { name: 'Create account' }).click()
 await owner.selectOption('#ob-country', 'SA'); await owner.getByRole('button', { name: 'Next' }).click()
 await owner.getByRole('button', { name: /^Grocery/ }).click(); await owner.getByRole('button', { name: 'Next' }).click()

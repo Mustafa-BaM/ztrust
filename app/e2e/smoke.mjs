@@ -25,7 +25,7 @@ const page = await ctx.newPage()
 page.on('pageerror', (e) => console.log('PAGE ERROR', e.message))
 
 await page.goto(APP)
-await page.getByRole('button', { name: 'Start 7-day free trial' }).click()
+await page.getByRole('button', { name: 'Start 14-day free trial' }).click()
 await page.fill('#login-email', email)
 await page.fill('#login-password', 'Secret#2026')
 await page.getByRole('button', { name: 'Create account' }).click()
