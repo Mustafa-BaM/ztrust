@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { LangPicker } from '../components/LangPicker'
 import { useParams } from 'react-router-dom'
 import { Logo } from '../components/ui'
-import { useT } from '../lib/i18n'
+import { loc, useT } from '../lib/i18n'
 import { fmt } from '../lib/money'
 import { parseError, rpc } from '../lib/supabase'
 import { partsIn, todayIn } from '../lib/tz'
@@ -31,7 +31,7 @@ export default function Book() {
   const nm = (x: { name: string; name_ar?: string | null }) => (lang === 'ar' && x.name_ar ? x.name_ar : x.name)
   useEffect(() => { rpc<Info | null>('booking_info', { p_slug: slug }).then((i) => { setInfo(i); setBranch(i?.branches[0]?.id ?? ''); setDay(todayIn(i?.branches[0]?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)) }).catch(() => setInfo(null)) }, [slug])
   const tz = info?.branches.find((b) => b.id === branch)?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
-  const showTime = (iso: string, opts: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString(lang === 'ar' ? 'ar-u-nu-latn' : 'en-GB', { timeZone: tz, ...opts })
+  const showTime = (iso: string, opts: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString(lang === 'en' ? 'en-GB' : loc(lang), { timeZone: tz, ...opts })
   useEffect(() => {
     setSlot(null); setSlots(null)
     if (!branch || !picked.length || !day) return
@@ -74,7 +74,7 @@ export default function Book() {
               {info.staff.length > 1 && <label className="field"><span>{t('With')}</span><select id="bk-staff" value={staff} onChange={(e) => setStaff(e.target.value)}><option value="">{t('Anyone available')}</option>{info.staff.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
               <div className="day-strip">{days.map((d) => (
                 <button type="button" key={ymd(d)} className={day === ymd(d) ? 'on' : ''} onClick={() => setDay(ymd(d))}>
-                  <small>{d.toLocaleDateString(lang === 'ar' ? 'ar' : 'en', { weekday: 'short', timeZone: 'UTC' })}</small><b>{d.getUTCDate()}</b></button>))}</div>
+                  <small>{d.toLocaleDateString(loc(lang), { weekday: 'short', timeZone: 'UTC' })}</small><b>{d.getUTCDate()}</b></button>))}</div>
               <div className="chip-pick wrap">{slots === null ? <span className="muted">{t('Loading…')}</span> : times.length === 0 ? <span className="muted">{t('No free times this day. Try another day.')}</span> :
                 times.map((x) => <button type="button" key={x.starts_at} className={slot?.starts_at === x.starts_at ? 'on' : ''} onClick={() => setSlot(x)}>{partsIn(new Date(x.starts_at), tz).hhmm}</button>)}</div>
             </>}

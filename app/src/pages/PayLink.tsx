@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { LangPicker } from '../components/LangPicker'
 import { useParams } from 'react-router-dom'
 import { Logo } from '../components/ui'
 import { useT } from '../lib/i18n'
@@ -14,7 +15,7 @@ interface Info { amount: number; status: string; expires_at: string; currency: s
  */
 export default function PayLink() {
   const { token } = useParams()
-  const { t, lang, setLang } = useT()
+  const { t, lang } = useT()
   const [info, setInfo] = useState<Info | null | undefined>(undefined)
   useEffect(() => { if (token) rpc<Info | null>('payment_link_info', { p_token: token }).then(setInfo).catch(() => setInfo(null)) }, [token])
   const expired = info && new Date(info.expires_at) < new Date()
@@ -33,7 +34,7 @@ export default function PayLink() {
           </div>
         )}
         <div className="row between"><span className="row muted small"><Logo size={18} /> Z Trust</span>
-          <button className="ghost small" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}>{lang === 'ar' ? 'English' : 'العربية'}</button></div>
+          <LangPicker /></div>
       </div>
     </div>
   )
