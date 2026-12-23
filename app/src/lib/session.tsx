@@ -1,6 +1,8 @@
 import type { Session } from '@supabase/supabase-js'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { tx } from './i18n'
 import { supabase } from './supabase'
+import { setShopTz } from './tz'
 import type { Branch, Membership, Role, RolePkg, Tenant } from './types'
 
 interface SessionCtx {
@@ -19,11 +21,17 @@ interface SessionCtx {
   /** module switched on for this business (Settings → Business type & modules) */
   has: (feature: string) => boolean
   limit: (perm: string) => number | null
+  /** the package a module or permission starts at when the current package does not include it; null when it is available */
+  needsPlan: (kind: 'feature' | 'perm', key: string) => string | null
   selectTenant: (id: string) => void
   selectBranch: (id: string) => void
   reload: () => Promise<void>
   signOut: () => Promise<void>
 }
+
+/** Which package each module and permission starts at; mirrors what the database enforces. */
+interface Gates { plans: Record<string, number>; feature: Record<string, string>; perm: Record<string, string> }
+const EMPTY_GATES: Gates = { plans: {}, feature: {}, perm: {} }
 
 const Ctx = createContext<SessionCtx | null>(null)
 const store = {
@@ -40,6 +48,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [branchId, setBranchId] = useState<string | null>(store.get('zt.branch'))
   const [perms, setPerms] = useState<Record<string, number | null>>({})
   const [roles, setRoles] = useState<RolePkg[]>([])
+  const [gates, setGates] = useState<Gates>(EMPTY_GATES)
   const loadedOnce = useRef(false)
 
   useEffect(() => {
@@ -57,7 +66,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (msErr) {
       try {
         const c = JSON.parse(localStorage.getItem(`zt.ctx.${session.user.id}`) ?? 'null')
-        if (c) { setMemberships(c.memberships); setTenantId(c.tenantId); setBranches(c.branches); setBranchId((cur) => cur ?? c.branches[0]?.id ?? null); setPerms(c.perms); setRoles(c.roles) }
+        if (c) { setMemberships(c.memberships); setTenantId(c.tenantId); setBranches(c.branches); setBranchId((cur) => cur ?? c.branches[0]?.id ?? null); setPerms(c.perms); setRoles(c.roles); if (c.gates) setGates(c.gates) }
       } catch { /* no cache */ }
       loadedOnce.current = true; setLoading(false); return
     }
@@ -73,6 +82,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         supabase.from('role_permissions').select('permission, limit_value').eq('tenant_id', tid).eq('role', me.role),
         supabase.from('roles').select('*').eq('tenant_id', tid).order('sort'),
       ])
+      // package gates; an older database without these columns simply gates nothing
+      const [pl, fm, pc] = await Promise.all([
+        supabase.from('plans').select('code, sort'),
+        supabase.from('feature_modules').select('key, min_plan'),
+        supabase.from('permission_catalog').select('key, min_plan'),
+      ])
+      const g: Gates = {
+        plans: Object.fromEntries(((pl.data ?? []) as { code: string; sort: number }[]).map((x) => [x.code, x.sort])),
+        feature: Object.fromEntries(((fm.error ? [] : fm.data ?? []) as { key: string; min_plan: string }[]).map((x) => [x.key, x.min_plan])),
+        perm: Object.fromEntries(((pc.error ? [] : pc.data ?? []) as { key: string; min_plan: string }[]).map((x) => [x.key, x.min_plan])),
+      }
+      setGates(g)
       setRoles((rl ?? []) as RolePkg[])
       const bl = (br ?? []) as Branch[]
       setBranches(bl)
@@ -80,7 +101,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const p: Record<string, number | null> = {}
       for (const r of rp ?? []) p[r.permission as string] = r.limit_value as number | null
       setPerms(p)
-      try { localStorage.setItem(`zt.ctx.${session.user.id}`, JSON.stringify({ memberships: list, tenantId: tid, branches: bl, perms: p, roles: rl ?? [] })) } catch { /* ignore */ }
+      try { localStorage.setItem(`zt.ctx.${session.user.id}`, JSON.stringify({ memberships: list, tenantId: tid, branches: bl, perms: p, roles: rl ?? [], gates: g })) } catch { /* ignore */ }
     }
     loadedOnce.current = true
     setLoading(false)
@@ -91,20 +112,32 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const member = memberships.find((m) => m.tenant_id === tenantId) ?? null
   const role = member?.role ?? null
+  const curBranch = branches.find((b) => b.id === branchId) ?? null
+  setShopTz(curBranch?.timezone)
+  // an ended trial, and a paid period that lapsed more than a week ago, are held to the free package (as the database does)
+  const tnPlan = member?.tenants?.plan ?? 'trial'
+  const renews = member?.tenants?.plan_renews_at
+  const lapsed = tnPlan !== 'free' && tnPlan !== 'trial' && renews != null && new Date(renews).getTime() < Date.now() - 7 * 86_400_000
+  const rank = tnPlan === 'trial' ? (new Date(member?.tenants?.trial_ends_at ?? 0).getTime() > Date.now() ? 99 : 1) : lapsed ? 1 : gates.plans[tnPlan] ?? 99
+  const needs = (kind: 'feature' | 'perm', key: string): string | null => {
+    const min = gates[kind][key]
+    return min && (gates.plans[min] ?? 0) > rank ? min : null
+  }
   const value = useMemo<SessionCtx>(() => ({
     session, loading, memberships,
     tenant: member?.tenants ?? null, member, role,
-    branches, branch: branches.find((b) => b.id === branchId) ?? null,
+    branches, branch: curBranch,
     perms, roles,
-    roleName: (key, lang) => { const r = roles.find((x) => x.key === key); return r ? (lang === 'ar' ? r.name_ar : r.name_en) : key ?? '' },
-    can: (p) => role === 'owner' || p in perms,
-    has: (f) => Boolean(member?.tenants?.features?.[f]),
+    roleName: (key, lang) => { const r = roles.find((x) => x.key === key); return r ? (lang === 'ar' ? r.name_ar : tx(r.name_en)) : key ?? '' },
+    can: (p) => (role === 'owner' || p in perms) && !needs('perm', p),
+    has: (f) => Boolean(member?.tenants?.features?.[f]) && !needs('feature', f),
+    needsPlan: needs,
     limit: (p) => (role === 'owner' ? null : perms[p] ?? null),
     selectTenant: (id) => { store.set('zt.tenant', id); setTenantId(id) },
     selectBranch: (id) => setBranchId(id),
     reload: load,
     signOut: async () => { await supabase.auth.signOut(); setMemberships([]) },
-  }), [session, loading, memberships, member, role, branches, branchId, perms, roles, load])
+  }), [session, loading, memberships, member, role, branches, branchId, perms, roles, load, gates, rank])   // eslint-disable-line react-hooks/exhaustive-deps
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

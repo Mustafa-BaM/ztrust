@@ -13,3 +13,11 @@ export function zoned(date: string, time: string, tz: string): Date {
 }
 export const todayIn = (tz: string) => partsIn(new Date(), tz).date
 export const timeIn = (iso: string, tz: string) => partsIn(new Date(iso), tz).hhmm
+
+/** The shop's calendar day: "today" on every screen follows the branch, not the device or UTC. */
+let shopZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+export const setShopTz = (tz: string | null | undefined) => { if (tz) { try { new Intl.DateTimeFormat('en', { timeZone: tz }); shopZone = tz } catch { /* keep the last good zone */ } } }
+export const shopTz = (tz?: string | null) => tz || shopZone
+export const today = () => todayIn(shopZone)
+export const daysAgo = (n: number) => { const d = new Date(`${today()}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10) }
+export const monthStart = () => `${today().slice(0, 8)}01`

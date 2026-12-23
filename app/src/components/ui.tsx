@@ -13,16 +13,25 @@ export function Logo({ size = 32, tile = false }: { size?: number; tile?: boolea
   )
 }
 
+const modalStack: symbol[] = []
+/** true while any dialog is open (keyboard shortcuts stand down) */
+export const modalOpen = () => modalStack.length > 0
+
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const { t } = useT()
+  // dialogs stack: Escape closes only the one on top
+  const id = useRef(Symbol('modal'))
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    const me = id.current
+    modalStack.push(me)
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && modalStack[modalStack.length - 1] === me) { e.stopPropagation(); onClose() } }
     window.addEventListener('keydown', k)
-    return () => window.removeEventListener('keydown', k)
+    return () => { window.removeEventListener('keydown', k); const i = modalStack.indexOf(me); if (i >= 0) modalStack.splice(i, 1) }
   }, [onClose])
   return (
     <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
-        <header><h2>{title}</h2><button className="icon" onClick={onClose} aria-label="Close">✕</button></header>
+        <header><h2>{title}</h2><button className="icon" onClick={onClose} aria-label={t('Close')}>✕</button></header>
         <div className="modal-body">{children}</div>
       </div>
     </div>

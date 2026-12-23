@@ -1,9 +1,10 @@
+import { loc } from './i18n'
 import type { CartLine, Tenant } from './types'
 
 /** Formats minor units (fils, halalas, cents) as money in the tenant's currency. Western digits by default. */
 export function fmt(minor: number, t: Pick<Tenant, 'currency' | 'currency_decimals'>, lang = 'en'): string {
   const d = t.currency_decimals
-  return new Intl.NumberFormat(lang === 'ar' ? 'ar-u-nu-latn' : 'en', {
+  return new Intl.NumberFormat(loc(lang), {
     style: 'currency', currency: t.currency, minimumFractionDigits: d, maximumFractionDigits: d,
   }).format(minor / 10 ** d)
 }
@@ -14,7 +15,11 @@ export function num(minor: number, decimals: number): string {
 
 /** Parses "12.5" into minor units. Returns NaN for invalid input. */
 export function toMinor(input: string, decimals: number): number {
-  const clean = input.replace(/[٠-٩]/g, (c) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/[,\s]/g, '').replace('٫', '.')
+  let clean = input.replace(/[٠-٩]/g, (c) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/[\s\u00a0\u202f']/g, '').replace('٫', '.').replace(/٬/g, ',')
+  // "12,50" and "1.234,56" are decimals with a comma; "1,234" and "1,234.56" use the comma for thousands
+  const dot = clean.lastIndexOf('.'), comma = clean.lastIndexOf(',')
+  if (comma > dot && (dot >= 0 || (clean.indexOf(',') === comma && clean.length - comma - 1 !== 3))) clean = clean.replace(/\./g, '').replace(',', '.')
+  else clean = clean.replace(/,/g, '')
   if (clean === '' || !/^-?\d*\.?\d*$/.test(clean)) return NaN
   return Math.round(parseFloat(clean) * 10 ** decimals)
 }
