@@ -5,7 +5,7 @@ import { AreaChart, Delta, Donut, HBars, Heatmap, Sparkline, type SeriesPoint, t
 import { tenderLabel } from '../components/Receipt'
 import { Empty } from '../components/ui'
 import Welcome from '../components/Welcome'
-import { useT } from '../lib/i18n'
+import { loc, useT } from '../lib/i18n'
 import { fmt } from '../lib/money'
 import * as R from '../lib/reports'
 import { useSession } from '../lib/session'
@@ -125,7 +125,7 @@ export default function Dashboard() {
   }, [range, prevRange, allBranches, s.branch?.id, visible.join(), tick])
 
   const d = tenant.currency_decimals
-  const nf = lang === 'ar' ? 'ar-u-nu-latn' : 'en'
+  const nf = loc(lang)
   const money = (v: number) => fmt(v, tenant, lang)
   const compact = (v: number) => new Intl.NumberFormat(nf, { notation: 'compact', maximumFractionDigits: 1 }).format(v / 10 ** d)
   const count = (v: number) => new Intl.NumberFormat(nf).format(Math.round(v))
@@ -153,7 +153,7 @@ export default function Dashboard() {
         .map((h) => ({ label: `${String(h).padStart(2, '0')}:00`, value: valueOf(metric, c.get(h)), prev: compare ? valueOf(metric, p.get(h)) : undefined }))
     }
     const c = byDay(data.cur), p = byDay(data.prev)
-    const label = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString(lang === 'ar' ? 'ar-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short' })
+    const label = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString(lang === 'en' ? 'en-GB' : loc(lang), { day: 'numeric', month: 'short' })
     return days.map((day, i) => ({ label: label(day), value: valueOf(metric, c.get(day)), prev: compare ? valueOf(metric, p.get(pdays[i])) : undefined }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, metric, compare, preset, lang])
@@ -174,7 +174,7 @@ export default function Dashboard() {
     return rest > 0 ? [...top, { key: 'other', label: t('Other'), value: rest }] : top
   }, [data, lang, t])
 
-  const dayLabels = useMemo(() => [0, 1, 2, 3, 4, 5, 6].map((i) => new Date(Date.UTC(2026, 10, 15 + i)).toLocaleDateString(lang === 'ar' ? 'ar' : 'en-GB', { weekday: 'short', timeZone: 'UTC' })), [lang])
+  const dayLabels = useMemo(() => [0, 1, 2, 3, 4, 5, 6].map((i) => new Date(Date.UTC(2026, 10, 15 + i)).toLocaleDateString(lang === 'en' ? 'en-GB' : loc(lang), { weekday: 'short', timeZone: 'UTC' })), [lang])
   const heat = useMemo(() => {
     const g = Array.from({ length: 7 }, () => Array(24).fill(0) as number[])
     for (const r of data?.hours ?? []) { const wd = new Date(r.day + 'T00:00:00Z').getUTCDay(); g[wd][r.hour] += Number(r.net_sales) }

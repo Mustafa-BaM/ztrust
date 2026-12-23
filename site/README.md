@@ -1,6 +1,8 @@
 # Z Trust marketing site
 
-Static, bilingual (English `/`, Arabic `/ar/`). One content file: `build.mjs`.
+Static, in 11 languages (English at `/`, the others at `/<code>/`: ar, es, fr, zh, pt, ru, ur, tr, id, de). Texts live in `content/<code>.mjs`; `build.mjs` lays them out.
+
+- Check: `node site/check.mjs` after a build (language tags, links between languages, app links, images, untranslated text).
 
 - Build: `node site/build.mjs` → `site/dist` (committed, so hosting needs no build step).
 - Host: Cloudflare Pages project with root directory `site/dist`, no build command.
