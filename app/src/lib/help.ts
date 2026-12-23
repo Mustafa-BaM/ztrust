@@ -104,7 +104,7 @@ export const HELP: Record<string, HelpTopic[]> = {
       steps: ['Tap the product in the list to open it.', 'Change the price or any field. Under [[Recipe]] set the ingredients and press [[Save recipe]].', 'Under [[Add-ons offered with this item]] tick the groups, then press [[Save]].'],
       tip: 'Past invoices keep the price they were sold at.' },
     { q: 'How do I bring in many products at once?', keys: 'import excel csv استيراد',
-      steps: ['Press [[Import CSV / Excel export]].', 'Choose a file with one product per row: name, price, barcode and category.', 'Check the preview, then confirm.'] },
+      steps: ['Press [[Import CSV / Excel export]].', 'Choose a file with one product per row: name, price, barcode and category.', 'The products are added at once. A message says how many came in and how many rows were left out.'] },
     { q: 'How do I organise categories, brands and price lists?', keys: 'category brand price list تصنيف علامة قائمة أسعار',
       steps: ['Use the tabs at the top: [[Categories]], [[Brands]], [[Add-ons]] and [[Price lists]].', 'In each one you can add, rename and switch off entries.', 'A price list gives chosen customers their own prices.'] },
   ],

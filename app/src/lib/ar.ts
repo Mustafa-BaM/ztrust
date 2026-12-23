@@ -2604,4 +2604,5 @@ export const ar: Record<string, string> = {
   'Open [[Business type & modules]].': 'افتح [[Business type & modules]].',
   'Under [[Available modules]] use the switch beside the feature.': 'تحت [[Available modules]] استخدم المفتاح بجانب الميزة.',
   'A feature from a higher package opens the Subscription page, so you can see what it costs first.': 'الميزة التابعة لباقة أعلى تفتح صفحة الاشتراك لترى تكلفتها أولاً.',
+  'The products are added at once. A message says how many came in and how many rows were left out.': 'تُضاف المنتجات فوراً. تظهر رسالة بعدد ما أُضيف وعدد الصفوف المستبعدة.',
 }

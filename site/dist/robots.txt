@@ -1,4 +1,2 @@
 User-agent: *
 Allow: /
-
-Sitemap: https://ztrust-site.pages.dev/sitemap.xml
