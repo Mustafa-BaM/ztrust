@@ -909,3 +909,14 @@ a.tb-chip { text-decoration: none }
 .plan-note { font-size: .8rem; color: var(--muted) }
 .plan ul { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 6px; align-content: start } .plan li { display: flex; gap: 8px; align-items: flex-start; font-size: .9rem } .plan li svg { color: var(--good); flex: none; margin-top: 4px }
 .plan button { width: 100% }
+
+/* ---- quick add beside a picker, confirmations, priorities, package locks */
+.with-add { display: flex; gap: 6px; align-items: stretch } .with-add > select, .with-add > input { flex: 1; min-width: 0 }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; padding: 0 10px }
+.quick-add span { margin-inline-start: 4px }
+.confirm-body { color: var(--muted) }
+.pill.pr-urgent { background: var(--bad-soft); color: var(--bad); font-weight: 700 }
+.pill.pr-high { background: var(--amber-soft); color: var(--amber-ink); font-weight: 600 }
+.pill.pr-low { background: var(--bg); color: var(--muted) }
+.nav-locked { opacity: .72 } .nav-lock { margin-inline-start: auto; flex: none }
+.tb-chip.bad { background: var(--bad-soft); color: var(--bad); font-weight: 600 }

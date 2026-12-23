@@ -5,13 +5,14 @@ export type Tender = 'cash' | 'card' | 'on_account' | 'payment_link' | 'bank_tra
 
 export interface Country {
   code: string; name_en: string; name_ar: string; currency: string; currency_decimals: number
-  vat_rate: number; prices_include_tax: boolean; einvoice_regime: string | null; default_language: string; timezone: string
+  vat_rate: number; prices_include_tax: boolean; einvoice_regime: string | null; default_language: string; timezone: string; tax_name?: string
 }
 
 export interface Tenant {
   id: string; name: string; name_ar: string | null; country_code: string; currency: string; currency_decimals: number
   default_language: string; business_type: BusinessType; tax_number: string | null; vat_rate: number
   prices_include_tax: boolean; brand_color: string | null; logo_url: string | null; plan: string; trial_ends_at: string
+  billing_cycle?: string | null; plan_renews_at?: string | null
   settings?: TenantSettings
   business_profile: string
   features: Record<string, boolean>
@@ -20,6 +21,8 @@ export interface Tenant {
 
 export interface TenantSettings {
   demo_loaded?: boolean; demo_cleared?: boolean
+  /** what the sales tax is called here: VAT, GST, IVA, Sales tax… */
+  tax_label?: string
   pos_show_images?: boolean
   receipt_phones?: string; receipt_address?: string; receipt_cr?: string; receipt_website?: string
   receipt_header?: string; receipt_footer?: string; receipt_terms?: string
