@@ -9,6 +9,7 @@ import Deliveries from './pages/Deliveries'
 import Display from './pages/Display'
 import Order from './pages/Order'
 import Reservations from './pages/Reservations'
+import Tasks from './pages/Tasks'
 import Calendar from './pages/Calendar'
 import Orders from './pages/Orders'
 import Promotions from './pages/Promotions'
@@ -49,6 +50,7 @@ function Guarded() {
         <Route path="/kds" element={<Kds />} />
         <Route path="/calendar" element={<Calendar />} />
         <Route path="/reservations" element={<Reservations />} />
+        <Route path="/tasks" element={<Tasks />} />
         <Route path="/deliveries" element={<Deliveries />} />
         <Route path="/attendance" element={<Attendance />} />
         <Route path="/orders" element={<Orders />} />

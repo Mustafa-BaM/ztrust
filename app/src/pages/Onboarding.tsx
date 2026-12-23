@@ -2,9 +2,10 @@ import { CalendarDays, Database } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Logo } from '../components/ui'
-import { useT } from '../lib/i18n'
+import { countryName, currencyName, rn, useT } from '../lib/i18n'
+import { LangPicker } from '../components/LangPicker'
 import { useSession } from '../lib/session'
-import { rpc, supabase } from '../lib/supabase'
+import { friendly, rpc, supabase } from '../lib/supabase'
 import type { BusinessProfile, Country, FeatureModule } from '../lib/types'
 
 import AuthHero from '../components/AuthHero'
@@ -26,26 +27,43 @@ export default function Onboarding() {
     branch_name: '', display_name: '', pin: '', brand_color: '#2346D8', language: lang,
   })
   const [sample, setSample] = useState(true)
+  const [currencies, setCurrencies] = useState<string[]>([])
+  // money and tax start from the country's usual values and stay editable: a shop may price in another currency or be exempt
+  const [tax, setTax] = useState({ currency: '', rate: '', label: '', incl: true })
   const set = (k: keyof typeof f, v: string) => setF((p) => ({ ...p, [k]: v }))
   const country = countries.find((c) => c.code === f.country_code)
-  const nm = (x: { name_en: string; name_ar: string }) => (lang === 'ar' ? x.name_ar : x.name_en)
+  const nm = (x: { name_en: string; name_ar: string }) => rn(x.name_en, x.name_ar)
+  const sorted = [...countries].sort((a, b) => (a.code === 'XX' ? 1 : b.code === 'XX' ? -1 : countryName(a.code, lang).localeCompare(countryName(b.code, lang), lang)))
+  const rate = Number(tax.rate.replace(',', '.'))
+  const rateOk = tax.rate.trim() !== '' && Number.isFinite(rate) && rate >= 0 && rate <= 100
+  useEffect(() => {
+    if (country) setTax({ currency: country.currency, rate: String(country.vat_rate), label: country.tax_name ?? 'VAT', incl: country.prices_include_tax })
+  }, [country?.code])   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     void Promise.all([
       supabase.from('countries').select('*').order('name_en'),
       supabase.from('business_profiles').select('*').eq('launch', true).order('sort'),
       supabase.from('feature_modules').select('*').order('sort'),
-    ]).then(([c, p, m]) => { setCountries((c.data ?? []) as Country[]); setProfiles((p.data ?? []) as BusinessProfile[]); setMods((m.data ?? []) as FeatureModule[]) })
+      supabase.from('currencies').select('code').order('code'),
+    ]).then(([c, p, m, cu]) => {
+      const list = (c.data ?? []) as Country[]
+      setCountries(list); setProfiles((p.data ?? []) as BusinessProfile[]); setMods((m.data ?? []) as FeatureModule[])
+      setCurrencies(((cu.data ?? []) as { code: string }[]).map((x) => x.code))
+      // start on the country the device is set to, when we serve it
+      const region = (() => { try { return new Intl.Locale(navigator.language).maximize().region } catch { return undefined } })()
+      if (region && list.some((x) => x.code === region)) setF((prev) => ({ ...prev, country_code: region }))
+    })
   }, [])
 
   async function finish() {
     setBusy(true); setErr(null)
     try {
-      const id = await rpc<string>('create_tenant', { p: { ...f, language: lang } })
+      const id = await rpc<string>('create_tenant', { p: { ...f, language: lang, currency: tax.currency, vat_rate: rate, tax_label: tax.label.trim(), prices_include_tax: tax.incl } })
       if (sample) await rpc('load_demo_data', { p_tenant: id }).catch(() => null)   // a hiccup here must not block the new business
       await s.reload()
       nav('/dashboard', { replace: true })   // first stop: the welcome checklist
-    } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+    } catch (e) { setErr(t(friendly((e as Error).message))) } finally { setBusy(false) }
   }
 
   /** What the card promises: only modules that exist today, then the ones coming for this type. */
@@ -57,22 +75,33 @@ export default function Onboarding() {
   }
   const families = [...new Set(profiles.map((p) => p.family))]
   const steps = [t('Country'), t('Business type'), t('Business details'), t('You')]
-  const canNext = [!!country, !!f.business_profile, f.name.trim().length > 1, f.display_name.trim().length > 0 && /^\d{4,6}$/.test(f.pin)][step]
+  const canNext = [!!country && !!tax.currency && rateOk, !!f.business_profile, f.name.trim().length > 1, f.display_name.trim().length > 0 && /^\d{4,6}$/.test(f.pin)][step]
 
   return (
     <div className="auth split">
       <AuthHero active={f.business_profile} />
       <div className={`auth-card wide ${step === 1 ? 'wider' : ''}`}>
         <div className="auth-brand"><Logo size={44} tile /><h1 className="wordmark">{t('Set up your business')}</h1></div>
+        <div className="row end"><LangPicker /></div>
         <ol className="steps">{steps.map((x, i) => <li key={x} className={i === step ? 'on' : i < step ? 'done' : ''}>{x}</li>)}</ol>
 
         {step === 0 && (
-          <div className="stack">
-            <label className="field"><span>{t('Where is the business?')}</span>
+          <div className="grid2">
+            <label className="field span2"><span>{t('Where is the business?')}</span>
               <select id="ob-country" value={f.country_code} onChange={(e) => set('country_code', e.target.value)}>
-                {countries.map((c) => <option key={c.code} value={c.code}>{lang === 'ar' ? c.name_ar : c.name_en}</option>)}
+                {sorted.map((c) => <option key={c.code} value={c.code}>{c.code === 'XX' ? t('Another country') : countryName(c.code, lang)}</option>)}
               </select></label>
-            {country && <p className="muted">{t('Currency')}: {country.currency} · {t('VAT')}: {country.vat_rate}% · {country.prices_include_tax ? t('Prices include VAT') : t('VAT added at checkout')}</p>}
+            <label className="field"><span>{t('Currency')}</span>
+              <select id="ob-currency" value={tax.currency} onChange={(e) => setTax({ ...tax, currency: e.target.value })}>
+                {(currencies.length ? currencies : [tax.currency]).filter(Boolean).map((c) => <option key={c} value={c}>{currencyName(c, lang)}</option>)}
+              </select></label>
+            <label className="field"><span>{t('Tax rate %')}</span>
+              <input id="ob-tax-rate" inputMode="decimal" value={tax.rate} onChange={(e) => setTax({ ...tax, rate: e.target.value })} /></label>
+            <label className="field"><span>{t('What the tax is called')}</span>
+              <input id="ob-tax-label" value={tax.label} maxLength={20} onChange={(e) => setTax({ ...tax, label: e.target.value })} /></label>
+            <label className="check"><input id="ob-tax-incl" type="checkbox" checked={tax.incl} onChange={(e) => setTax({ ...tax, incl: e.target.checked })} />{t('Prices already include the tax')}</label>
+            {!rateOk && <p className="error span2">{t('Enter a tax rate between 0 and 100.')}</p>}
+            <p className="muted small span2">{t('These are the usual values for this country. Check them with your accountant; you can change them later in Settings.')} {t('Use 0 if you do not charge a sales tax.')}</p>
           </div>
         )}
         {step === 1 && (
@@ -103,7 +132,7 @@ export default function Onboarding() {
             <label className="field"><span>{t('Business name (English)')}</span><input id="ob-name" value={f.name} onChange={(e) => set('name', e.target.value)} /></label>
             <label className="field"><span>{t('Business name (Arabic)')}</span><input id="ob-name-ar" dir="rtl" value={f.name_ar} onChange={(e) => set('name_ar', e.target.value)} /></label>
             <label className="field"><span>{t('First branch name')}</span><input id="ob-branch" value={f.branch_name} placeholder={t('Main branch')} onChange={(e) => set('branch_name', e.target.value)} /></label>
-            <label className="field"><span>{t('VAT / tax number (optional)')}</span><input id="ob-tax" value={f.tax_number} onChange={(e) => set('tax_number', e.target.value)} /></label>
+            <label className="field"><span>{t('Tax number (optional)')}</span><input id="ob-tax" value={f.tax_number} onChange={(e) => set('tax_number', e.target.value)} /></label>
             <label className="field"><span>{t('Brand colour')}</span><input id="ob-color" type="color" value={f.brand_color} onChange={(e) => set('brand_color', e.target.value)} /></label>
           </div>
         )}

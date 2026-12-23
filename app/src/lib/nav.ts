@@ -1,7 +1,8 @@
-import { BarChart3, Bike, BookOpenCheck, Boxes, CalendarClock, CalendarDays, ChefHat, ClipboardList, Clock3, CreditCard, FileSignature, Fingerprint, IdCard, LayoutDashboard, Package, Receipt, Settings, ShoppingBag, Tag, Truck, Users, type LucideIcon } from 'lucide-react'
+import { BarChart3, Bike, BookOpenCheck, Boxes, CalendarClock, CalendarDays, ChefHat, ClipboardList, Clock3, CreditCard, FileSignature, Fingerprint, IdCard, LayoutDashboard, ListTodo, Lock, Package, Receipt, Settings, ShoppingBag, Tag, Truck, Users, type LucideIcon } from 'lucide-react'
 import { useSession } from './session'
 
-export interface NavItem { to: string; label: string; icon: LucideIcon; group: 'sell' | 'stock' | 'insight' | 'admin'; keys?: string }
+export interface NavItem { to: string; label: string; icon: LucideIcon; group: 'sell' | 'stock' | 'insight' | 'admin'; keys?: string; /** part of a higher package: the link opens Subscription */ locked?: boolean }
+export const LockIcon = Lock
 export const NAV_GROUPS: Record<NavItem['group'], string> = { sell: 'Sell & serve', stock: 'Catalogue & stock', insight: 'Insight & finance', admin: 'Team & settings' }
 
 /** The screens this user may open, for the sidebar and the command palette. */
@@ -19,6 +20,7 @@ export function useNav(): NavItem[] {
     { to: '/reservations', label: 'Reservations', icon: CalendarClock, group: 'sell', keys: 'tables waitlist حجوزات', show: s.has('reservations') && s.can('sale.create') },
     { to: '/orders', label: 'Orders', icon: ClipboardList, group: 'sell', keys: 'job cards preorders تذاكر طلبات', show: (s.has('job_cards') || s.has('preorders')) && s.can('sale.create') },
     { to: '/deliveries', label: 'Deliveries', icon: Bike, group: 'sell', keys: 'drivers توصيل', show: s.has('own_delivery') && (s.can('sale.create') || isDriver) },
+    { to: '/tasks', label: 'Tasks', icon: ListTodo, group: 'sell', keys: 'todo follow up reminders مهام متابعة', show: true },
     { to: '/kds', label: 'Kitchen', icon: ChefHat, group: 'sell', keys: 'kds مطبخ', show: s.can('kds.view') && s.has('kitchen') },
     { to: '/products', label: 'Products', icon: Package, group: 'stock', keys: 'items catalogue منتجات أصناف', show: any('catalog.manage', 'inventory.view', 'sale.create') },
     { to: '/inventory', label: 'Inventory', icon: Boxes, group: 'stock', keys: 'stock count expiry مخزون جرد', show: any('inventory.view', 'inventory.adjust', 'catalog.manage') },
@@ -26,11 +28,20 @@ export function useNav(): NavItem[] {
     { to: '/promotions', label: 'Promotions', icon: Tag, group: 'stock', keys: 'offers coupons عروض', show: s.has('promotions') && s.can('catalog.manage') },
     { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, group: 'insight', keys: 'kpi لوحة', show: any('sale.create', 'reports.all', 'inventory.view', 'finance.view') },
     { to: '/reports', label: 'Reports', icon: BarChart3, group: 'insight', keys: 'تقارير', show: s.can('reports.all') },
-    { to: '/accounting', label: 'Accounting', icon: BookOpenCheck, group: 'insight', keys: 'ledger journal محاسبة قيود', show: any('finance.view', 'finance.journal', 'expenses.create', 'payables.pay') },
+    { to: '/accounting', label: any('finance.view', 'finance.journal', 'payables.pay') ? 'Accounting' : 'Expenses', icon: any('finance.view', 'finance.journal', 'payables.pay') ? BookOpenCheck : Receipt, group: 'insight', keys: 'ledger journal محاسبة قيود', show: any('finance.view', 'finance.journal', 'expenses.create', 'payables.pay') },
     { to: '/hr', label: 'HR & payroll', icon: IdCard, group: 'admin', keys: 'employees salaries leave رواتب موظفين إجازات', show: any('hr.manage', 'payroll.run') },
     { to: '/attendance', label: 'Attendance', icon: Fingerprint, group: 'admin', keys: 'clock حضور', show: s.has('attendance') },
     { to: '/subscription', label: 'Subscription', icon: CreditCard, group: 'admin', keys: 'plan billing upgrade package اشتراك باقة ترقية', show: s.role === 'owner' },
     { to: '/settings', label: 'Settings', icon: Settings, group: 'admin', keys: 'إعدادات', show: s.role === 'owner' || any('staff.manage', 'settings.manage') },
   ]
+  // the owner sees what a higher package would open, so the way to it is one tap
+  const owner = s.role === 'owner'
+  const upsell = (want: string, kind: 'feature' | 'perm', key: string, label: string, icon: LucideIcon, group: NavItem['group']) => {
+    if (owner && s.needsPlan(kind, key)) all.push({ to: `/subscription?for=${want}`, label, icon, group, locked: true, show: true })
+  }
+  upsell('purchasing', 'feature', 'purchasing', 'Purchasing', Truck, 'stock')
+  upsell('promotions', 'feature', 'promotions', 'Promotions', Tag, 'stock')
+  upsell('accounting', 'perm', 'finance.view', 'Accounting', BookOpenCheck, 'insight')
+  upsell('payroll', 'perm', 'hr.manage', 'HR & payroll', IdCard, 'admin')
   return all.filter((x) => x.show)
 }

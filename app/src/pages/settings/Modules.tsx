@@ -1,6 +1,7 @@
 import { Bot, CalendarDays, Lock, MessageCircle, ScanLine, Ticket, UtensilsCrossed } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useT } from '../../lib/i18n'
+import { useNavigate } from 'react-router-dom'
+import { rn, useT } from '../../lib/i18n'
 import { useSession } from '../../lib/session'
 import { parseError, rpc, supabase } from '../../lib/supabase'
 import type { BusinessProfile, FeatureModule } from '../../lib/types'
@@ -14,26 +15,32 @@ export const POS_MODE: Record<BusinessProfile['pos_mode'], { label: string; hint
 
 /** Owner: business type and the modules switched on. Switching off hides a module and blocks its actions; data is kept. */
 export default function Modules() {
-  const { t, lang } = useT()
+  const { t } = useT()
   const s = useSession()
+  const go = useNavigate()
   const tn = s.tenant!
+  const [plans, setPlans] = useState<{ code: string; name_en: string; name_ar: string }[]>([])
   const [profiles, setProfiles] = useState<BusinessProfile[]>([])
   const [mods, setMods] = useState<FeatureModule[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
-  const nm = (x: { name_en: string; name_ar: string }) => (lang === 'ar' ? x.name_ar : x.name_en)
+  const nm = (x: { name_en: string; name_ar: string }) => rn(x.name_en, x.name_ar)
+  const planName = (code: string) => { const p = plans.find((x) => x.code === code); return p ? nm(p) : code }
 
   useEffect(() => {
     void Promise.all([
       supabase.from('business_profiles').select('*').order('sort'),
       supabase.from('feature_modules').select('*').order('sort'),
-    ]).then(([p, m]) => { setProfiles((p.data ?? []) as BusinessProfile[]); setMods((m.data ?? []) as FeatureModule[]) })
+      supabase.from('plans').select('code, name_en, name_ar'),
+    ]).then(([p, m, pl]) => { setProfiles((p.data ?? []) as BusinessProfile[]); setMods((m.data ?? []) as FeatureModule[]); setPlans((pl.data ?? []) as typeof plans) })
   }, [])
 
   const profile = profiles.find((p) => p.key === tn.business_profile)
   const on = (k: string) => Boolean(tn.features?.[k])
 
   async function toggle(m: FeatureModule, value: boolean) {
+    // switching on something from a higher package goes straight to that package
+    if (value && s.needsPlan('feature', m.key)) { go(`/subscription?for=${m.key}`); return }
     setBusy(m.key); setMsg(null)
     try {
       await rpc('set_feature', { p_tenant: tn.id, p_key: m.key, p_on: value })
@@ -84,12 +91,14 @@ export default function Modules() {
         <ul className="mod-list">
           {built.map((m) => {
             const rec = profile?.modules[m.key]
+            const need = s.needsPlan('feature', m.key)
+            const isOn = on(m.key) && !need
             return (
               <li key={m.key}>
-                <div><b>{nm(m)}</b>{rec === 2 && <span className="pill">{t('Recommended for you')}</span>}{rec === 1 && <span className="pill muted-pill">{t('Suggested')}</span>}
+                <div><b>{nm(m)}</b>{need && <span className="pill warn" data-plan={need}><Lock size={11} aria-hidden="true" /> {t('From the {plan} package', { plan: planName(need) })}</span>}{rec === 2 && <span className="pill">{t('Recommended for you')}</span>}{rec === 1 && <span className="pill muted-pill">{t('Suggested')}</span>}
                   <p className="muted small">{t(MOD_HINT[m.key] ?? '')}</p></div>
-                <button role="switch" aria-checked={on(m.key)} aria-label={nm(m)} id={`mod-${m.key}`} className={`switch ${on(m.key) ? 'on' : ''}`}
-                  disabled={busy !== null} onClick={() => void toggle(m, !on(m.key))}><i /></button>
+                <button role="switch" aria-checked={isOn} aria-label={nm(m)} id={`mod-${m.key}`} className={`switch ${isOn ? 'on' : ''}`}
+                  disabled={busy !== null} onClick={() => void toggle(m, !isOn)}><i /></button>
               </li>)
           })}
         </ul>

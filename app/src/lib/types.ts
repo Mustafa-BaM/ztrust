@@ -45,7 +45,7 @@ export interface TenantSettings {
   petty_custodian?: string
   hr_insurance_base?: 'basic' | 'gross'
   /** receipt labels: both languages (default), English or Arabic */
-  receipt_langs?: 'both' | 'en' | 'ar'
+  receipt_langs?: 'both' | 'en' | 'ar' | 'ui'
 }
 
 export interface ModifierGroup { id: string; name: string; name_ar: string | null; min_select: number; max_select: number; sort: number }
@@ -67,7 +67,7 @@ export interface WorkOrder {
 export interface OpenOrder { id: string; branch_id: string; table_id: string | null; label: string; guests: number | null; customer_id: string | null; lines: (CartLine & { modifiers?: string[]; modifier_names?: string | null })[]; status: string; opened_at: string }
 export interface DiningTable { id: string; branch_id: string; area: string; name: string; seats: number; x: number; y: number; shape: 'square' | 'round' | 'long'; is_active: boolean; qr_token?: string }
 
-export interface FeatureModule { key: string; name_en: string; name_ar: string; built: boolean; sort: number; universal?: boolean }
+export interface FeatureModule { key: string; name_en: string; name_ar: string; built: boolean; sort: number; universal?: boolean; min_plan?: string }
 export interface BusinessProfile {
   key: string; name_en: string; name_ar: string; family: 'food' | 'retail' | 'services' | 'wholesale'
   pos_mode: 'grid' | 'scan' | 'calendar' | 'ticket'; launch: boolean; modules: Record<string, 1 | 2>; sort: number
