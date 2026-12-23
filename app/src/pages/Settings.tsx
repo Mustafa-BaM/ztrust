@@ -395,7 +395,7 @@ function Staff() {
             return (
               <tr key={m.user_id} className={m.is_active ? '' : 'muted'}><td>{m.display_name}</td>
                 <td>{m.role === 'owner' ? s.roleName('owner', lang) : (
-                  <select id={`role-${m.user_id}`} value={m.role} disabled={busy || self} title={self ? selfTitle : undefined} onChange={(e) => void update(m, { role: e.target.value })}>{assignable.map(roleOption)}</select>)}</td>
+                  <select id={`role-${m.user_id}`} className="staff-role" value={m.role} disabled={busy || self} title={self ? selfTitle : undefined} onChange={(e) => void update(m, { role: e.target.value })}>{assignable.map(roleOption)}</select>)}</td>
                 <td className="small">{m.role === 'owner' ? t('All branches') : branchText(m)}</td>
                 <td>{m.role !== 'owner' && <input id={`act-${m.user_id}`} type="checkbox" aria-label={t('Active')} checked={m.is_active} disabled={busy || self} title={self ? selfTitle : undefined} onChange={(e) => void setActive(m, e.target.checked)} />}</td>
                 <StaffExtras m={m} onSaved={() => void load()} />

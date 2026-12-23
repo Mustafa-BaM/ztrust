@@ -1,5 +1,5 @@
 import { CalendarDays, Database } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Logo } from '../components/ui'
 import { countryName, currencyName, rn, useT } from '../lib/i18n'
@@ -27,6 +27,8 @@ export default function Onboarding() {
     branch_name: '', display_name: '', pin: '', brand_color: '#2346D8', language: lang,
   })
   const [sample, setSample] = useState(true)
+  // the device's country is suggested once, and never over a choice the owner already made
+  const picked = useRef(false)
   const [currencies, setCurrencies] = useState<string[]>([])
   // money and tax start from the country's usual values and stay editable: a shop may price in another currency or be exempt
   const [tax, setTax] = useState({ currency: '', rate: '', label: '', incl: true })
@@ -52,7 +54,7 @@ export default function Onboarding() {
       setCurrencies(((cu.data ?? []) as { code: string }[]).map((x) => x.code))
       // start on the country the device is set to, when we serve it
       const region = (() => { try { return new Intl.Locale(navigator.language).maximize().region } catch { return undefined } })()
-      if (region && list.some((x) => x.code === region)) setF((prev) => ({ ...prev, country_code: region }))
+      if (region && !picked.current && list.some((x) => x.code === region)) { picked.current = true; setF((prev) => ({ ...prev, country_code: region })) }
     })
   }, [])
 
@@ -88,7 +90,7 @@ export default function Onboarding() {
         {step === 0 && (
           <div className="grid2">
             <label className="field span2"><span>{t('Where is the business?')}</span>
-              <select id="ob-country" value={f.country_code} onChange={(e) => set('country_code', e.target.value)}>
+              <select id="ob-country" value={f.country_code} onChange={(e) => { picked.current = true; set('country_code', e.target.value) }}>
                 {sorted.map((c) => <option key={c.code} value={c.code}>{c.code === 'XX' ? t('Another country') : countryName(c.code, lang)}</option>)}
               </select></label>
             <label className="field"><span>{t('Currency')}</span>

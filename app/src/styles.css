@@ -955,3 +955,8 @@ table.compare td svg { vertical-align: middle } table.compare td svg.lucide-minu
 .mod-list li > form { flex: 1; min-width: 0 }
 /* Products header: the type tabs plus "Categories" break onto a second line on a phone instead of running off the screen */
 .seg.seg-wrap { flex: 0 1 auto; flex-wrap: wrap; max-width: 100% }
+/* priority pill on an appointment block and on a job card: small enough to sit beside the time or the number */
+.appt .pill { font-size: .66rem; padding: 0 6px; vertical-align: middle }
+.job .pill { font-size: .7rem; padding: 1px 7px }
+/* a "Try again" button inside an error line */
+.error > button.small { margin-inline-start: 8px }
