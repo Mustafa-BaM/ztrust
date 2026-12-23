@@ -90,7 +90,7 @@ export default {
   faq: [
     ['Bagaimana cara kerja masa coba gratis?', 'Buat akun dengan e-mail Anda. Anda mendapat 7 hari dengan semua fitur terbuka. Tidak perlu kartu.'],
     ['Apa yang terjadi setelah masa coba?', 'Anda memilih paket dari dalam aplikasi. Paket {free} tidak dibatasi waktu. Apa pun pilihan Anda, data Anda tetap tersimpan.'],
-    ['Apa beda tiap paket?', 'Paket {free} mencakup penjualan harian untuk satu pengguna di satu cabang. {starter} menambahkan pembelian, resep, promosi, loyalitas, dan penawaran harga untuk satu toko. {business} menambahkan akuntansi, penggajian, pesan antar, dan hingga 3 cabang. {pro} mencakup 3 cabang, dapat ditambah sesuai kebutuhan dengan harga per cabang yang lebih rendah, dan menghubungkan Z Trust ke sistem Anda yang lain. Tabel di bawah harga merinci tiap paket.'],
+    ['Apa beda tiap paket?', 'Paket {free} mencakup penjualan harian untuk satu pengguna di satu cabang. {starter} menambahkan pembelian, resep, promosi, loyalitas, dan penawaran harga untuk satu toko. {business} menambahkan akuntansi, penggajian, pesan antar, dan hingga 3 cabang. {pro} mencakup 3 cabang, bisa sampai 20 dengan harga lebih rendah untuk tiap cabang tambahan, dan menghubungkan Z Trust ke sistem Anda yang lain. Tabel di bawah harga merinci tiap paket.'],
     ['Bisakah saya ganti paket nanti?', 'Bisa. Naik atau turun paket kapan saja, dan data Anda tetap tersimpan. Dengan pembayaran tahunan, Anda gratis 2 bulan.'],
     ['Apakah bisa dipakai di negara saya?', 'Z Trust sudah disiapkan untuk lebih dari 80 negara. Pilih negara Anda saat mendaftar, lalu mata uang, nama pajak, dan tarifnya terisi. Tarif dan nama pajak bisa Anda ubah nanti di Pengaturan.'],
     ['Bahasa apa saja yang bisa dipakai tim saya?', 'Sebelas: Indonesia, Inggris, Arab, Spanyol, Prancis, Mandarin, Portugis, Rusia, Urdu, Turki, dan Jerman. Semuanya ada di setiap paket.'],
@@ -107,7 +107,7 @@ export default {
     'Purchasing, recipes and expiry dates': 'Pembelian, resep, dan tanggal kedaluwarsa',
     '1 branch included, up to 3, with 15 users each': 'Termasuk 1 cabang, maksimal 3, masing-masing 15 pengguna',
     'Cost and margin reports': 'Laporan harga modal dan margin',
-    '3 branches included, with 25 users each': 'Termasuk 3 cabang, masing-masing 25 pengguna',
+    '3 branches included, up to 20, with 25 users each': 'Termasuk 3 cabang, maksimal 20, masing-masing 25 pengguna',
     'The lowest price for each extra branch': 'Harga terendah untuk setiap cabang tambahan',
     'Up to 100,000 products': 'Hingga 100.000 produk',
     'API and webhooks for your other systems': 'API dan webhook untuk sistem Anda yang lain',

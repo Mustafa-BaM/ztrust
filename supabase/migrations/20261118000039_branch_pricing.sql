@@ -20,7 +20,7 @@ update public.plans set monthly_cents = 1500, annual_cents = 15000, included_bra
 update public.plans set monthly_cents = 2900, annual_cents = 29000, included_branches = 1, max_branches = 3, extra_branch_monthly_cents = 1500, extra_branch_annual_cents = 15000,
   users_per_branch = 15, max_users = 15, max_items = 10000,
   tagline_en = 'Sales, books and payroll together', tagline_ar = 'المبيعات والمحاسبة والرواتب معاً' where code = 'business';
-update public.plans set monthly_cents = 6900, annual_cents = 69000, included_branches = 3, max_branches = null, extra_branch_monthly_cents = 1200, extra_branch_annual_cents = 12000,
+update public.plans set monthly_cents = 6900, annual_cents = 69000, included_branches = 3, max_branches = 20, extra_branch_monthly_cents = 1200, extra_branch_annual_cents = 12000,
   users_per_branch = 25, max_users = 75, max_items = 100000 where code = 'pro';
 
 -- ---------------------------------------------------------------- what each package opens
@@ -46,7 +46,7 @@ update public.plans set highlights = '[
   {"en":"Delivery apps and your own drivers","ar":"تطبيقات التوصيل وسائقوك"},
   {"en":"Branch transfers and central kitchen","ar":"التحويل بين الفروع والمطبخ المركزي"}]'::jsonb where code = 'business';
 update public.plans set highlights = '[
-  {"en":"3 branches included, with 25 users each","ar":"3 فروع مشمولة، و25 مستخدماً لكل فرع"},
+  {"en":"3 branches included, up to 20, with 25 users each","ar":"3 فروع مشمولة وحتى 20 فرعاً، و25 مستخدماً لكل فرع"},
   {"en":"Everything in Business","ar":"كل ما في باقة الأعمال"},
   {"en":"The lowest price for each extra branch","ar":"أقل سعر لكل فرع إضافي"},
   {"en":"Up to 100,000 products","ar":"حتى 100,000 صنف"},
@@ -231,6 +231,22 @@ begin
   update subscription_events set status = 'done', kind = 'activated', provider = p_provider, provider_ref = p_provider_ref where id = p_request;
   return jsonb_build_object('status', 'active', 'plan', e.to_plan, 'renews_at', v_until);
 end $$;
+
+-- ---------------------------------------------------------------- unpaid businesses per owner
+-- Without this, one person could open a Free business per branch, or a new trial every week. Paid businesses are not counted.
+create or replace function public.unpaid_business_gate() returns trigger language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if new.role <> 'owner' or not new.is_active then return new; end if;
+  select count(*) into n from memberships m join tenants t on t.id = m.tenant_id
+   where m.user_id = new.user_id and m.role = 'owner' and m.is_active and m.tenant_id <> new.tenant_id
+     and (t.plan = 'trial' or coalesce(_effective_plan(t.id), 'free') = 'free');
+  if n >= 2 then raise exception 'You already have two businesses on trial or on the Free package. Upgrade one of them to open another.' using errcode = 'ZT422', hint = 'plan_limit:businesses'; end if;
+  return new;
+end $$;
+drop trigger if exists unpaid_business_gate on public.memberships;
+create trigger unpaid_business_gate before insert on public.memberships for each row execute function public.unpaid_business_gate();
+revoke execute on function public.unpaid_business_gate() from public, anon, authenticated;
 
 -- ---------------------------------------------------------------- businesses already paying keep what they had until they renew
 do $$

@@ -45,8 +45,8 @@ begin
   -- ---------------------------------------------------------------- branches are paid for
   assert public._plan_price('business','monthly',1) = 2900 and public._plan_price('business','monthly',2) = 4400 and public._plan_price('business','monthly',3) = 5900
      and public._plan_price('pro','monthly',1) = 6900 and public._plan_price('pro','monthly',3) = 6900 and public._plan_price('pro','monthly',10) = 15300
-     and public._plan_price('pro','monthly',50) = 63300 and public._plan_price('pro','annual',4) = 81000, 'price list by branches';
-  assert not exists (select 1 from plans where max_users is null or max_items is null), 'no package is unlimited';
+     and public._plan_price('pro','monthly',20) = 27300 and public._plan_price('pro','annual',4) = 81000, 'price list by branches';
+  assert not exists (select 1 from plans where max_users is null or max_items is null or max_branches is null), 'no package is unlimited';
   -- upgrade straight away: the whole Starter month is still unused, so it is taken off
   r := public.request_plan_change(v_t, 'business', 'monthly', 2);
   assert (r->>'credit_cents')::int between 1490 and 1500 and (r->>'amount_cents')::int + (r->>'credit_cents')::int = 4400, 'unused time credited: ' || r::text;
@@ -64,6 +64,13 @@ begin
   -- one more branch: only the difference is due
   r := public.request_plan_change(v_t, 'business', 'monthly', 3);
   assert (r->>'amount_cents')::int between 1500 and 1510, 'only the extra branch is due: ' || r::text;
+  begin perform public.request_plan_change(v_t, 'pro', 'monthly', 21); assert false, 'Pro stops at 20';
+  exception when sqlstate 'ZT422' then null; end;
+  -- one paid business and two unpaid ones are fine; a third unpaid one is refused
+  perform public.create_tenant('{"name":"Second","country_code":"KW","business_profile":"cafe"}');
+  perform public.create_tenant('{"name":"Third","country_code":"KW","business_profile":"cafe"}');
+  begin perform public.create_tenant('{"name":"Fourth","country_code":"KW","business_profile":"cafe"}'); assert false, 'two unpaid businesses at most';
+  exception when sqlstate 'ZT422' then null; end;
   -- halfway through the month the credit is half
   update tenants set plan_renews_at = now() + (now() + interval '1 month' - now()) / 2 where id = v_t;
   r := public.request_plan_change(v_t, 'pro', 'monthly', 10);

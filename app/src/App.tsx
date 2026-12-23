@@ -19,6 +19,7 @@ import Kds from './pages/Kds'
 import Purchasing from './pages/Purchasing'
 import Dashboard from './pages/Dashboard'
 import Login from './pages/Login'
+import NewPassword from './pages/NewPassword'
 import Onboarding from './pages/Onboarding'
 import Subscription from './pages/Subscription'
 import PayLink from './pages/PayLink'
@@ -37,6 +38,7 @@ function Guarded() {
   const { t } = useT()
   if (s.loading) return <div className="splash">{t('Loading…')}</div>
   if (!s.session) return <Login />
+  if (s.settingPassword) return <NewPassword />
   if (!s.tenant) return <Onboarding />
   return (
     <Routes>

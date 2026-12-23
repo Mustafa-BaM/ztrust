@@ -65,9 +65,9 @@ const FALLBACK = [
     { en: '1 branch included, up to 3, with 15 users each', ar: 'فرع واحد مشمول وحتى 3 فروع، و15 مستخدماً لكل فرع' }, { en: 'Everything in Starter', ar: 'كل ما في باقة البداية' },
     { en: 'Full accounting: journal, statements, tax return', ar: 'محاسبة كاملة: القيود والقوائم المالية والإقرار الضريبي' }, { en: 'Payroll and attendance', ar: 'الرواتب والحضور' }, { en: 'Cost and margin reports', ar: 'تقارير التكلفة وهامش الربح' },
     { en: 'Delivery apps and your own drivers', ar: 'تطبيقات التوصيل وسائقوك' }, { en: 'Branch transfers and central kitchen', ar: 'التحويل بين الفروع والمطبخ المركزي' }] },
-  { code: 'pro', name_en: 'Pro', name_ar: 'الاحترافية', tagline_en: 'For chains and wholesalers', tagline_ar: 'للسلاسل وتجار الجملة', monthly_cents: 6900, annual_cents: 69000, included_branches: 3, max_branches: null,
+  { code: 'pro', name_en: 'Pro', name_ar: 'الاحترافية', tagline_en: 'For chains and wholesalers', tagline_ar: 'للسلاسل وتجار الجملة', monthly_cents: 6900, annual_cents: 69000, included_branches: 3, max_branches: 20,
     extra_branch_monthly_cents: 1200, extra_branch_annual_cents: 12000, users_per_branch: 25, max_users: 75, max_items: 100000, is_popular: false, highlights: [
-    { en: '3 branches included, with 25 users each', ar: '3 فروع مشمولة، و25 مستخدماً لكل فرع' }, { en: 'Everything in Business', ar: 'كل ما في باقة الأعمال' }, { en: 'The lowest price for each extra branch', ar: 'أقل سعر لكل فرع إضافي' },
+    { en: '3 branches included, up to 20, with 25 users each', ar: '3 فروع مشمولة وحتى 20 فرعاً، و25 مستخدماً لكل فرع' }, { en: 'Everything in Business', ar: 'كل ما في باقة الأعمال' }, { en: 'The lowest price for each extra branch', ar: 'أقل سعر لكل فرع إضافي' },
     { en: 'Up to 100,000 products', ar: 'حتى 100,000 صنف' }, { en: 'API and webhooks for your other systems', ar: 'ربط برمجي API و Webhooks مع أنظمتك الأخرى' }] },
 ]
 async function loadPlans() {
