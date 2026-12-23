@@ -1026,3 +1026,8 @@ table.compare td svg { vertical-align: middle } table.compare td svg.lucide-minu
    so it covered the end of the Net figure whenever the table scrolled sideways. Make it the 34px the offsets expect. */
 table.payroll th:last-child { min-width: 0 }
 table.payroll tr > :last-child { padding-inline: 1px }
+
+/* advances: the name keeps its line on a phone; the list scrolls sideways inside its frame */
+.list .nw { white-space: nowrap }
+table.adv-list { min-width: 620px }
+table.adv-list td.num { white-space: nowrap }

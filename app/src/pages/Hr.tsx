@@ -23,6 +23,8 @@ interface LeaveRow { id: string; employee_id: string; kind: string; from_date: s
 const daysTo = (d: string | null) => (d ? Math.round((Date.parse(d) - Date.parse(today())) / 86400000) : null)
 const span = (from: string, to: string) => (from && to ? Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1 : 0)
 /** A plain message for a failed save or load (translated by the caller). */
+type Advance = { id: string; employee_id: string; amount: number; monthly_deduction: number; recovered: number; given_on: string; note: string | null; paid_from: string | null
+  cancelled_at: string | null; cancel_reason: string | null; returned: number | null }
 const keyOf = (e: unknown) => { const p = parseError(e); return p.kind === 'message' ? p.message : 'Not allowed' }
 
 /** Simple HR: employees and their documents, leave, advances and the monthly payroll. */
@@ -250,7 +252,9 @@ function Advances() {
   const { rows: emps, error: empErr } = useEmployees()
   const approval = useApproval()
   const confirm = useConfirm()
-  const [rows, setRows] = useState<{ id: string; employee_id: string; amount: number; monthly_deduction: number; recovered: number; given_on: string; note: string | null }[]>([])
+  const [rows, setRows] = useState<Advance[]>([])
+  const [edit, setEdit] = useState<{ row: Advance; monthly: string; note: string } | null>(null)
+  const [stop, setStop] = useState<{ row: Advance; reason: string; to: string } | null>(null)
   const [f, setF] = useState({ employee_id: '', amount: '', monthly: '', paid_from: 'bank', note: '' })
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState<string | null>(null)
@@ -269,13 +273,32 @@ function Advances() {
     const monthly = f.monthly.trim() ? toMinor(f.monthly, d) : amount
     if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(monthly) || monthly <= 0) { setError(t('Enter a valid amount')); return }
     if (monthly > amount) { setError(t('The monthly deduction cannot be more than the advance')); return }
-    // there is no way to take an advance back from this screen, so ask first
     if (!(await confirm({ title: t('Give {name} an advance of {amount}?', { name: ename(f.employee_id), amount: fmt(amount, tn, lang) }), confirmLabel: t('Give advance'),
-      body: t('The money is paid out now and {monthly} is deducted from each salary. An advance cannot be changed or cancelled here afterwards.', { monthly: fmt(monthly, tn, lang) }) }))) return
+      body: t('The money is paid out now and {monthly} is deducted from each salary.', { monthly: fmt(monthly, tn, lang) }) }))) return
     setBusy(true)
     const r = await approval.run(() => rpc('give_advance', { p: { employee_id: f.employee_id, amount, monthly_deduction: monthly, paid_from: f.paid_from, note: f.note.trim() || null } }).then(() => true))
     setBusy(false)
     if (r) { setF({ ...f, amount: '', monthly: '', note: '' }); setDone(t('Advance recorded.')); void load() }
+  }
+  const left = (r: Advance) => r.amount - r.recovered - (r.returned ?? 0)
+  const PLACE: Record<string, string> = { bank: 'Bank', cash_safe: 'Safe', petty_cash: 'Petty cash' }
+  async function saveEdit() {
+    if (!edit || busy) return
+    const monthly = toMinor(edit.monthly, d)
+    if (!Number.isFinite(monthly) || monthly <= 0) { setError(t('Enter a valid amount')); return }
+    if (monthly > edit.row.amount) { setError(t('The monthly deduction cannot be more than the advance')); return }
+    setBusy(true); setDone(null)
+    const r = await approval.run(() => rpc('update_advance', { p_id: edit.row.id, p_monthly: monthly, p_note: edit.note.trim() }).then(() => true))
+    setBusy(false)
+    if (r) { setEdit(null); setDone(t('Advance updated.')); void load() }
+  }
+  async function cancelAdvance() {
+    if (!stop || busy) return
+    if (!stop.reason.trim()) { setError(t('Write the reason')); return }
+    setBusy(true); setDone(null)
+    const r = await approval.run(() => rpc('cancel_advance', { p_id: stop.row.id, p_reason: stop.reason.trim(), p_returned_to: stop.to }).then(() => true))
+    setBusy(false)
+    if (r) { setStop(null); setDone(t('Advance cancelled.')); void load() }
   }
   return (
     <div className="stack">
@@ -290,11 +313,36 @@ function Advances() {
       </form>
       {(approval.error || empErr) && <p className="error" role="alert">{approval.error ?? empErr}</p>}
       {done && <p className="success" role="status">{done}</p>}
-      {rows.length === 0 ? <Empty title={t('No advances')} /> : <div className="table-wrap"><table className="list compact">
-        <thead><tr><th>{t('Employee')}</th><th>{t('Date')}</th><th className="num">{t('Amount')}</th><th className="num">{t('Per month')}</th><th className="num">{t('Still to recover')}</th></tr></thead>
-        <tbody>{rows.map((r) => <tr key={r.id}><td>{ename(r.employee_id)}{r.note && <span className="muted small"> · {r.note}</span>}</td><td>{r.given_on}</td><td className="num">{fmt(r.amount, tn, lang)}</td>
-          <td className="num">{fmt(r.monthly_deduction, tn, lang)}</td><td className="num">{fmt(r.amount - r.recovered, tn, lang)}</td></tr>)}</tbody></table></div>}
-      <p className="muted small">{t('An advance cannot be changed here once it is given. To skip or lower one month\'s instalment, change the Advance column in that month\'s payroll draft.')}</p>
+      {rows.length === 0 ? <Empty title={t('No advances')} /> : <div className="table-wrap"><table className="list compact adv-list">
+        <thead><tr><th>{t('Employee')}</th><th>{t('Date')}</th><th className="num">{t('Amount')}</th><th className="num">{t('Per month')}</th><th className="num">{t('Still to recover')}</th><th /></tr></thead>
+        <tbody>{rows.map((r) => <tr key={r.id} className={r.cancelled_at ? 'muted' : ''}><td>{ename(r.employee_id)}{r.cancelled_at && <span className="tag">{t('Cancelled')}</span>}
+            {(r.note || r.cancel_reason) && <div className="muted small">{[r.note, r.cancel_reason].filter(Boolean).join(' · ')}</div>}</td>
+          <td className="nw">{r.given_on}</td><td className="num">{fmt(r.amount, tn, lang)}</td>
+          <td className="num">{r.cancelled_at ? '—' : fmt(r.monthly_deduction, tn, lang)}</td><td className="num">{fmt(left(r), tn, lang)}</td>
+          <td className="nw">{!r.cancelled_at && left(r) > 0 && <>
+            <button type="button" className="ghost small" data-adv-edit={r.id} onClick={() => { setError(null); setEdit({ row: r, monthly: num(r.monthly_deduction, d), note: r.note ?? '' }) }}>{t('Edit')}</button>
+            <button type="button" className="ghost small" data-adv-cancel={r.id} onClick={() => { setError(null); setStop({ row: r, reason: '', to: r.paid_from ?? 'bank' }) }}>{t('Cancel advance')}</button></>}</td></tr>)}</tbody></table></div>}
+      <p className="muted small">{t('The amount of an advance is fixed once it is given; the monthly deduction can be changed. To skip or lower one month only, change the Advance column in that month\'s payroll draft.')}</p>
+      {edit && <Modal title={`${t('Edit advance')} · ${ename(edit.row.employee_id)}`} onClose={() => setEdit(null)}>
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); void saveEdit() }}>
+          <p className="muted small">{t('Advance of {amount}; {left} still to recover.', { amount: fmt(edit.row.amount, tn, lang), left: fmt(left(edit.row), tn, lang) })}</p>
+          <label className="field"><span>{t('Deduct per month')}</span><input id="adv-edit-monthly" inputMode="decimal" autoFocus value={edit.monthly} onChange={(e) => setEdit({ ...edit, monthly: e.target.value })} /></label>
+          <label className="field"><span>{t('Note')}</span><input id="adv-edit-note" value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} /></label>
+          <p className="muted small">{t('A payroll still in draft follows the new deduction. A payroll that is already posted does not change.')}</p>
+          {approval.error && <p className="error" role="alert">{approval.error}</p>}
+          <div className="row end"><button type="button" className="ghost" onClick={() => setEdit(null)}>{t('Go back')}</button><button id="adv-edit-save" className="primary" disabled={busy}>{t('Save')}</button></div>
+        </form></Modal>}
+      {stop && <Modal title={`${t('Cancel advance')} · ${ename(stop.row.employee_id)}`} onClose={() => setStop(null)}>
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); void cancelAdvance() }}>
+          <p>{t('{amount} has not been deducted from pay yet. Cancelling records that this money came back, and payroll stops deducting it.', { amount: fmt(left(stop.row), tn, lang) })}</p>
+          {stop.row.recovered > 0 && <p className="muted small">{t('{amount} already deducted from pay stays as it is.', { amount: fmt(stop.row.recovered, tn, lang) })}</p>}
+          <label className="field"><span>{t('Money returned to')}</span><select id="adv-cancel-to" value={stop.to} onChange={(e) => setStop({ ...stop, to: e.target.value })}>
+            {Object.entries(PLACE).map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}</select></label>
+          <label className="field"><span>{t('Reason')}</span><input id="adv-cancel-reason" required autoFocus value={stop.reason} onChange={(e) => setStop({ ...stop, reason: e.target.value })} /></label>
+          <p className="muted small">{t('The entry made when the advance was given stays in the accounts; a new entry returns the money. This cannot be undone.')}</p>
+          {approval.error && <p className="error" role="alert">{approval.error}</p>}
+          <div className="row end"><button type="button" className="ghost" onClick={() => setStop(null)}>{t('Go back')}</button><button id="adv-cancel-yes" className="danger" disabled={busy}>{t('Cancel advance')}</button></div>
+        </form></Modal>}
       {approval.dialog}
       {confirm.element}
     </div>

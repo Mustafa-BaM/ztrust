@@ -62,6 +62,9 @@ export const HELP: Record<string, HelpTopic[]> = {
       tip: 'One phone number belongs to one customer, so the till finds them in a second.' },
     { q: 'How do I see what a customer owes and bought?', keys: 'statement balance كشف حساب',
       steps: ['Open the customer. [[Balance owed]] and [[Net purchases]] are at the top.', 'Press [[Statement of account]] for every invoice and payment in a period, ready to print.', 'Use [[Add note]] to keep a follow-up date.'] },
+    { q: 'How do I remove a customer?', keys: 'archive delete remove أرشفة حذف',
+      steps: ['Open the customer and press [[Archive]]. They leave the lists and the till; their sales and statement stay.', 'Press [[Archived]] above the list to see archived customers, and [[Restore]] to bring one back.', '[[Delete]] works only for a customer with no sales or other records.'],
+      tip: 'A customer who still owes money cannot be archived until the balance is settled.' },
   ],
   '/calendar': [
     { q: 'How do I book an appointment?', keys: 'booking appointment موعد حجز',
@@ -164,6 +167,9 @@ export const HELP: Record<string, HelpTopic[]> = {
       tip: '[[Print payslips]] gives one slip per employee; [[Bank transfer file (CSV)]] is for the bank.' },
     { q: 'How do I record leave or a salary advance?', keys: 'leave advance loan إجازة سلفة',
       steps: ['Press [[Record leave]], choose the employee, the kind and the dates.', 'For an advance press [[Give advance]] and type the amount and the monthly deduction.', 'The payroll takes the deduction each month until it is recovered.'] },
+    { q: 'How do I change or cancel an advance?', keys: 'advance cancel edit سلفة إلغاء تعديل',
+      steps: ['Open the [[Advances]] tab.', 'Press [[Edit]] beside the advance to change the monthly deduction.', 'Press [[Cancel advance]] when the employee pays the rest back: choose where the money returned and write the reason.'],
+      tip: 'What payroll already deducted stays as it is. Only the part still to recover is returned.' },
   ],
   '/attendance': [
     { q: 'How do staff clock in and out?', keys: 'clock attendance حضور انصراف',

@@ -79,6 +79,11 @@ export function QuickAdd<T extends { id: string }>({ kind, onCreated, label, pre
     Object.assign(row, preset ?? {})
     setBusy(true); setErr(null)
     const { data, error } = await supabase.from(k.table).insert(row).select().single()
+    if (error?.code === '23505' && kind === 'customer' && row.phone) {
+      // the number belongs to an archived customer who is no longer on the list: use that customer, the document brings them back
+      const { data: old } = await supabase.from('customers').select('*').eq('tenant_id', tn.id).eq('phone', row.phone).maybeSingle()
+      if (old && old.is_active === false) { setBusy(false); setOpen(false); onCreated(old as T); return }
+    }
     setBusy(false)
     if (error) { setErr(error.code === '23505' ? t('This already exists') : t(friendly(error.message))); return }
     setOpen(false); onCreated(data as T)

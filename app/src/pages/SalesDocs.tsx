@@ -120,7 +120,7 @@ function DocEditor({ doc, customers, onCustomer, onClose, onSaved }: { doc: Part
           <div className="field"><span><label htmlFor="sd-customer">{t('Customer')}</label></span>
             <div className="with-add">
               <select id="sd-customer" value={f.customer_id} onChange={(e) => setF({ ...f, customer_id: e.target.value })}>
-                <option value="">{doc.kind === 'quotation' ? t('— not yet —') : '—'}</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.phone ? ` · ${c.phone}` : ''}</option>)}</select>
+                <option value="">{doc.kind === 'quotation' ? t('— not yet —') : '—'}</option>{customers.filter((c) => c.is_active !== false || c.id === f.customer_id).map((c) => <option key={c.id} value={c.id}>{c.name}{c.phone ? ` · ${c.phone}` : ''}</option>)}</select>
               <button type="button" className="icon-btn" aria-label={t('Find a customer')} title={t('Find a customer')} onClick={() => setFinding(true)}><Search size={16} aria-hidden="true" /></button>
               <QuickAdd<Customer> kind="customer" onCreated={(c) => { onCustomer(c); setF((cur) => ({ ...cur, customer_id: c.id })) }} />
             </div></div>

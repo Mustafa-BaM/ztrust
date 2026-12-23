@@ -26,6 +26,9 @@ export default function Customers() {
   const [tagF, setTagF] = useState('')
   const [bdays, setBdays] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
+  const [archived, setArchived] = useState(false)
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
+  const confirm = useConfirm()
   const [params, setParams] = useSearchParams()
   const month = today().slice(5, 7)   // the shop's month, for birthdays
   useEffect(() => {
@@ -35,7 +38,7 @@ export default function Customers() {
   }, [params, setParams])
 
   const load = useCallback(async () => {
-    let query = supabase.from('customers').select('*').eq('tenant_id', tenant.id).order('name').limit(300)
+    let query = supabase.from('customers').select('*').eq('tenant_id', tenant.id).eq('is_active', !archived).order('name').limit(300)
     if (q) query = query.or(`name.ilike.%${q.replace(/[%,()]/g, '')}%,phone.ilike.%${q.replace(/[%,()]/g, '')}%`)
     const { data, error } = await query
     if (error) { setLoadFailed(true); return }
@@ -46,8 +49,24 @@ export default function Customers() {
     // a balance that could not be read shows "—", never a zero
     await Promise.all(list.filter((c) => c.credit_limit > 0).map(async (c) => { try { b[c.id] = await rpc<number>('customer_balance', { p_customer: c.id }) } catch { failed = true } }))
     setBal(b); setLoadFailed(failed)
-  }, [tenant.id, q])
+  }, [tenant.id, q, archived])
   useEffect(() => { void load() }, [load])
+  async function act(fn: string, args: Record<string, unknown>, done: string) {
+    try { await rpc(fn, args); setView(null); setNote({ ok: true, text: t(done) }); await load() }
+    catch (e) { const p = parseError(e); setView(null); setNote({ ok: false, text: t(p.kind === 'message' ? p.message : 'Not allowed') }) }
+  }
+  async function setActive(c: Customer, active: boolean) {
+    setNote(null)
+    if (!active && !(await confirm({ title: t('Archive {name}?', { name: c.name }), confirmLabel: t('Archive'),
+      body: t('They leave the customer lists and the till. Their sales and statement stay, and a new sale, order or booking brings them back.') }))) return
+    await act('archive_customer', { p_id: c.id, p_active: active }, active ? 'Customer restored.' : 'Customer archived.')
+  }
+  async function remove(c: Customer) {
+    setNote(null)
+    if (!(await confirm({ title: t('Delete {name} for good?', { name: c.name }), danger: true, confirmLabel: t('Delete'),
+      body: t('Only a customer with no sales, orders, bookings or other records can be deleted. This cannot be undone.') }))) return
+    await act('delete_customer', { p_id: c.id }, 'Customer deleted.')
+  }
   // the form starts from what is saved now (the price list may have been changed on the customer card a moment ago)
   async function openEdit(c: Customer) {
     const { data } = await supabase.from('customers').select('*').eq('id', c.id).maybeSingle()
@@ -61,20 +80,24 @@ export default function Customers() {
       {tab === 'gift' ? <GiftCards /> : <>
       <div className="row wrap"><input id="customers-q" className="search" placeholder={t('Search by name or phone')} value={q} onChange={(e) => setQ(e.target.value)} />
         <button className={`chipbtn ${bdays ? 'on' : ''}`} onClick={() => setBdays(!bdays)}>{t('Birthdays this month')}</button>
+        <button id="customers-archived" className={`chipbtn ${archived ? 'on' : ''}`} aria-pressed={archived} onClick={() => setArchived(!archived)}>{t('Archived')}</button>
         {[...new Set(rows.flatMap((c) => c.tags ?? []))].map((g) => <button key={g} className={`chipbtn ${tagF === g ? 'on' : ''}`} onClick={() => setTagF(tagF === g ? '' : g)}>#{g}</button>)}</div>
       {loadFailed && <p className="error" role="alert">{t(LOAD_FAILED)} <button className="ghost small" onClick={() => void load()}>{t('Try again')}</button></p>}
-      {rows.length === 0 ? (loadFailed ? null : <Empty title={q ? t('No customer matches this search.') : t('No customers yet.')} />) : (
+      {note && <p className={note.ok ? 'success' : 'error'} role={note.ok ? 'status' : 'alert'}>{note.text}</p>}
+      {rows.length === 0 ? (loadFailed ? null : <Empty title={q ? t('No customer matches this search.') : archived ? t('No archived customers.') : t('No customers yet.')} />) : (
         <div className="table-wrap"><table className="list">
           <thead><tr><th>{t('Name')}</th><th>{t('Phone')}</th><th className="num">{t('Credit limit')}</th><th className="num">{t('Balance owed')}</th><th /></tr></thead>
           <tbody>{rows.filter((c) => (!tagF || c.tags?.includes(tagF)) && (!bdays || (c.birthday ?? '').slice(5, 7) === month)).map((c) => (
             <tr key={c.id} tabIndex={0} className="clickable" onClick={() => setView(c)}><td>{c.name}{c.tags?.map((g) => <span key={g} className="tag">#{g}</span>)}{c.birthday && c.birthday.slice(5, 7) === month && <span className="tag promo">🎂 {c.birthday.slice(8, 10)}/{c.birthday.slice(5, 7)}</span>}</td><td className="mono">{c.phone}</td><td className="num">{c.credit_limit ? fmt(c.credit_limit, tenant, lang) : '—'}</td>
               <td className={`num ${(bal[c.id] ?? 0) > 0 ? 'bad' : ''}`}>{bal[c.id] != null ? fmt(bal[c.id], tenant, lang) : '—'}</td>
-              <td>{s.can('customers.manage') && <button className="ghost small" onClick={(e) => { e.stopPropagation(); void openEdit(c) }}>{t('Edit')}</button>}</td></tr>))}</tbody>
+              <td>{s.can('customers.manage') && (archived ? <button className="ghost small" data-restore={c.id} onClick={(e) => { e.stopPropagation(); void setActive(c, true) }}>{t('Restore')}</button>
+                : <button className="ghost small" onClick={(e) => { e.stopPropagation(); void openEdit(c) }}>{t('Edit')}</button>)}</td></tr>))}</tbody>
         </table></div>
       )}
       </>}
-      {view && <CustomerCard c={view} onClose={() => setView(null)} onEdit={() => { void openEdit(view); setView(null) }} />}
+      {view && <CustomerCard c={view} onClose={() => setView(null)} onEdit={() => { void openEdit(view); setView(null) }} onActive={(a) => void setActive(view, a)} onDelete={() => void remove(view)} />}
       {edit && <CustomerForm c={edit} onClose={() => setEdit(null)} onSaved={async () => { setEdit(null); await load() }} />}
+      {confirm.element}
     </div>
   )
 }
@@ -106,6 +129,11 @@ function CustomerForm({ c, onClose, onSaved }: { c: Partial<Customer>; onClose: 
     setErr(null); setBusy(true)
     // .select() after an update: no row back means the database refused it without raising an error
     const r = c.id ? await supabase.from('customers').update(row).eq('id', c.id).select('id').maybeSingle() : await supabase.from('customers').insert(row).select('id').single()
+    if (r.error && row.phone && /duplicate key value.*customers.*phone/.test(r.error.message)) {
+      // the number may belong to someone who was archived and is no longer on the list
+      const { data: old } = await supabase.from('customers').select('name, is_active').eq('tenant_id', s.tenant!.id).eq('phone', row.phone).maybeSingle()
+      if (old && old.is_active === false) { setBusy(false); setErr(t('This phone number belongs to {name}, who is archived. Open Archived to bring them back.', { name: old.name })); return }
+    }
     setBusy(false)
     if (r.error) { setErr(t(friendly(r.error.message))); return }
     if (!r.data) { setErr(t('Not allowed')); return }
@@ -133,7 +161,7 @@ function CustomerForm({ c, onClose, onSaved }: { c: Partial<Customer>; onClose: 
 }
 
 /** One customer: points, prepaid packages and memberships (with check-in), gift cards. */
-function CustomerCard({ c, onClose, onEdit }: { c: Customer; onClose: () => void; onEdit: () => void }) {
+function CustomerCard({ c, onClose, onEdit, onActive, onDelete }: { c: Customer; onClose: () => void; onEdit: () => void; onActive: (active: boolean) => void; onDelete: () => void }) {
   const { t, lang } = useT()
   const s = useSession()
   const tn = s.tenant!
@@ -171,8 +199,12 @@ function CustomerCard({ c, onClose, onEdit }: { c: Customer; onClose: () => void
       {tab === 'statement' && <Statement kind="ar" partyId={c.id} partyName={c.name} />}
       {tab === 'purchases' && <Purchases customerId={c.id} />}
       {tab === 'overview' && <div className="stack">
-        <div className="row between wrap"><p className="muted">{[c.phone, c.email, c.address].filter(Boolean).join(' · ')}</p>
-          {s.can('customers.manage') && <button id="cust-edit" className="ghost small" onClick={onEdit}>{t('Edit')}</button>}</div>
+        <div className="row between wrap"><p className="muted">{c.is_active === false && <span className="tag">{t('Archived')}</span>} {[c.phone, c.email, c.address].filter(Boolean).join(' · ')}</p>
+          {s.can('customers.manage') && <span className="row wrap">
+            <button id="cust-edit" className="ghost small" onClick={onEdit}>{t('Edit')}</button>
+            {c.is_active === false ? <button id="cust-restore" className="ghost small" onClick={() => onActive(true)}>{t('Restore')}</button>
+              : <button id="cust-archive" className="ghost small" onClick={() => onActive(false)}>{t('Archive')}</button>}
+            <button id="cust-delete" className="ghost small" onClick={onDelete}>{t('Delete')}</button></span>}</div>
         {loadFailed && <p className="error" role="alert">{t(LOAD_FAILED)} <button className="ghost small" onClick={() => void load()}>{t('Try again')}</button></p>}
         <CustomerTerms c={c} />
         {c.preferences && <p className="amber-note">{c.preferences}</p>}

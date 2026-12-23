@@ -53,7 +53,7 @@ export function CommandPalette({ nav, onClose }: { nav: NavItem[]; onClose: () =
     const safe = term.replace(/[%,()]/g, '')
     const id = window.setTimeout(async () => {
       const [c, i, sa, w] = await Promise.all([
-        s.can('sale.create') || s.can('customers.manage') ? supabase.from('customers').select('id, name, phone').eq('tenant_id', tn.id).or(`name.ilike.%${safe}%,phone.ilike.%${safe}%`).limit(5) : Promise.resolve({ data: [] }),
+        s.can('sale.create') || s.can('customers.manage') ? supabase.from('customers').select('id, name, phone').eq('tenant_id', tn.id).eq('is_active', true).or(`name.ilike.%${safe}%,phone.ilike.%${safe}%`).limit(5) : Promise.resolve({ data: [] }),
         supabase.from('items').select('id, name, name_ar, barcode, price').eq('tenant_id', tn.id).or(`name.ilike.%${safe}%,name_ar.ilike.%${safe}%,barcode.eq.${safe},sku.eq.${safe}`).limit(5),
         s.can('sale.create') || s.can('reports.all') ? supabase.from('sales').select('id, number, total, created_at').eq('tenant_id', tn.id).ilike('number', `%${safe}%`).order('created_at', { ascending: false }).limit(5) : Promise.resolve({ data: [] }),
         s.has('job_cards') || s.has('preorders') ? supabase.from('work_orders').select('id, number, reference, status').eq('tenant_id', tn.id).or(`number.ilike.%${safe}%,reference.ilike.%${safe}%,tags.ilike.%${safe}%`).limit(5) : Promise.resolve({ data: [] }),
