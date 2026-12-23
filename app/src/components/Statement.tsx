@@ -32,7 +32,7 @@ export function Statement({ kind, partyId, partyName }: { kind: 'ar' | 'ap'; par
       .then(setData).catch((e) => { const p = parseError(e); setData(null); setErr(t(p.kind === 'message' ? p.message : 'Not allowed')) })
   }, [tn.id, kind, partyId, range, t])
   const label = kind === 'ar' ? t('Customer owes') : t('We owe the supplier')
-  const table = data && (
+  const table = (t: ReturnType<typeof useT>['t']) => data && (
     <table className="list compact">
       <thead><tr><th>{t('Date')}</th><th>{t('Document')}</th><th>{t('Reference')}</th><th className="num">{t('Debit')}</th><th className="num">{t('Credit')}</th><th className="num">{t('Balance')}</th></tr></thead>
       <tbody>
@@ -51,15 +51,15 @@ export function Statement({ kind, partyId, partyName }: { kind: 'ar' | 'ap'; par
         <button className="ghost" disabled={!data} onClick={() => setPrinting(true)}><Printer size={16} />{t('Print statement')}</button>
       </div>
       {err && <p className="error" role="alert">{err}</p>}
-      {data && (data.rows.length === 0 && data.opening === 0 ? <p className="muted">{t('No postings in this period.')}</p> : <div className="table-wrap">{table}</div>)}
+      {data && (data.rows.length === 0 && data.opening === 0 ? <p className="muted">{t('No postings in this period.')}</p> : <div className="table-wrap">{table(t)}</div>)}
       {printing && data && (
-        <PrintDoc paper="a4" onDone={() => setPrinting(false)}>
+        <PrintDoc paper="a4" onDone={() => setPrinting(false)}>{(t) => (
           <div className="a4-doc">
             <header className="a4-head"><div><h1>{nameOf(tn)}</h1>{tn.tax_number && <div>{t('Tax number')}: {tn.tax_number}</div>}</div>
               <div><h2>{t('Statement of account')}</h2><div>{partyName}</div><div>{range.from} → {range.to}</div></div></header>
-            {table}
+            {table(t)}
             <p className="a4-foot">{label}: <b>{fmt(data.closing, tn, lang)}</b></p>
-          </div>
+          </div>)}
         </PrintDoc>)}
     </div>
   )

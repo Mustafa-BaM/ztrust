@@ -810,6 +810,8 @@ textarea { width: 100%; min-height: 44px; border: 1px solid var(--line); border-
 /* A4 documents (quotation, delivery note, statement, payslip) */
 .a4-doc { color: #111; font: 12px/1.45 var(--body), "IBM Plex Sans Arabic", system-ui, sans-serif; display: grid; gap: 12px }
 .a4-doc h1 { font-size: 18px; margin: 0 } .a4-doc h2 { font-size: 15px; margin: 0 }
+.a4-doc th { white-space: normal; vertical-align: bottom } .a4-doc .th2 { display: block; font-weight: 400; font-size: .86em; color: #444 }
+.a4-doc.wide { font-size: 10px } .a4-doc.wide th, .a4-doc.wide td { padding: 3px 4px }
 .a4-head { display: flex; justify-content: space-between; gap: 16px; border-bottom: 2px solid #111; padding-bottom: 8px }
 .a4-head > div:last-child { text-align: end }
 .a4-doc table { width: 100%; border-collapse: collapse } .a4-doc th, .a4-doc td { border-bottom: 1px solid #ccc; padding: 4px 6px; text-align: start } .a4-doc .num { text-align: end }

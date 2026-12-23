@@ -16,7 +16,7 @@ const PRESETS: { id: PresetId; label: string }[] = [
   { id: 'month', label: 'This month' }, { id: 'last_month', label: 'Last month' }, { id: 'custom', label: 'Custom' },
 ]
 /** What came back for one request; `key` says which report, period and filters it belongs to. */
-type Result = { key: string; data: Loaded; error?: undefined } | { key: string; error: string; data?: undefined }
+type Result = { key: string; data: Loaded; error?: undefined; source?: Map<string, [string, Record<string, string | number> | undefined]> } | { key: string; error: string; data?: undefined }
 interface Lists { staff: { user_id: string; display_name: string }[]; categories: { id: string; name: string; name_ar: string | null }[]; error: string | null }
 
 /**
@@ -57,13 +57,15 @@ export default function Reports() {
   useEffect(() => {
     if (badDates) return
     const ctrl = new AbortController()
+    // every label the report builds is remembered with the English it came from, so the printed copy can carry both languages
+    const source = new Map<string, [string, Record<string, string | number> | undefined]>()
     const ctx: Ctx = {
-      t, lang, tenant, tax: taxLabel(tenant), costs, branches: s.branches,
+      t: (x, vars) => { const out = t(x, vars); source.set(out, [x, vars]); return out }, lang, tenant, tax: taxLabel(tenant), costs, branches: s.branches,
       range: { from, to, branchId: byBranch && branch ? branch : null, tenantId: tenant.id, tz: s.branches.find((b) => b.id === branch)?.timezone },
       cashier: fCashier, category: fCategory, tender: fTender, opts: { signal: ctrl.signal, strict: true },
     }
     def.load(ctx).then(
-      (data) => { if (!ctrl.signal.aborted) setRes({ key, data }) },
+      (data) => { if (!ctrl.signal.aborted) setRes({ key, data, source }) },
       // a load that was cancelled belongs to a report that is no longer on screen: say nothing
       (e: unknown) => { if (!ctrl.signal.aborted) setRes({ key, error: friendly(e instanceof Error ? e.message : String((e as { message?: string })?.message ?? e)) }) },
     )
@@ -173,7 +175,7 @@ export default function Reports() {
         ) : !rows.length ? <Empty title={t(period ? 'No data for this period' : 'Nothing to show')} />
           : <ReportTable columns={cur.data.columns} rows={rows} totals={totals} sort={sort} onSort={(x) => setPicked({ id: def.id, sort: x })} fx={fx} />}
 
-      {printing && data && <ReportPrint title={t(def.label)} meta={meta} notes={data.notes ?? []} columns={data.columns} rows={rows} totals={totals} fx={fx} onDone={donePrinting} />}
+      {printing && data && <ReportPrint title={def.label} source={cur?.data ? cur.source : undefined} meta={meta} notes={data.notes ?? []} columns={data.columns} rows={rows} totals={totals} fx={fx} onDone={donePrinting} />}
     </div>
   )
 }

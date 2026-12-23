@@ -9,9 +9,7 @@ export const LANGS = [
 ] as const
 export type Lang = (typeof LANGS)[number]['code']
 type Dict = Record<string, string>
-type Ctx = { lang: Lang; dir: 'ltr' | 'rtl'; setLang: (l: Lang) => void; t: (s: string, vars?: Record<string, string | number>) => string
-  /** Set while a document is printed, so its labels follow the printing languages; null afterwards. */
-  setPrinting: (m: PrintLangs | null) => void }
+type Ctx = { lang: Lang; dir: 'ltr' | 'rtl'; setLang: (l: Lang) => void; t: (s: string, vars?: Record<string, string | number>) => string }
 
 const LOADERS: Record<Exclude<Lang, 'en' | 'ar'>, () => Promise<{ default: Dict }>> = {
   es: () => import('../locales/es.json'), fr: () => import('../locales/fr.json'), zh: () => import('../locales/zh.json'),
@@ -75,7 +73,6 @@ export function LangProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(read)
   const [dict, setDict] = useState<Dict>(() => (read() === 'ar' ? ar : {}))
   const [loaded, setLoaded] = useState<Lang>(() => (read() === 'ar' ? 'ar' : 'en'))
-  const [printing, setPrinting] = useState<PrintLangs | null>(null)
   const dir = isRtl(lang) ? 'rtl' : 'ltr'
   useEffect(() => {
     let live = true
@@ -92,15 +89,27 @@ export function LangProvider({ children }: { children: ReactNode }) {
   cur = { lang: loaded, dict }
   const t = useCallback((s: string, vars?: Record<string, string | number>) => {
     miss(s, dict)
+    let out = dict[s] ?? s
+    if (vars) for (const [k, v] of Object.entries(vars)) out = out.replaceAll(`{${k}}`, String(v))
+    return out
+  }, [dict])
+  const value = useMemo(() => ({ lang, dir: dir as 'ltr' | 'rtl', setLang, t }), [lang, dir, setLang, t])
+  return <LangCtx.Provider value={value}>{children}</LangCtx.Provider>
+}
+
+type T = Ctx['t']
+/** Around a document on its way to the printer: inside it, labels come in the languages the business prints. The screen behind is not touched. */
+export function PrintLang({ mode, children }: { mode: PrintLangs; children: ReactNode | ((t: T) => ReactNode) }) {
+  const c = useContext(LangCtx)
+  if (!c) throw new Error('LangProvider missing')
+  const value = useMemo<Ctx>(() => ({ ...c, t: (s, vars) => {
     const fill = (v: string) => { let out = v; if (vars) for (const [k, x] of Object.entries(vars)) out = out.replaceAll(`{${k}}`, String(x)); return out }
-    // while a document is being printed, its labels come in the languages the business prints
-    if (!printing) return fill(dict[s] ?? s)
+    const native = c.t(s, vars)
     // a value in another script (a tax name typed in Arabic, say) would land inside the English wording: such a label stays in one language
     const mixed = !!vars && Object.values(vars).some((x) => typeof x === 'string' && /[^\u0000-\u024f]/.test(x))
-    return mixed && (printing === 'both' || printing === 'ui_en') ? fill(dict[s] ?? s) : printLabel(printing, fill(s), fill(dict[s] ?? s), fill(ar[s] ?? s))
-  }, [dict, printing])
-  const value = useMemo(() => ({ lang, dir: dir as 'ltr' | 'rtl', setLang, t, setPrinting }), [lang, dir, setLang, t])
-  return <LangCtx.Provider value={value}>{children}</LangCtx.Provider>
+    return mixed && (mode === 'both' || mode === 'ui_en') ? native : printLabel(mode, fill(s), native, fill(ar[s] ?? s))
+  } }), [c, mode])
+  return <LangCtx.Provider value={value}>{typeof children === 'function' ? children(value.t) : children}</LangCtx.Provider>
 }
 
 export function useT() {
