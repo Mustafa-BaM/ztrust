@@ -993,7 +993,7 @@ export default function Pos() {
       {(dialog === 'customer' || pickOver) && catalog && (
         <CustomerPicker tenantId={tenant.id} customers={catalog.customers} online={online}
           onPick={(c) => { setCustomer(c); if (pickOver) setPickOver(false); else setDialog(null) }} onClose={() => { if (pickOver) setPickOver(false); else setDialog(null) }}
-          onCreated={(c) => patchCatalog((cur) => ({ ...cur, customers: [...cur.customers, c] }))} />
+          onCreated={(c) => patchCatalog((cur) => ({ ...cur, customers: [...cur.customers.filter((x) => x.id !== c.id), c] }))} />
       )}
       {dialog === 'incoming' && <IncomingOrders orders={incoming} tenant={tenant} onClose={() => setDialog(null)} onChanged={() => void loadIncoming()} onPay={(o) => void payKiosk(o)} />}
       {dialog === 'tables' && <TablesDialog branchId={s.branch.id} tenant={tenant} onClose={() => setDialog(null)} onOpen={(o, tb, label) => void openTable(o, tb, label)} />}

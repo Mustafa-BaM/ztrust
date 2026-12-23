@@ -128,6 +128,11 @@ await p.getByRole('button', { name: 'Exact cash' }).click(); await p.getByText('
 assert(sql(`select count(*) || ':' || bool_and(is_active) from customers where tenant_id='${T}' and phone='+96560000001'`) === '1:true', 'one customer for the phone, active again')
 assert(sql(`select c.name from sales s join customers c on c.id=s.customer_id where s.tenant_id='${T}' order by s.created_at desc limit 1`) === 'Old Regular', 'the sale is on the old customer')
 await p.getByRole('button', { name: 'New sale' }).click()
+// the same session offers them again without a reload
+await p.locator('.tile', { hasText: 'Charger' }).click(); await p.getByRole('button', { name: /Walk-in customer/ }).click()
+await p.fill('#cust-search', 'Old'); await p.getByRole('dialog').getByRole('button', { name: /^Old Regular/ }).click()
+await p.getByRole('button', { name: 'Exact cash' }).click(); await p.getByText('Sale complete').waitFor(); await p.getByRole('button', { name: 'New sale' }).click()
+assert(sql(`select count(*) from sales s join customers c on c.id=s.customer_id where s.tenant_id='${T}' and c.name='Old Regular'`) === '2', 'two sales on the returned customer')
 log('till: archived customer hidden; their phone picks them instead of a duplicate; the sale brought them back')
 
 // ---- now they have history: back on the list, and cannot be deleted
