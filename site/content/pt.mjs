@@ -90,7 +90,7 @@ export default {
   faq: [
     ['Como funciona o teste grátis?', 'Crie uma conta com o seu e-mail. Você tem 7 dias com tudo liberado. Não precisa de cartão.'],
     ['O que acontece depois do teste?', 'Você escolhe um plano dentro do aplicativo. O plano {free} não tem prazo para acabar. Seja qual for a escolha, os seus dados são mantidos.'],
-    ['Qual é a diferença entre os planos?', 'O plano {free} cobre a venda do dia a dia para um usuário em uma filial. O {starter} acrescenta compras, receitas, promoções, fidelidade e orçamentos para uma loja. O {business} acrescenta contabilidade, folha de pagamento, delivery e até 3 filiais. O {pro} inclui 3 filiais, permite adicionar quantas precisar por um preço menor cada e conecta o Z Trust aos seus outros sistemas. A tabela abaixo dos preços mostra cada um.'],
+    ['Qual é a diferença entre os planos?', 'O plano {free} cobre a venda do dia a dia para um usuário em uma filial. O {starter} acrescenta compras, receitas, promoções, fidelidade e orçamentos para uma loja. O {business} acrescenta contabilidade, folha de pagamento, delivery e até 3 filiais. O {pro} inclui 3 filiais, chega a 20 por um preço menor por filial extra e conecta o Z Trust aos seus outros sistemas. A tabela abaixo dos preços mostra cada um.'],
     ['Posso mudar de plano depois?', 'Sim. Mude quando quiser, para cima ou para baixo, e os seus dados são mantidos. No pagamento anual você ganha 2 meses grátis.'],
     ['Funciona no meu país?', 'O Z Trust está pronto para mais de 80 países. Escolha o seu no cadastro e a moeda, o nome do imposto e a alíquota já vêm preenchidos. Você pode alterar a alíquota e o nome do imposto depois, em Configurações.'],
     ['Que idiomas a minha equipe pode usar?', 'Onze: português, inglês, árabe, espanhol, francês, chinês, russo, urdu, turco, indonésio e alemão. Todos estão em todos os planos.'],
@@ -107,7 +107,7 @@ export default {
     'Purchasing, recipes and expiry dates': 'Compras, receitas e datas de validade',
     '1 branch included, up to 3, with 15 users each': '1 filial incluída, até 3, com 15 usuários em cada',
     'Cost and margin reports': 'Relatórios de custo e margem',
-    '3 branches included, with 25 users each': '3 filiais incluídas, com 25 usuários em cada',
+    '3 branches included, up to 20, with 25 users each': '3 filiais incluídas, até 20, com 25 usuários em cada',
     'The lowest price for each extra branch': 'O menor preço por filial extra',
     'Up to 100,000 products': 'Até 100.000 produtos',
     'API and webhooks for your other systems': 'API e webhooks para os seus outros sistemas',

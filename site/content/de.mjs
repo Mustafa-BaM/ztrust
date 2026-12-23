@@ -90,7 +90,7 @@ export default {
   faq: [
     ['Wie läuft der kostenlose Test ab?', 'Sie legen mit Ihrer E-Mail-Adresse ein Konto an. Dann haben Sie 7 Tage mit allen Funktionen. Eine Karte ist nicht nötig.'],
     ['Was passiert nach dem Test?', 'Sie wählen in der Anwendung ein Paket. Das Paket {free} ist zeitlich nicht begrenzt. Wofür Sie sich auch entscheiden, Ihre Daten bleiben erhalten.'],
-    ['Worin unterscheiden sich die Pakete?', 'Das Paket {free} deckt den täglichen Verkauf für einen Benutzer in einer Filiale ab. {starter} ergänzt Einkauf, Rezepte, Aktionen, Treueprogramm und Angebote für einen einzelnen Laden. {business} ergänzt Buchhaltung, Lohnabrechnung, Lieferung und bis zu 3 Filialen. {pro} enthält 3 Filialen, lässt sich um beliebig viele zu einem niedrigeren Preis je Filiale erweitern und verbindet Z Trust mit Ihren anderen Systemen. Die Tabelle unter den Preisen führt jedes Paket auf.'],
+    ['Worin unterscheiden sich die Pakete?', 'Das Paket {free} deckt den täglichen Verkauf für einen Benutzer in einer Filiale ab. {starter} ergänzt Einkauf, Rezepte, Aktionen, Treueprogramm und Angebote für einen einzelnen Laden. {business} ergänzt Buchhaltung, Lohnabrechnung, Lieferung und bis zu 3 Filialen. {pro} enthält 3 Filialen, reicht bis 20 zu einem niedrigeren Preis je weiterer Filiale und verbindet Z Trust mit Ihren anderen Systemen. Die Tabelle unter den Preisen führt jedes Paket auf.'],
     ['Kann ich das Paket später wechseln?', 'Ja. Sie können jederzeit in ein größeres oder kleineres Paket wechseln, Ihre Daten bleiben erhalten. Bei jährlicher Zahlung sind 2 Monate gratis.'],
     ['Funktioniert es in meinem Land?', 'Z Trust ist für über 80 Länder eingerichtet. Wählen Sie Ihres bei der Anmeldung, dann sind Währung, Steuerbezeichnung und Steuersatz eingetragen. Satz und Bezeichnung können Sie später in den Einstellungen ändern.'],
     ['Welche Sprachen kann mein Team nutzen?', 'Elf: Deutsch, Englisch, Arabisch, Spanisch, Französisch, Chinesisch, Portugiesisch, Russisch, Urdu, Türkisch und Indonesisch. Alle sind in jedem Paket enthalten.'],
@@ -107,7 +107,7 @@ export default {
     'Purchasing, recipes and expiry dates': 'Einkauf, Rezepte und Ablaufdaten',
     '1 branch included, up to 3, with 15 users each': '1 Filiale enthalten, bis zu 3, mit je 15 Benutzern',
     'Cost and margin reports': 'Kosten- und Margenberichte',
-    '3 branches included, with 25 users each': '3 Filialen enthalten, mit je 25 Benutzern',
+    '3 branches included, up to 20, with 25 users each': '3 Filialen enthalten, bis zu 20, mit je 25 Benutzern',
     'The lowest price for each extra branch': 'Der niedrigste Preis für jede weitere Filiale',
     'Up to 100,000 products': 'Bis zu 100.000 Artikel',
     'API and webhooks for your other systems': 'API und Webhooks für Ihre anderen Systeme',

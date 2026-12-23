@@ -91,7 +91,7 @@ export default {
   faq: [
     ['How does the free trial work?', 'Create an account with your e-mail. You get the full product for 7 days. No card is needed.'],
     ['What happens after the trial?', 'You choose a package inside the app. {free} stays free, with no time limit. Whichever you choose, your data is kept.'],
-    ['How do the packages differ?', '{free} covers daily selling for one user at one branch. {starter} adds purchasing, recipes, promotions, loyalty and quotations for a single shop. {business} adds accounting, payroll, delivery and up to 3 branches. {pro} includes 3 branches, lets you add as many as you need at a lower price each, and links Z Trust to your other systems. The table under the prices lists each one.'],
+    ['How do the packages differ?', '{free} covers daily selling for one user at one branch. {starter} adds purchasing, recipes, promotions, loyalty and quotations for a single shop. {business} adds accounting, payroll, delivery and up to 3 branches. {pro} includes 3 branches, takes up to 20 at a lower price for each extra one, and links Z Trust to your other systems. The table under the prices lists each one.'],
     ['Can I change my package later?', 'Yes. Move up or down at any time and your data is kept. Paying yearly gives you 2 months free.'],
     ['Does it work in my country?', 'Z Trust is set up for more than 80 countries. Choose yours at sign-up and the currency, tax name and rate are filled in. You can change the rate and the tax name later in Settings.'],
     ['Which languages can my team use?', 'Eleven: English, Arabic, Spanish, French, Chinese, Portuguese, Russian, Urdu, Turkish, Indonesian and German. All of them are in every package.'],

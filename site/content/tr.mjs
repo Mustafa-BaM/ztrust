@@ -90,7 +90,7 @@ export default {
   faq: [
     ['Ücretsiz deneme nasıl işliyor?', 'E-posta adresinizle bir hesap açın. 7 gün boyunca tüm özellikler açıktır. Kart gerekmez.'],
     ['Deneme bitince ne olur?', 'Uygulamanın içinden bir paket seçersiniz. {free} pakette süre sınırı yoktur. Hangisini seçerseniz seçin, verileriniz korunur.'],
-    ['Paketler arasındaki fark nedir?', '{free} paket, tek şubede tek kullanıcının günlük satışını karşılar. {starter} tek mağaza için satın alma, reçete, promosyon, sadakat ve teklif ekler. {business} muhasebe, bordro, teslimat ve 3 şubeye kadar kullanım ekler. {pro} 3 şube içerir, şube başına daha düşük fiyatla istediğiniz kadar şube eklemenizi sağlar ve Z Trust’ı diğer sistemlerinize bağlar. Fiyatların altındaki tablo her paketi tek tek gösterir.'],
+    ['Paketler arasındaki fark nedir?', '{free} paket, tek şubede tek kullanıcının günlük satışını karşılar. {starter} tek mağaza için satın alma, reçete, promosyon, sadakat ve teklif ekler. {business} muhasebe, bordro, teslimat ve 3 şubeye kadar kullanım ekler. {pro} 3 şube içerir, ek şube başına daha düşük fiyatla 20 şubeye kadar çıkar ve Z Trust’ı diğer sistemlerinize bağlar. Fiyatların altındaki tablo her paketi tek tek gösterir.'],
     ['Paketimi sonradan değiştirebilir miyim?', 'Evet. İstediğiniz zaman yükseltin veya düşürün, verileriniz korunur. Yıllık ödemede 2 ay ücretsizdir.'],
     ['Ülkemde çalışır mı?', 'Z Trust 80’den fazla ülke için hazırdır. Kayıt olurken ülkenizi seçin; para birimi, verginin adı ve oranı kendiliğinden dolar. Oranı ve verginin adını sonradan Ayarlar’dan değiştirebilirsiniz.'],
     ['Ekibim hangi dilleri kullanabilir?', 'On bir dil: Türkçe, İngilizce, Arapça, İspanyolca, Fransızca, Çince, Portekizce, Rusça, Urduca, Endonezce ve Almanca. Hepsi her pakette vardır.'],
@@ -107,7 +107,7 @@ export default {
     'Purchasing, recipes and expiry dates': 'Satın alma, reçeteler ve son kullanma tarihleri',
     '1 branch included, up to 3, with 15 users each': '1 şube dahil, en fazla 3, her birinde 15 kullanıcı',
     'Cost and margin reports': 'Maliyet ve marj raporları',
-    '3 branches included, with 25 users each': '3 şube dahil, her birinde 25 kullanıcı',
+    '3 branches included, up to 20, with 25 users each': '3 şube dahil, en fazla 20, her birinde 25 kullanıcı',
     'The lowest price for each extra branch': 'Her ek şube için en düşük fiyat',
     'Up to 100,000 products': '100.000 ürüne kadar',
     'API and webhooks for your other systems': 'Diğer sistemleriniz için API ve webhook',

@@ -90,7 +90,7 @@ export default {
   faq: [
     ['¿Cómo funciona la prueba gratis?', 'Crea una cuenta con tu correo. Tienes 7 días con todo incluido. No hace falta tarjeta.'],
     ['¿Qué pasa cuando termina la prueba?', 'Eliges un plan desde la aplicación. El plan {free} no tiene límite de tiempo. Elijas el que elijas, tus datos se conservan.'],
-    ['¿En qué se diferencian los planes?', 'El plan {free} cubre la venta diaria para un usuario en una sucursal. {starter} suma compras, recetas, promociones, fidelización y presupuestos para una sola tienda. {business} suma contabilidad, nómina, reparto y hasta 3 sucursales. {pro} incluye 3 sucursales, permite añadir las que necesites a un precio menor por cada una y conecta Z Trust con tus otros sistemas. La tabla que está bajo los precios detalla cada uno.'],
+    ['¿En qué se diferencian los planes?', 'El plan {free} cubre la venta diaria para un usuario en una sucursal. {starter} suma compras, recetas, promociones, fidelización y presupuestos para una sola tienda. {business} suma contabilidad, nómina, reparto y hasta 3 sucursales. {pro} incluye 3 sucursales, llega hasta 20 a un precio menor por cada una adicional y conecta Z Trust con tus otros sistemas. La tabla que está bajo los precios detalla cada uno.'],
     ['¿Puedo cambiar de plan más adelante?', 'Sí. Sube o baja de plan cuando quieras y tus datos se conservan. Con el pago anual tienes 2 meses gratis.'],
     ['¿Funciona en mi país?', 'Z Trust está preparado para más de 80 países. Elige el tuyo al registrarte y quedan puestos la moneda, el nombre del impuesto y la tasa. Puedes cambiar la tasa y el nombre del impuesto después, en Configuración.'],
     ['¿Qué idiomas puede usar mi equipo?', 'Once: español, inglés, árabe, francés, chino, portugués, ruso, urdu, turco, indonesio y alemán. Todos están en todos los planes.'],
@@ -107,7 +107,7 @@ export default {
     'Purchasing, recipes and expiry dates': 'Compras, recetas y fechas de caducidad',
     '1 branch included, up to 3, with 15 users each': '1 sucursal incluida, hasta 3, con 15 usuarios en cada una',
     'Cost and margin reports': 'Informes de costos y márgenes',
-    '3 branches included, with 25 users each': '3 sucursales incluidas, con 25 usuarios en cada una',
+    '3 branches included, up to 20, with 25 users each': '3 sucursales incluidas, hasta 20, con 25 usuarios en cada una',
     'The lowest price for each extra branch': 'El precio más bajo por cada sucursal adicional',
     'Up to 100,000 products': 'Hasta 100.000 productos',
     'API and webhooks for your other systems': 'API y webhooks para sus otros sistemas',

@@ -90,7 +90,7 @@ export default {
   faq: [
     ['Comment se passe l’essai gratuit ?', 'Créez un compte avec votre adresse e-mail. Vous avez 7 jours avec toutes les fonctions. Aucune carte bancaire n’est demandée.'],
     ['Que se passe-t-il après l’essai ?', 'Vous choisissez une formule depuis l’application. La formule {free} n’a pas de limite de durée. Quel que soit votre choix, vos données sont conservées.'],
-    ['Quelles sont les différences entre les formules ?', 'La formule {free} couvre la vente au quotidien pour un utilisateur dans un établissement. {starter} ajoute les achats, les recettes, les promotions, la fidélité et les devis pour une seule boutique. {business} ajoute la comptabilité, la paie, la livraison et jusqu’à 3 établissements. {pro} comprend 3 établissements, permet d’en ajouter autant que nécessaire à un prix unitaire plus bas et relie Z Trust à vos autres systèmes. Le tableau sous les tarifs détaille chacune.'],
+    ['Quelles sont les différences entre les formules ?', 'La formule {free} couvre la vente au quotidien pour un utilisateur dans un établissement. {starter} ajoute les achats, les recettes, les promotions, la fidélité et les devis pour une seule boutique. {business} ajoute la comptabilité, la paie, la livraison et jusqu’à 3 établissements. {pro} comprend 3 établissements, en accepte jusqu’à 20 à un prix unitaire plus bas et relie Z Trust à vos autres systèmes. Le tableau sous les tarifs détaille chacune.'],
     ['Puis-je changer de formule plus tard ?', 'Oui. Changez à tout moment, vers le haut ou vers le bas, et vos données sont conservées. Le paiement annuel vous offre 2 mois.'],
     ['Est-ce que cela fonctionne dans mon pays ?', 'Z Trust est prêt pour plus de 80 pays. Choisissez le vôtre à l’inscription : la devise, le nom de la taxe et son taux sont renseignés. Vous pouvez modifier le taux et le nom de la taxe ensuite, dans les Paramètres.'],
     ['Quelles langues mon équipe peut-elle utiliser ?', 'Onze : français, anglais, arabe, espagnol, chinois, portugais, russe, ourdou, turc, indonésien et allemand. Toutes sont incluses dans chaque formule.'],
@@ -107,7 +107,7 @@ export default {
     'Purchasing, recipes and expiry dates': 'Achats, recettes et dates de péremption',
     '1 branch included, up to 3, with 15 users each': '1 établissement inclus, jusqu’à 3, avec 15 utilisateurs chacun',
     'Cost and margin reports': 'Rapports de coûts et de marges',
-    '3 branches included, with 25 users each': '3 établissements inclus, avec 25 utilisateurs chacun',
+    '3 branches included, up to 20, with 25 users each': '3 établissements inclus, jusqu’à 20, avec 25 utilisateurs chacun',
     'The lowest price for each extra branch': 'Le prix le plus bas par établissement supplémentaire',
     'Up to 100,000 products': 'Jusqu’à 100 000 articles',
     'API and webhooks for your other systems': 'API et webhooks pour vos autres systèmes',

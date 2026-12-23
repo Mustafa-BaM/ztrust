@@ -13,6 +13,8 @@ that holds everything they had until they renew; requests waiting for payment at
 
 `part5.sql` (migrations 0030–0032: sample data per business type, gym calendar default, subscriptions and plans) can be applied on its own to a database that already has parts 1–4.
 
+For e-mail to reach customers: Authentication → URL Configuration (Site URL and Redirect URLs = the app address) and Authentication → SMTP (the built-in sender only writes to members of the Supabase organization).
+
 They are the 29 migrations in `supabase/migrations`, split where an enum value added in one migration is used by the next
 (PostgreSQL does not allow that inside one transaction). Each part was tested as a single transaction on a fresh database.
 Regenerate after adding migrations; for later updates run only the new migration files.

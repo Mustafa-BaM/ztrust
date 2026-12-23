@@ -3,24 +3,44 @@ import { LangPicker } from '../components/LangPicker'
 import AuthHero from '../components/AuthHero'
 import { Logo } from '../components/ui'
 import { useT } from '../lib/i18n'
-import { isConfigured, supabase } from '../lib/supabase'
+import { authMessage, isConfigured, linkFailed, supabase } from '../lib/supabase'
+
+type Mode = 'signin' | 'signup' | 'forgot'
+interface Msg { ok: boolean; text: string; /** what helps from here: a new password, or the confirmation e-mail again */ next?: 'reset' | 'resend' }
 
 export default function Login() {
   const { t } = useT()
-  const [mode, setMode] = useState<'signin' | 'signup'>(() => (new URLSearchParams(window.location.search).has('signup') ? 'signup' : 'signin'))
+  const [mode, setMode] = useState<Mode>(() => (new URLSearchParams(window.location.search).has('signup') ? 'signup' : 'signin'))
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [msg, setMsg] = useState<Msg | null>(linkFailed ? { ok: false, text: t('This link has expired or was already used. Ask for a new one.'), next: 'reset' } : null)
+  const go = (m: Mode) => { setMode(m); setMsg(null) }
+  const back = window.location.origin
 
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setMsg(null)
-    const r = mode === 'signin'
-      ? await supabase.auth.signInWithPassword({ email, password })
-      : await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin } })
+    if (mode === 'forgot') {
+      const r = await supabase.auth.resetPasswordForEmail(email, { redirectTo: back })
+      setMsg(r.error ? { ok: false, text: t(authMessage(r.error)) } : { ok: true, text: t('If this e-mail has an account, a link to set a new password is on its way. Check the spam folder too.') })
+    } else if (mode === 'signin') {
+      const r = await supabase.auth.signInWithPassword({ email, password })
+      if (r.error) setMsg({ ok: false, text: t(authMessage(r.error)), next: r.error.code === 'email_not_confirmed' ? 'resend' : r.error.code === 'invalid_credentials' ? 'reset' : undefined })
+    } else {
+      const r = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: back } })
+      // an address that already has an account: an error, or (with e-mail confirmation on) an "ok" with no identities and no e-mail sent
+      if (r.error?.code === 'user_already_exists' || (!r.error && !r.data.session && r.data.user?.identities?.length === 0)) {
+        setMode('signin'); setMsg({ ok: false, text: t('This e-mail already has an account. Sign in, or set a new password.'), next: 'reset' })
+      } else if (r.error) setMsg({ ok: false, text: t(authMessage(r.error)) })
+      else if (!r.data.session) setMsg({ ok: true, text: t('Check your e-mail to confirm your account, then sign in.') + ' ' + t('Check the spam folder too.'), next: 'resend' })
+    }
     setBusy(false)
-    if (r.error) setMsg({ ok: false, text: r.error.message })
-    else if (mode === 'signup' && !r.data.session) setMsg({ ok: true, text: t('Check your e-mail to confirm your account, then sign in.') })
+  }
+  async function resend() {
+    setBusy(true)
+    const r = await supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo: back } })
+    setBusy(false)
+    setMsg(r.error ? { ok: false, text: t(authMessage(r.error)), next: 'resend' } : { ok: true, text: t('Sent again.') + ' ' + t('Check the spam folder too.') })
   }
 
   return (
@@ -31,17 +51,22 @@ export default function Login() {
         <p className="muted">{t('Every sale. Every shift. Trusted.')}</p>
         {!isConfigured && <p className="error">{t('Supabase is not configured. Copy .env.example to .env.local and add your project URL and anon key.')}</p>}
         <div className="tabs">
-          <button className={mode === 'signin' ? 'on' : ''} onClick={() => setMode('signin')}>{t('Sign in')}</button>
-          <button className={mode === 'signup' ? 'on' : ''} onClick={() => setMode('signup')}>{t('Start 7-day free trial')}</button>
+          <button className={mode !== 'signup' ? 'on' : ''} onClick={() => go('signin')}>{t('Sign in')}</button>
+          <button className={mode === 'signup' ? 'on' : ''} onClick={() => go('signup')}>{t('Start 7-day free trial')}</button>
         </div>
         <form className="stack" onSubmit={submit}>
           <label className="field"><span>{t('E-mail')}</span>
             <input id="login-email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-          <label className="field"><span>{t('Password')}</span>
+          {mode === 'forgot' && <p className="muted">{t('Enter your e-mail and we send you a link to set a new password.')}</p>}
+          {mode !== 'forgot' && <label className="field"><span>{t('Password')}</span>
             <input id="login-password" type="password" required minLength={8} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-                   value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-          {msg && <p className={msg.ok ? 'success' : 'error'}>{msg.text}</p>}
-          <button className="primary big" disabled={busy}>{busy ? t('Please wait…') : mode === 'signin' ? t('Sign in') : t('Create account')}</button>
+                   value={password} onChange={(e) => setPassword(e.target.value)} /></label>}
+          {msg && <p className={msg.ok ? 'success' : 'error'} role="status">{msg.text}</p>}
+          {msg?.next === 'resend' && <button type="button" id="login-resend" className="ghost" disabled={busy || !email} onClick={() => void resend()}>{t('Send the e-mail again')}</button>}
+          {msg?.next === 'reset' && mode !== 'forgot' && <button type="button" id="login-reset" className="ghost" onClick={() => go('forgot')}>{t('Set a new password')}</button>}
+          <button className="primary big" disabled={busy}>{busy ? t('Please wait…') : mode === 'signin' ? t('Sign in') : mode === 'forgot' ? t('Send the link') : t('Create account')}</button>
+          {mode === 'signin' && msg?.next !== 'reset' && <button type="button" id="login-forgot" className="ghost" onClick={() => go('forgot')}>{t('Forgot your password?')}</button>}
+          {mode === 'forgot' && <button type="button" className="ghost" onClick={() => go('signin')}>{t('Back to sign in')}</button>}
         </form>
         <LangPicker />
       </div>

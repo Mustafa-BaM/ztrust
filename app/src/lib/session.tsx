@@ -1,7 +1,7 @@
 import type { Session } from '@supabase/supabase-js'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { tx } from './i18n'
-import { supabase } from './supabase'
+import { supabase, linkType } from './supabase'
 import { setShopTz } from './tz'
 import type { Branch, Membership, Role, RolePkg, Tenant } from './types'
 
@@ -27,6 +27,9 @@ interface SessionCtx {
   selectBranch: (id: string) => void
   reload: () => Promise<void>
   signOut: () => Promise<void>
+  /** opened from a reset or invitation link: a password is set before anything else */
+  settingPassword: boolean
+  passwordSet: () => void
 }
 
 /** Which package each module and permission starts at; mirrors what the database enforces. */
@@ -49,11 +52,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [perms, setPerms] = useState<Record<string, number | null>>({})
   const [roles, setRoles] = useState<RolePkg[]>([])
   const [gates, setGates] = useState<Gates>(EMPTY_GATES)
+  const [settingPassword, setSettingPassword] = useState(linkType === 'recovery' || linkType === 'invite')
   const loadedOnce = useRef(false)
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => { setSession(data.session); if (!data.session) setLoading(false) })
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
+    const { data } = supabase.auth.onAuthStateChange((e, s) => { setSession(s); if (e === 'PASSWORD_RECOVERY') setSettingPassword(true) })
     return () => data.subscription.unsubscribe()
   }, [])
 
@@ -136,8 +140,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     selectTenant: (id) => { store.set('zt.tenant', id); setTenantId(id) },
     selectBranch: (id) => setBranchId(id),
     reload: load,
+    settingPassword, passwordSet: () => setSettingPassword(false),
     signOut: async () => { await supabase.auth.signOut(); setMemberships([]) },
-  }), [session, loading, memberships, member, role, branches, branchId, perms, roles, load, gates, rank])   // eslint-disable-line react-hooks/exhaustive-deps
+  }), [session, loading, memberships, member, role, branches, branchId, perms, roles, load, gates, rank, settingPassword])   // eslint-disable-line react-hooks/exhaustive-deps
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

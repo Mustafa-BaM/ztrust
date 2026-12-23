@@ -7,6 +7,11 @@ const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 
 export const supabaseUrl = url || 'http://localhost:54321'
 export const isConfigured = Boolean(url && key)
+// how the page was opened from an e-mail link: read before the client takes the hash away
+const linkHash = new URLSearchParams(window.location.hash.slice(1))
+/** 'recovery' or 'invite' = the person came to set a password */
+export const linkType = linkHash.get('access_token') ? linkHash.get('type') : null
+export const linkFailed = Boolean(linkHash.get('error_code') || linkHash.get('error'))
 export const supabase = createClient(url || 'http://localhost:54321', key || 'public-anon-key', {
   auth: { persistSession: true, autoRefreshToken: true },
 })
@@ -21,6 +26,16 @@ export function parseError(e: unknown): ZtError {
   if (err?.code === 'ZT401' || msg.startsWith('APPROVAL_REQUIRED:')) return { kind: 'approval', perm: msg.split(':')[1] || '' }
   if (err?.code === 'ZT403' || msg.startsWith('APPROVAL_DENIED:')) return { kind: 'denied', perm: msg.split(':')[1] || '' }
   return { kind: 'message', message: friendly(msg) }
+}
+
+/** Sign-in and sign-up errors in plain words (translated by the caller through t()). */
+export function authMessage(e: { code?: string; message: string }): string {
+  if (e.code === 'invalid_credentials') return 'Wrong e-mail or password.'
+  if (e.code === 'email_not_confirmed') return 'Confirm your e-mail first: open the link we sent you.'
+  if (e.code === 'over_email_send_rate_limit' || e.code === 'over_request_rate_limit') return 'Too many attempts. Wait a while and try again.'
+  if (e.code === 'email_address_not_authorized' || /sending .*email/i.test(e.message)) return 'The e-mail could not be sent. Try again later.'
+  if (e.code === 'same_password') return 'Choose a password different from the current one.'
+  return friendly(e.message)
 }
 
 /** Server error codes that deserve a plain-language message (translated by the caller through t()). */
