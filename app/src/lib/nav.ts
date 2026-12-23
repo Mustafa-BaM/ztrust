@@ -10,6 +10,8 @@ export function useNav(): NavItem[] {
   const s = useSession()
   const any = (...p: string[]) => p.some((x) => s.can(x))
   const isDriver = Boolean((s.member as { is_driver?: boolean } | null)?.is_driver)
+  // paying suppliers alone (Starter) is not the books: the screen is then called Expenses, beside the locked Accounting
+  const books = any('finance.view', 'finance.journal') || (s.can('payables.pay') && !s.needsPlan('perm', 'finance.view'))
   const all: (NavItem & { show: boolean })[] = [
     { to: '/pos', label: 'Sell', icon: ShoppingBag, group: 'sell', keys: 'pos till cashier بيع كاشير', show: s.can('sale.create') },
     { to: '/shift', label: 'Shift', icon: Clock3, group: 'sell', keys: 'drawer cash وردية', show: s.can('sale.create') },
@@ -28,7 +30,7 @@ export function useNav(): NavItem[] {
     { to: '/promotions', label: 'Promotions', icon: Tag, group: 'stock', keys: 'offers coupons عروض', show: s.has('promotions') && s.can('catalog.manage') },
     { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, group: 'insight', keys: 'kpi لوحة', show: any('sale.create', 'reports.all', 'inventory.view', 'finance.view') },
     { to: '/reports', label: 'Reports', icon: BarChart3, group: 'insight', keys: 'تقارير', show: s.can('reports.all') },
-    { to: '/accounting', label: any('finance.view', 'finance.journal', 'payables.pay') ? 'Accounting' : 'Expenses', icon: any('finance.view', 'finance.journal', 'payables.pay') ? BookOpenCheck : Receipt, group: 'insight', keys: 'ledger journal محاسبة قيود', show: any('finance.view', 'finance.journal', 'expenses.create', 'payables.pay') },
+    { to: '/accounting', label: books ? 'Accounting' : 'Expenses', icon: books ? BookOpenCheck : Receipt, group: 'insight', keys: 'ledger journal محاسبة قيود', show: any('finance.view', 'finance.journal', 'expenses.create', 'payables.pay') },
     { to: '/hr', label: 'HR & payroll', icon: IdCard, group: 'admin', keys: 'employees salaries leave رواتب موظفين إجازات', show: any('hr.manage', 'payroll.run') },
     { to: '/attendance', label: 'Attendance', icon: Fingerprint, group: 'admin', keys: 'clock حضور', show: s.has('attendance') },
     { to: '/subscription', label: 'Subscription', icon: CreditCard, group: 'admin', keys: 'plan billing upgrade package اشتراك باقة ترقية', show: s.role === 'owner' },

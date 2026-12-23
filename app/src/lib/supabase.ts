@@ -35,6 +35,7 @@ export function friendly(msg: string): string {
   if (/^Your (plan|package) allows/.test(msg)) return 'You have reached the limit of your package. Upgrade in Subscription to add more.'
   if (/over the limits of its package/.test(msg)) return 'This business is over the limits of its package. Upgrade in Subscription, or reduce what is over, to carry on selling.'
   if (/^This plan allows .* products; you have/.test(msg)) return 'You have more products than this package allows. Deactivate some first, or choose a larger package.'
+  if (/^This plan allows .* user\(s\); you have/.test(msg)) return 'You have more users than this package allows. Deactivate some first, or choose a larger package.'
   if (/is not part of your current package/.test(msg)) return 'This is part of a higher package. Upgrade in Subscription to use it.'
   if (/duplicate key value.*customers.*phone/.test(msg)) return 'Another customer already has this phone number.'
   if (/duplicate key value/.test(msg)) return 'This already exists.'

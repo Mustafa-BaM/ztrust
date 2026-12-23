@@ -5,6 +5,10 @@ Run the four files in **SQL Editor → New query**, in order, each with **Run**:
 
 `part6.sql` (migrations 0033–0037: countries and currencies, tasks and priorities, package limits, report views, expense accounts) can be applied on its own to a database that already has parts 1–5.
 
+`part7.sql` (migration 0038: packages priced by branch) can be applied on its own to a database that already has parts 1–6. Order for going live:
+`part7.sql` first, then the app, then the site (`node site/build.mjs` stops if the prices table is still the old one). Businesses already paying are moved to the package
+that holds everything they had until they renew; requests waiting for payment at the old prices are cancelled.
+
 `part5.sql` (migrations 0030–0032: sample data per business type, gym calendar default, subscriptions and plans) can be applied on its own to a database that already has parts 1–4.
 
 They are the 29 migrations in `supabase/migrations`, split where an enum value added in one migration is used by the next
