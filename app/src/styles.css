@@ -905,15 +905,17 @@ a.tb-chip { text-decoration: none }
 .pill.st-trial { background: var(--amber-soft); color: var(--amber-ink) } .pill.st-trial_ended, .pill.st-past_due { background: var(--bad-soft); color: var(--bad) } .pill.st-active { background: #DDF3EA; color: var(--good) }
 .sub-usage { display: flex; gap: 20px; flex-wrap: wrap } .usage { display: grid; gap: 2px; min-width: 130px } .usage span, .usage small { font-size: .78rem; color: var(--muted) } .usage b { font-family: var(--display); font-size: 1.15rem }
 .usage i { display: block; height: 5px; background: var(--bg); border-radius: 99px; overflow: hidden } .usage em { display: block; height: 100%; background: var(--accent); border-radius: 99px } .usage em.full { background: var(--bad) }
-.sub-pending { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--amber-soft); color: var(--amber-ink); border-color: var(--amber) } .sub-pending span { flex: 1 }
+.sub-pending { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--amber-soft); color: var(--amber-ink); border-color: var(--amber) } .sub-pending span { flex: 1 } .sub-pending small { display: block }
 .sub-head { align-items: center; flex-wrap: wrap; gap: 10px } .seg .save { font-size: .7rem; background: var(--amber); color: #3B2A00; padding: 1px 6px; border-radius: 99px; margin-inline-start: 4px }
 .plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: stretch }
-.plan { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 22px 18px 18px; display: grid; gap: 8px; align-content: start; grid-template-rows: auto auto auto auto 1fr auto }
+.plan { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 22px 18px 18px; display: grid; gap: 8px; align-content: start; grid-row: span 6; grid-template-rows: subgrid }
 .plan h3 { font-size: 1.15rem } .plan p { margin: 0 }
 .plan.popular { border-color: var(--accent); box-shadow: 0 18px 40px -26px var(--accent) } .plan.current { background: var(--accent-soft) }
 .plan-flag { position: absolute; top: -11px; inset-inline-start: 16px; background: var(--accent); color: var(--accent-ink); font-size: .72rem; font-weight: 700; padding: 2px 10px; border-radius: 99px }
 .plan-price { display: flex; align-items: baseline; gap: 6px } .plan-price b { font-family: var(--display); font-size: 2.3rem; font-weight: 800; font-stretch: 112%; line-height: 1 } .plan-price span { color: var(--muted) }
-.plan-note { font-size: .8rem; color: var(--muted) }
+.plan-note { font-size: .8rem; color: var(--muted) } .plan-note span { display: block } .plan.too-small > :not(button):not(h3) { opacity: .5 }
+.branch-pick { display: flex; gap: 12px 20px; align-items: center; justify-content: space-between; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px; margin-bottom: 20px } .branch-pick small { display: block }
+.stepper { display: flex; align-items: center; gap: 6px } .stepper .icon-btn { width: 44px; height: 44px; display: inline-grid; place-items: center } .stepper output { min-width: 44px; text-align: center; font-family: var(--display); font-size: 1.4rem; font-weight: 700; font-variant-numeric: tabular-nums }
 .plan ul { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 6px; align-content: start } .plan li { display: flex; gap: 8px; align-items: flex-start; font-size: .9rem } .plan li svg { color: var(--good); flex: none; margin-top: 4px }
 .plan button { width: 100% }
 
@@ -930,7 +932,7 @@ a.tb-chip { text-decoration: none }
 .lang-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px }
 .lang-grid button { justify-content: center; min-height: 48px } .lang-grid button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent) }
 .r-brand { margin-top: 4px; opacity: .8; letter-spacing: .02em }
-.sub-over, .sub-want { display: flex; gap: 12px; align-items: flex-start } .sub-over p, .sub-want p { margin: 2px 0 0 }
+.sub-over, .sub-want, .sub-fit { display: flex; gap: 12px; align-items: flex-start } .sub-over p, .sub-want p, .sub-fit p { margin: 2px 0 0 }
 .sub-over { background: var(--bad-soft); color: var(--bad); border-color: var(--bad) }
 .sub-want { background: var(--accent-soft); border-color: var(--accent) }
 .plan.wanted { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), 0 18px 40px -26px var(--accent) }

@@ -81,6 +81,11 @@ begin
   exception when sqlstate 'ZT422' then null; end;
   assert (public.plan_position(v_t)->>'over') is null, 'within limits';
 
+  -- the ledger is kept on every package: what a higher one opens is the view of it, so the books are complete from the first sale
+  r := public.complete_sale(jsonb_build_object('tenant_id', v_t, 'branch_id', v_b, 'shift_id', public.open_shift(v_b, 0), 'client_id', gen_random_uuid(),
+    'lines', jsonb_build_array(jsonb_build_object('item_id', v_item, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('tender', 'cash', 'amount', 10000))));
+  assert exists (select 1 from journal_entries where tenant_id = v_t and source_type = 'sale' and source_id = (r->>'id')::uuid), 'a sale on Free is in the ledger';
+
   -- an ended trial is held to Free; over the cap, selling stops but nothing is deleted
   update tenants set plan = 'trial', trial_ends_at = now() - interval '1 day' where id = v_t;
   assert not public.has_feature(v_t, 'purchasing') and public.plan_position(v_t)->>'plan' = 'free', 'ended trial = Free';
@@ -95,9 +100,12 @@ begin
 
   -- a paid package opens its modules; a lapsed one falls back after a week
   update tenants set plan = 'starter', plan_renews_at = now() + interval '20 days' where id = v_t;
-  assert public.has_feature(v_t, 'purchasing') and public.role_has(v_t, 'owner', 'finance.view') and (public.plan_position(v_t)->>'over') is null, 'Starter opens purchasing and accounting';
+  assert public.has_feature(v_t, 'purchasing') and public.role_has(v_t, 'owner', 'payables.pay') and (public.plan_position(v_t)->>'over') is null, 'Starter opens purchasing and paying suppliers';
+  assert not public.role_has(v_t, 'owner', 'finance.view') and not public.role_has(v_t, 'owner', 'payroll.run'), 'the books and payroll start at Business';
   update tenants set features = features || '{"transfers":true}' where id = v_t;
   assert not public.has_feature(v_t, 'transfers'), 'transfers start at Business';
+  update tenants set plan = 'business', features = features || '{"integrations":true}' where id = v_t;
+  assert public.has_feature(v_t, 'transfers') and public.role_has(v_t, 'owner', 'finance.view') and not public.has_feature(v_t, 'integrations'), 'Business opens transfers and the books; API starts at Pro';
   update tenants set plan_renews_at = now() - interval '3 days' where id = v_t;
   assert public.has_feature(v_t, 'purchasing'), 'a week of grace after the renewal date';
   update tenants set plan_renews_at = now() - interval '9 days' where id = v_t;

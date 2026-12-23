@@ -60,12 +60,15 @@ export default {
   free: 'Free forever',
   billedM: 'Billed monthly, cancel any time',
   billedY: 'Billed yearly, 2 months free',
-  popular: 'Most popular',
+  popular: 'Recommended',
+  extraM: 'Each extra branch {amount} a month',
+  extraY: 'Each extra branch {amount} a year',
+  oneBranch: 'For one branch',
   choose: 'Start free trial',
-  priceNote: 'Prices are in US dollars, per business. Move up or down at any time and your data is kept.',
+  priceNote: 'Prices are in US dollars, per business. Move up or down at any time: your data is kept, and paid time you have not used is taken off the price.',
   cmpH: 'Compare packages',
   cmp: {
-    what: 'What you get', branches: 'Branches', users: 'Users', products: 'Products', unlimited: 'Unlimited', yes: 'Included', no: 'Not included',
+    what: 'What you get', branches: 'Branches', users: 'Users', products: 'Products', unlimited: 'Unlimited', extra: 'Extra branch, per month', perBranch: '{n} per branch', yes: 'Included', no: 'Not included',
     rows: [
       'Selling, stock, customers and daily reports',
       'Tables, kitchen screen, appointments and job cards *',
@@ -88,7 +91,7 @@ export default {
   faq: [
     ['How does the free trial work?', 'Create an account with your e-mail. You get the full product for 7 days. No card is needed.'],
     ['What happens after the trial?', 'You choose a package inside the app. {free} stays free, with no time limit. Whichever you choose, your data is kept.'],
-    ['How do the packages differ?', '{free} covers daily selling for one user at one branch. {starter} adds accounting, purchasing, payroll and the other back-office tools for a single shop. {business} adds more branches, delivery and integrations. {pro} removes the limits on branches, users and products. The table under the prices lists each one.'],
+    ['How do the packages differ?', '{free} covers daily selling for one user at one branch. {starter} adds purchasing, recipes, promotions, loyalty and quotations for a single shop. {business} adds accounting, payroll, delivery and up to 3 branches. {pro} includes 3 branches, lets you add as many as you need at a lower price each, and links Z Trust to your other systems. The table under the prices lists each one.'],
     ['Can I change my package later?', 'Yes. Move up or down at any time and your data is kept. Paying yearly gives you 2 months free.'],
     ['Does it work in my country?', 'Z Trust is set up for more than 80 countries. Choose yours at sign-up and the currency, tax name and rate are filled in. You can change the rate and the tax name later in Settings.'],
     ['Which languages can my team use?', 'Eleven: English, Arabic, Spanish, French, Chinese, Portuguese, Russian, Urdu, Turkish, Indonesian and German. All of them are in every package.'],
