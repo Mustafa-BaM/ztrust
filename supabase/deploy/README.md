@@ -3,6 +3,8 @@
 Run the four files in **SQL Editor → New query**, in order, each with **Run**:
 `part1.sql` → `part2.sql` → `part3.sql` → `part4.sql` → `part5.sql`.
 
+`part7.sql` (migration 0038: advances can be changed and cancelled, customers can be archived) can be applied on its own to a database that already has parts 1–6.
+
 `part6.sql` (migrations 0033–0037: countries and currencies, tasks and priorities, package limits, report views, expense accounts) can be applied on its own to a database that already has parts 1–5.
 
 `part5.sql` (migrations 0030–0032: sample data per business type, gym calendar default, subscriptions and plans) can be applied on its own to a database that already has parts 1–4.

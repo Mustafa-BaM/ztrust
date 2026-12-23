@@ -89,7 +89,7 @@ export interface Item {
   track_expiry?: boolean; commission_pct?: number | null; duration_min?: number | null
 }
 
-export interface Customer { id: string; tenant_id: string; name: string; phone: string | null; email: string | null; credit_limit: number; address?: string | null; price_list_id?: string | null; birthday?: string | null; tags?: string[] | null; preferences?: string | null }
+export interface Customer { id: string; tenant_id: string; name: string; phone: string | null; email: string | null; credit_limit: number; address?: string | null; price_list_id?: string | null; birthday?: string | null; tags?: string[] | null; preferences?: string | null; is_active?: boolean; archived_at?: string | null }
 
 export interface SaleLine {
   id: string; item_id: string | null; name: string; qty: number; unit_price: number; discount: number; tax_rate: number
