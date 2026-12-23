@@ -1,7 +1,7 @@
 import { ArrowRight, CornerDownLeft, FileText, Languages, Package, Palette, PanelLeft, Plus, Search, User, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useT } from '../lib/i18n'
+import { LANGS, useT } from '../lib/i18n'
 import { fmt } from '../lib/money'
 import type { NavItem } from '../lib/nav'
 import { THEMES, usePrefs } from '../lib/prefs'
@@ -35,12 +35,13 @@ export function CommandPalette({ nav, onClose }: { nav: NavItem[]; onClose: () =
       { id: 'a-appt', label: t('New appointment'), group: t('Actions'), icon: Plus, run: () => navTo('/calendar?new=1'), ok: has('/calendar'), keys: 'موعد' },
       { id: 'a-job', label: t('New job card'), group: t('Actions'), icon: Plus, run: () => navTo('/orders?new=1'), ok: has('/orders'), keys: 'تذكرة' },
       { id: 'a-res', label: t('New reservation'), group: t('Actions'), icon: Plus, run: () => navTo('/reservations?new=1'), ok: has('/reservations'), keys: 'حجز' },
-      { id: 'a-lang', label: lang === 'ar' ? 'English' : 'العربية', group: t('Actions'), icon: Languages, run: () => { setLang(lang === 'ar' ? 'en' : 'ar'); onClose() }, ok: true, keys: 'language لغة' },
+      { id: 'a-task', label: t('New task'), group: t('Actions'), icon: Plus, run: () => navTo('/tasks?new=1'), ok: has('/tasks'), keys: 'todo مهمة' },
+      ...LANGS.filter((l) => l.code !== lang).map((l) => ({ id: `a-lang-${l.code}`, label: l.name, group: t('Language'), icon: Languages, run: () => { setLang(l.code); onClose() }, ok: true, keys: `language لغة ${l.code}` })),
       { id: 'a-side', label: t(prefs.sidebar === 'closed' ? 'Expand menu' : 'Collapse menu'), group: t('Actions'), icon: PanelLeft, run: () => { set({ sidebar: prefs.sidebar === 'closed' ? 'open' : 'closed' }); onClose() }, ok: true, keys: 'sidebar قائمة' },
     ]
     const themes: Cmd[] = THEMES.map((th) => ({ id: `t-${th.key}`, label: `${t('Theme')}: ${t(th.name)}`, group: t('Theme'), icon: Palette, run: () => { set({ theme: th.key }); onClose() }, keys: 'theme ثيم مظهر' }))
     const screens: Cmd[] = nav.map((n) => ({ id: `n-${n.to}`, label: t(n.label), hint: n.to, group: t('Screens'), icon: n.icon, run: () => navTo(n.to), keys: n.keys }))
-    const settingsTabs: Cmd[] = has('/settings') ? [['modules', 'Business type & modules'], ['business', 'Business and receipt'], ['staff', 'Staff'], ['roles', 'Roles & permissions'], ['integrations', 'Integrations'], ['device', 'This device']]
+    const settingsTabs: Cmd[] = has('/settings') ? [['modules', 'Business type & modules'], ['business', 'Business and receipt'], ['staff', 'Staff'], ['branches', 'Branches'], ['roles', 'Roles & permissions'], ['integrations', 'Integrations'], ['device', 'This device']]
       .map(([k, l]) => ({ id: `s-${k}`, label: `${t('Settings')} · ${t(l)}`, group: t('Settings'), icon: Wrench, run: () => navTo(`/settings?tab=${k}`) })) : []
     return [...screens, ...actions.filter((a) => a.ok), ...settingsTabs, ...themes]
   }, [nav, t, lang, prefs.sidebar]) // eslint-disable-line react-hooks/exhaustive-deps

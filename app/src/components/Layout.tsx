@@ -1,19 +1,21 @@
-import { FileText, Languages, LogOut, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
+import { FileText, LogOut, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
+import { LangPicker } from './LangPicker'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { configureHub, hubSettings, useHub } from '../lib/hub'
 import { useT } from '../lib/i18n'
-import { NAV_GROUPS, useNav } from '../lib/nav'
+import { LockIcon, NAV_GROUPS, useNav } from '../lib/nav'
 import { flushOutbox, useOnline, useOutboxCount } from '../lib/offline'
 import { usePrefs } from '../lib/prefs'
 import { useSession } from '../lib/session'
+import { rpc } from '../lib/supabase'
 import { CommandPalette } from './CommandPalette'
 import { ThemePicker } from './ThemePicker'
 import { Logo } from './ui'
 
 /** Sidebar (open with names and groups, or a slim icon rail) + slim top bar with search (Ctrl K) and theme. */
 export default function Layout() {
-  const { t, lang, setLang } = useT()
+  const { t, lang } = useT()
   const s = useSession()
   const loc = useLocation()
   const nav = useNav()
@@ -30,6 +32,17 @@ export default function Layout() {
   const open = (prefs.sidebar ?? (wide ? 'open' : 'closed')) === 'open'
   const trialDays = s.tenant ? Math.ceil((new Date(s.tenant.trial_ends_at).getTime() - Date.now()) / 86_400_000) : 0
   const current = nav.find((n) => loc.pathname.startsWith(n.to))
+  // over the package's limits (after a trial ends or a downgrade): the database pauses selling, so say it on every screen
+  const [over, setOver] = useState(false)
+  const tid = s.tenant?.id, plan = s.tenant?.plan
+  useEffect(() => {
+    if (!tid) return
+    let live = true
+    rpc<{ over: string | null }>('plan_position', { p_tenant: tid }).then((r) => { if (live) setOver(Boolean(r?.over)) }).catch(() => { /* older database or offline: no chip */ })
+    return () => { live = false }
+  }, [tid, plan, loc.pathname === '/subscription', loc.pathname === '/pos'])   // eslint-disable-line react-hooks/exhaustive-deps
+  const renews = s.tenant?.plan_renews_at
+  const lapsed = Boolean(plan && plan !== 'trial' && plan !== 'free' && renews && new Date(renews).getTime() < Date.now())
   const initials = (s.member?.display_name || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
 
   useEffect(() => {
@@ -50,7 +63,10 @@ export default function Layout() {
           {groups.map(({ g, items }) => (
             <div key={g} className="nav-group">
               {open && <span className="nav-group-title">{t(NAV_GROUPS[g])}</span>}
-              {items.map((n) => (
+              {items.map((n) => n.locked ? (
+                <Link key={n.to} to={n.to} className="nav-locked" title={`${t(n.label)} · ${t('In a higher package')}`}>
+                  <n.icon size={open ? 19 : 21} strokeWidth={1.8} aria-hidden="true" /><span>{t(n.label)}</span>{open && <LockIcon size={14} className="nav-lock" aria-label={t('In a higher package')} />}
+                </Link>) : (
                 <NavLink key={n.to} to={n.to} title={t(n.label)}>
                   <n.icon size={open ? 19 : 21} strokeWidth={1.8} aria-hidden="true" /><span>{t(n.label)}</span>
                 </NavLink>))}
@@ -60,9 +76,7 @@ export default function Layout() {
           <button className="rail-btn side-toggle" onClick={() => set({ sidebar: open ? 'closed' : 'open' })} title={`${t(open ? 'Collapse menu' : 'Expand menu')} (Ctrl B)`} aria-label={t(open ? 'Collapse menu' : 'Expand menu')} aria-expanded={open}>
             {open ? <PanelLeftClose size={19} className="flip-rtl" aria-hidden="true" /> : <PanelLeftOpen size={19} className="flip-rtl" aria-hidden="true" />}<span>{t(open ? 'Collapse' : 'Expand')}</span>
           </button>
-          <button className="rail-btn" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} title={lang === 'ar' ? 'English' : 'العربية'} aria-label={lang === 'ar' ? 'English' : 'العربية'}>
-            <Languages size={19} strokeWidth={1.8} aria-hidden="true" /><span>{lang === 'ar' ? 'English' : 'العربية'}</span>
-          </button>
+          <LangPicker className="rail-btn" iconSize={19} />
           <button className="rail-btn" onClick={() => void s.signOut()} title={t('Sign out')}><LogOut size={19} strokeWidth={1.8} className="flip-rtl" aria-hidden="true" /><span>{t('Sign out')}</span></button>
           <div className="me"><div className="avatar" title={`${s.member?.display_name} · ${s.roleName(s.role, lang)}`}>{initials}</div>
             {open && <span className="me-txt"><b>{s.member?.display_name}</b><small>{s.roleName(s.role, lang)}</small></span>}</div>
@@ -84,6 +98,10 @@ export default function Layout() {
                 {s.branches.map((b) => <option key={b.id} value={b.id}>{lang === 'ar' && b.name_ar ? b.name_ar : b.name}</option>)}
               </select>
             ) : <span className="tb-chip"><FileText size={14} aria-hidden="true" />{lang === 'ar' && s.branch?.name_ar ? s.branch.name_ar : s.branch?.name}</span>}
+            {over && (s.role === 'owner'
+              ? <Link to="/subscription" id="over-chip" className="tb-chip bad">{t('Over package limits — selling is paused')}</Link>
+              : <span id="over-chip" className="tb-chip bad">{t('Over package limits — selling is paused')}</span>)}
+            {lapsed && s.role === 'owner' && <Link to="/subscription" className="tb-chip amber">{t('Package expired — renew')}</Link>}
             {s.tenant?.plan === 'trial' && (s.role === 'owner'
               ? <Link to="/subscription" className="tb-chip amber">{trialDays >= 0 ? t('Trial: {n} days left', { n: trialDays }) : t('Trial ended — choose a plan')}</Link>
               : trialDays >= 0 && <span className="tb-chip amber">{t('Trial: {n} days left', { n: trialDays })}</span>)}

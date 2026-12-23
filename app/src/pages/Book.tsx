@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { LangPicker } from '../components/LangPicker'
 import { useParams } from 'react-router-dom'
 import { Logo } from '../components/ui'
 import { useT } from '../lib/i18n'
@@ -16,7 +17,7 @@ interface Info {
 /** Public booking page: choose services, a day and a free time; no account needed. */
 export default function Book() {
   const { slug = '' } = useParams()
-  const { t, lang, setLang } = useT()
+  const { t, lang } = useT()
   const [info, setInfo] = useState<Info | null | undefined>(undefined)
   const [branch, setBranch] = useState('')
   const [picked, setPicked] = useState<string[]>([])
@@ -90,7 +91,7 @@ export default function Book() {
           </form>
         )}
         <div className="row between"><span className="row muted small"><Logo size={18} /> Z Trust</span>
-          <button className="ghost small" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}>{lang === 'ar' ? 'English' : 'العربية'}</button></div>
+          <LangPicker /></div>
       </div>
     </div>
   )

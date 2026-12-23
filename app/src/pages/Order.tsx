@@ -1,4 +1,5 @@
 import { Minus, Plus, ShoppingBag } from 'lucide-react'
+import { LangPicker } from '../components/LangPicker'
 import { useEffect, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { Logo, Modal } from '../components/ui'
@@ -23,7 +24,7 @@ export default function Order() {
   const { slug = '' } = useParams()
   const [qs] = useSearchParams()
   const table = qs.get('t'), kiosk = qs.get('kiosk') === '1'
-  const { t, lang, setLang } = useT()
+  const { t, lang } = useT()
   const [menu, setMenu] = useState<Menu | null | undefined>(undefined)
   const [cat, setCat] = useState<string | null>(null)
   const [cart, setCart] = useState<Line[]>([])
@@ -76,7 +77,7 @@ export default function Order() {
       <header className="order-head">
         {menu.logo_url ? <img src={menu.logo_url} alt="" /> : <Logo size={36} tile />}
         <div><b>{lang === 'ar' && menu.business_ar ? menu.business_ar : menu.business}</b><span className="muted small">{menu.table ? `${t('Table')} ${menu.table.name}` : t('Self-order')}</span></div>
-        <button className="ghost small" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}>{lang === 'ar' ? 'English' : 'العربية'}</button>
+        <LangPicker />
       </header>
       <nav className="order-cats">
         <button className={!cat ? 'on' : ''} onClick={() => setCat(null)}>{t('All')}</button>

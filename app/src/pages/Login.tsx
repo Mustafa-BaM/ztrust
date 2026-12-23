@@ -1,11 +1,12 @@
 import { useState } from 'react'
+import { LangPicker } from '../components/LangPicker'
 import AuthHero from '../components/AuthHero'
 import { Logo } from '../components/ui'
 import { useT } from '../lib/i18n'
 import { isConfigured, supabase } from '../lib/supabase'
 
 export default function Login() {
-  const { t, lang, setLang } = useT()
+  const { t } = useT()
   const [mode, setMode] = useState<'signin' | 'signup'>(() => (new URLSearchParams(window.location.search).has('signup') ? 'signup' : 'signin'))
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -42,7 +43,7 @@ export default function Login() {
           {msg && <p className={msg.ok ? 'success' : 'error'}>{msg.text}</p>}
           <button className="primary big" disabled={busy}>{busy ? t('Please wait…') : mode === 'signin' ? t('Sign in') : t('Create account')}</button>
         </form>
-        <button className="ghost small" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}>{lang === 'ar' ? 'English' : 'العربية'}</button>
+        <LangPicker />
       </div>
     </div>
   )
