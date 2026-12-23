@@ -149,7 +149,7 @@ await p.getByRole('link', { name: 'Purchasing' }).click(); await p.getByRole('bu
 await p.selectOption('#pr-item-0', { label: 'Charger' }); await p.fill('#pr-qty-0', '30'); await p.getByRole('button', { name: 'Send request' }).click()
 await p.getByRole('cell', { name: /Charger × 30/ }).waitFor()
 await p.getByRole('link', { name: 'Accounting' }).click()
-await p.getByRole('button', { name: 'Petty cash', exact: true }).click(); await p.fill('#pc-amount', '20'); await p.getByRole('button', { name: 'Top up petty cash' }).click()
+await p.getByRole('button', { name: 'Petty cash', exact: true }).click(); await p.fill('#pc-amount', '20'); await p.getByRole('button', { name: 'Top up petty cash' }).click(); await p.click('#confirm-yes')
 await p.getByText('Petty cash balance').waitFor()
 await p.getByRole('button', { name: 'Cash flow' }).click(); await p.getByText('Cash at the end').waitFor()
 await p.screenshot({ path: `${SHOTS}/p0-8-cash-flow.png` })
