@@ -1005,3 +1005,15 @@ table.compare td svg { vertical-align: middle } table.compare td svg.lucide-minu
   .filters .field { flex: 1 1 140px; min-width: 0 }
   .filters .field input, .filters .field select { width: 100% }
 }
+/* Accounting → Expenses: a voided expense stays listed but reads as struck out.
+   Only the description and the amounts are struck; the "Voided" pill and the reason stay readable. */
+.list tr.voided .void-text, .list tr.voided td.num { text-decoration: line-through; color: var(--muted) }
+.list tr.voided.dim { opacity: .75 }
+
+/* Accounting → Cost centres: an inactive centre can still be opened for its history, it just looks quieter */
+.chipbtn.off:not(.on) { color: var(--muted); border-style: dashed }
+
+/* HR → Payroll: the print column was 64px wide (the header's min-width) while the sticky offsets assume 34px,
+   so it covered the end of the Net figure whenever the table scrolled sideways. Make it the 34px the offsets expect. */
+table.payroll th:last-child { min-width: 0 }
+table.payroll tr > :last-child { padding-inline: 1px }
