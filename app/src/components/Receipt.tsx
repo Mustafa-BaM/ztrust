@@ -47,6 +47,11 @@ const labeler = (langs?: 'both' | 'en' | 'ar' | 'ui') => (en: string, ar: string
 const taxNames = (tenant: Tenant) => { const n = tenant.settings?.tax_label || 'VAT'; return { en: n, ar: /[\u0600-\u06ff]/.test(n) ? n : 'الضريبة' } }
 /** Free package (and a trial that has ended): receipts carry the product name. */
 const branded = (tenant: Tenant) => tenant.plan === 'free' || (tenant.plan === 'trial' && new Date(tenant.trial_ends_at).getTime() < Date.now())
+/** The document's name at the top: in the receipt's own language(s), like every other line. */
+const heading = (langs: string | undefined, en: string, ar: string) => {
+  const up = (v: string) => v.toLocaleUpperCase(document.documentElement.lang || 'en')
+  return langs === 'en' ? up(en) : langs === 'ar' ? ar : langs === 'ui' ? up(tx(en)) : `${up(en)} · ${ar}`
+}
 const thanks = (langs?: string) => (langs === 'en' ? 'Thank you' : langs === 'ar' ? 'شكراً لزيارتكم' : langs === 'ui' ? tx('Thank you') : 'شكراً لزيارتكم · Thank you')
 
 /** Bilingual thermal receipt (58/80 mm). Printing goes through the OS print dialog, so any installed printer works. */
@@ -77,8 +82,8 @@ export function Receipt({ data, tenant, branch }: { data: ReceiptData; tenant: T
         {st.receipt_cr && <div>{L('CR', 'س.ت')}: {st.receipt_cr}</div>}
         {tenant.tax_number && <div>{L('Tax no.', 'الرقم الضريبي')}: {tenant.tax_number}</div>}
         {st.receipt_header && <div className="r-pre">{st.receipt_header}</div>}
-        <div className="r-big">{isCn ? 'CREDIT NOTE · إشعار دائن' : tenant.tax_number ? 'TAX INVOICE · فاتورة ضريبية مبسطة' : 'RECEIPT · إيصال'}</div>
-        {data.copy && <div className="r-big">*** COPY · نسخة ***</div>}
+        <div className="r-big">{isCn ? heading(st.receipt_langs, 'Credit note', 'إشعار دائن') : tenant.tax_number ? heading(st.receipt_langs, 'Simplified tax invoice', 'فاتورة ضريبية مبسطة') : heading(st.receipt_langs, 'Receipt', 'إيصال')}</div>
+        {data.copy && <div className="r-big">*** {heading(st.receipt_langs, 'COPY', 'نسخة')} ***</div>}
         {data.offline && <div>OFFLINE · بانتظار المزامنة</div>}
       </div>
       <div className="r-row"><span>{data.number}</span><span>{new Date(data.created_at).toLocaleString(dateLocale())}</span></div>
@@ -159,7 +164,7 @@ function A4Invoice({ data, tenant, branch, qr }: { data: ReceiptData; tenant: Te
             {tenant.tax_number && <div>{L('Tax no.', 'الرقم الضريبي')}: {tenant.tax_number}</div>}</div>
         </div>
         <div className="a4-title">
-          <h1>{isCn ? 'CREDIT NOTE · إشعار دائن' : tenant.tax_number ? 'TAX INVOICE · فاتورة ضريبية' : 'INVOICE · فاتورة'}</h1>
+          <h1>{isCn ? heading(st.receipt_langs, 'Credit note', 'إشعار دائن') : tenant.tax_number ? heading(st.receipt_langs, 'Tax invoice', 'فاتورة ضريبية') : heading(st.receipt_langs, 'Invoice', 'فاتورة')}</h1>
           <table><tbody>
             <tr><th>{L('No.', 'الرقم')}</th><td>{data.number}</td></tr>
             <tr><th>{L('Date', 'التاريخ')}</th><td>{new Date(data.created_at).toLocaleString(dateLocale())}</td></tr>
