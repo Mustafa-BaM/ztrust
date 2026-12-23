@@ -1,6 +1,7 @@
-// Z Trust marketing site · one content file → dist/index.html (English) and dist/ar/index.html (Arabic).
+// Z Trust marketing site · one template, one content file per language → dist/index.html (English) and dist/<code>/index.html.
 // Run: node site/build.mjs   (uses lucide-react + react-dom from ../app/node_modules for the icons)
-// Prices are read live from the public `plans` table; the numbers below are only the no-network fallback.
+// Package names, taglines, prices, limits and highlight bullets are read from the public `plans` table while building
+// and written into the pages; FALLBACK below is used only when the table cannot be reached.
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -8,145 +9,221 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const require = createRequire(path.join(here, '../app/package.json'))
 const React = require('react'); const { renderToStaticMarkup } = require('react-dom/server'); const L = require('lucide-react')
-const icon = (name, size = 22) => renderToStaticMarkup(React.createElement(L[name], { size, 'aria-hidden': true }))
+const icon = (name, size = 22) => {
+  if (!L[name]) throw new Error(`Unknown icon: ${name}`)
+  return renderToStaticMarkup(React.createElement(L[name], { size, 'aria-hidden': true, focusable: false }))
+}
 
-const APP = process.env.APP_URL || 'https://ztrust-alj.pages.dev'
+const APP = (process.env.APP_URL || 'https://ztrust-alj.pages.dev').replace(/\/+$/, '')
+const SITE = (process.env.SITE_URL || 'https://ztrust-site.pages.dev').replace(/\/+$/, '')
 const SB = process.env.SUPABASE_URL || 'https://xmjoqkuelerctfjqmsqo.supabase.co'
 const KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_KGQveOKEMmALcDY8yxE1CA_sR7Cy2JX'   // publishable key: public by design
 
+// code = folder and ?lang= value the app reads · tag = html lang · shots = which screenshots to show · num = digit grouping · price = where the $ goes
+const LANGS = [
+  { code: 'en', name: 'English', tag: 'en', dir: 'ltr', og: 'en_US', shots: 'en', num: 'en', price: '${n}' },
+  { code: 'ar', name: 'العربية', tag: 'ar', dir: 'rtl', og: 'ar_AR', shots: 'ar', num: 'en', price: '${n}' },
+  { code: 'es', name: 'Español', tag: 'es', dir: 'ltr', og: 'es_ES', shots: 'en', num: 'es', price: 'US$ {n}' },
+  { code: 'fr', name: 'Français', tag: 'fr', dir: 'ltr', og: 'fr_FR', shots: 'en', num: 'fr', price: '{n} $US' },
+  { code: 'zh', name: '中文', tag: 'zh-Hans', dir: 'ltr', og: 'zh_CN', shots: 'en', num: 'zh-CN', price: '${n}' },
+  { code: 'pt', name: 'Português', tag: 'pt-BR', dir: 'ltr', og: 'pt_BR', shots: 'en', num: 'pt-BR', price: 'US$ {n}' },
+  { code: 'ru', name: 'Русский', tag: 'ru', dir: 'ltr', og: 'ru_RU', shots: 'en', num: 'ru', price: '{n} $' },
+  { code: 'ur', name: 'اردو', tag: 'ur', dir: 'rtl', og: 'ur_PK', shots: 'ar', num: 'en', price: '${n}' },
+  { code: 'tr', name: 'Türkçe', tag: 'tr', dir: 'ltr', og: 'tr_TR', shots: 'en', num: 'tr', price: '${n}' },
+  { code: 'id', name: 'Bahasa Indonesia', tag: 'id', dir: 'ltr', og: 'id_ID', shots: 'en', num: 'id', price: 'US${n}' },
+  { code: 'de', name: 'Deutsch', tag: 'de', dir: 'ltr', og: 'de_DE', shots: 'en', num: 'de', price: '{n} $' },
+]
+const T = {}
+for (const l of LANGS) T[l.code] = (await import(`./content/${l.code}.mjs`)).default
+
+// Every language must have exactly the keys and list lengths of the English file.
+const shape = (v) => Array.isArray(v) ? `[${v.map(shape).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => (k === 'db' ? k : `${k}:${shape(v[k])}`)).join(',')}}` : 's'
+for (const l of LANGS) if (shape(T[l.code]) !== shape(T.en)) throw new Error(`site/content/${l.code}.mjs does not have the same keys and list lengths as en.mjs`)
+
+// Business types (icon, family) and feature icons, in the order of `types`, `world` and `feats` in the content files.
 const TYPES = [
-  ['UtensilsCrossed', 'food', 'Restaurant', 'مطعم'], ['Coffee', 'food', 'Café', 'مقهى'], ['Zap', 'food', 'Fast food & cloud kitchen', 'وجبات سريعة ومطبخ سحابي'],
-  ['CakeSlice', 'food', 'Bakery & sweets', 'مخبز وحلويات'], ['ShoppingBasket', 'retail', 'Grocery & supermarket', 'بقالة وسوبرماركت'],
-  ['ShoppingCart', 'retail', 'Central market & co-op', 'سوق مركزي وجمعية'], ['Shirt', 'retail', 'Fashion & shoes', 'أزياء وأحذية'],
-  ['Gift', 'retail', 'Stationery & gifts', 'قرطاسية وهدايا'], ['Sparkles', 'retail', 'Perfume & cosmetics', 'عطور ومستحضرات تجميل'],
-  ['Flower2', 'retail', 'Florist', 'محل ورد'], ['Scissors', 'services', 'Salon & barber', 'صالون وحلاق'], ['Waves', 'services', 'Spa', 'سبا'],
-  ['WashingMachine', 'services', 'Laundry', 'مغسلة'], ['Car', 'services', 'Car wash', 'غسيل سيارات'], ['Dumbbell', 'services', 'Gym', 'نادي رياضي'],
+  ['UtensilsCrossed', 'food'], ['Coffee', 'food'], ['Zap', 'food'], ['CakeSlice', 'food'], ['ShoppingBasket', 'retail'], ['ShoppingCart', 'retail'], ['Shirt', 'retail'],
+  ['Gift', 'retail'], ['Sparkles', 'retail'], ['Flower2', 'retail'], ['Scissors', 'services'], ['Waves', 'services'], ['WashingMachine', 'services'], ['Car', 'services'], ['Dumbbell', 'services'],
 ]
-const FEATURES = [
-  ['WifiOff', 'Keeps selling offline', 'Sales are saved on the device and sync when the connection returns.', 'يبيع بدون إنترنت', 'تُحفظ المبيعات على الجهاز وتُرفع تلقائياً عند عودة الاتصال.'],
-  ['Languages', 'Arabic and English', 'Full right-to-left Arabic interface, and receipts in both languages.', 'عربي وإنجليزي', 'واجهة عربية كاملة من اليمين لليسار، وإيصالات باللغتين.'],
-  ['BookOpenCheck', 'Accounting built in', 'Every sale posts to a double-entry ledger: P&L, balance sheet, VAT.', 'محاسبة مدمجة', 'كل عملية بيع تُرحَّل لدفتر القيد المزدوج: أرباح وخسائر، ميزانية، ضريبة.'],
-  ['ShieldCheck', 'Approvals and audit trail', 'Discounts, refunds and voids need a PIN; every action is logged.', 'موافقات وسجل تدقيق', 'الخصومات والمرتجعات والإلغاء تحتاج رقماً سرياً، وكل إجراء مسجَّل.'],
-  ['ChefHat', 'Kitchen, tables and delivery', 'Kitchen screens, coursing, floor plan and delivery zones for food businesses.', 'مطبخ وطاولات وتوصيل', 'شاشات مطبخ، تقديم على مراحل، مخطط الصالة ومناطق التوصيل.'],
-  ['CalendarDays', 'Appointments and booking', 'Staff calendar, commissions, memberships and an online booking link.', 'مواعيد وحجز', 'تقويم الموظفين، العمولات، العضويات ورابط حجز أونلاين.'],
-  ['Boxes', 'Stock and purchasing', 'Barcodes, expiry, stock counts, purchase orders and supplier invoices.', 'مخزون ومشتريات', 'باركود، صلاحية، جرد، أوامر شراء وفواتير موردين.'],
-  ['IdCard', 'HR and payroll', 'Employees, leave, advances and a monthly payroll that posts itself.', 'موارد بشرية ورواتب', 'موظفون، إجازات، سلف ومسير رواتب شهري يُرحَّل تلقائياً.'],
-]
-const FAQ = [
-  ['How does the free trial work?', 'Create an account with your e-mail and you get 7 days with everything unlocked. No card is needed to start.', 'كيف تعمل التجربة المجانية؟', 'أنشئ حساباً ببريدك الإلكتروني واحصل على 7 أيام بكل المزايا. لا تحتاج بطاقة للبدء.'],
-  ['What happens after the trial?', 'Choose a plan from inside the app. The Free plan costs nothing; paid plans add more branches and users.', 'ماذا بعد انتهاء التجربة؟', 'اختر باقة من داخل البرنامج. الباقة المجانية بلا تكلفة، والباقات المدفوعة تضيف فروعاً ومستخدمين أكثر.'],
-  ['Do the plans differ in features?', 'No. Every plan includes all the modules for your business type. Plans differ only in the number of branches and users.', 'هل تختلف الباقات في المزايا؟', 'لا. كل باقة تشمل جميع الوحدات الخاصة بنوع نشاطك. الفرق فقط في عدد الفروع والمستخدمين.'],
-  ['Can I change my business type later?', 'Yes. The owner can switch the business type in Settings and Z Trust turns on the tools for the new type.', 'هل أستطيع تغيير نوع النشاط لاحقاً؟', 'نعم. يستطيع المالك تغيير نوع النشاط من الإعدادات، ويفعّل زد ترست أدوات النوع الجديد.'],
-  ['Which devices does it run on?', 'Any modern browser on a computer, tablet or phone. It can be installed like an app.', 'على أي أجهزة يعمل؟', 'أي متصفح حديث على كمبيوتر أو تابلت أو جوال، ويمكن تثبيته كتطبيق.'],
-]
+const WORLD = ['Coins', 'Languages', 'WifiOff']
+const FEATS = ['ChefHat', 'ScanBarcode', 'CalendarDays', 'Boxes', 'BookOpenCheck', 'IdCard', 'ChartColumn', 'ShieldCheck', 'ListChecks', 'CircleHelp', 'Store', 'Printer']
+// Compare table: the lowest package (0 Free, 1 Starter, 2 Business, 3 Pro) that includes each row of `cmp.rows`.
+const CMP_FROM = [0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2]
+const RANK = { free: 0, starter: 1, business: 2, pro: 3 }
+if (T.en.types.length !== TYPES.length || T.en.world.length !== WORLD.length || T.en.feats.length !== FEATS.length || T.en.cmp.rows.length !== CMP_FROM.length) throw new Error('Content lists and icon lists are out of step')
+
+// Used only when the plans table cannot be reached. Same text as the table, so the translations in content/*.mjs still match.
 const FALLBACK = [
-  { code: 'free', name_en: 'Free', name_ar: 'المجانية', tagline_en: 'Start selling today', tagline_ar: 'ابدأ البيع اليوم', monthly_cents: 0, annual_cents: 0, is_popular: false, highlights: [{ en: '1 branch, 2 users', ar: 'فرع واحد ومستخدمان' }] },
-  { code: 'starter', name_en: 'Starter', name_ar: 'البداية', tagline_en: 'For a single shop', tagline_ar: 'لمحل واحد', monthly_cents: 900, annual_cents: 9000, is_popular: false, highlights: [{ en: '1 branch, 5 users', ar: 'فرع واحد و5 مستخدمين' }] },
-  { code: 'business', name_en: 'Business', name_ar: 'الأعمال', tagline_en: 'For growing teams', tagline_ar: 'للفرق المتنامية', monthly_cents: 1900, annual_cents: 19000, is_popular: true, highlights: [{ en: '3 branches, 15 users', ar: '3 فروع و15 مستخدماً' }] },
-  { code: 'pro', name_en: 'Pro', name_ar: 'الاحترافية', tagline_en: 'For chains and wholesalers', tagline_ar: 'للسلاسل وتجار الجملة', monthly_cents: 2900, annual_cents: 29000, is_popular: false, highlights: [{ en: 'Unlimited branches and users', ar: 'فروع ومستخدمون بلا حدود' }] },
+  { code: 'free', name_en: 'Free', name_ar: 'المجانية', tagline_en: 'Start selling today', tagline_ar: 'ابدأ البيع اليوم', monthly_cents: 0, annual_cents: 0, max_branches: 1, max_users: 1, max_items: 30, is_popular: false, highlights: [
+    { en: '1 branch, 1 user, up to 30 products', ar: 'فرع واحد ومستخدم واحد وحتى 30 صنفاً' }, { en: 'Selling, stock, customers and daily reports', ar: 'البيع والمخزون والعملاء والتقارير اليومية' },
+    { en: 'Tables, kitchen screen, appointments and job cards', ar: 'الطاولات وشاشة المطبخ والمواعيد وبطاقات العمل' }, { en: 'Receipts carry the Z Trust name', ar: 'الإيصالات تحمل اسم Z Trust' }, { en: 'All 11 languages', ar: 'جميع اللغات الإحدى عشرة' }] },
+  { code: 'starter', name_en: 'Starter', name_ar: 'البداية', tagline_en: 'For a single shop', tagline_ar: 'لمحل واحد', monthly_cents: 900, annual_cents: 9000, max_branches: 1, max_users: 5, max_items: 2000, is_popular: false, highlights: [
+    { en: '1 branch, 5 users, up to 2,000 products', ar: 'فرع واحد و5 مستخدمين وحتى 2,000 صنف' }, { en: 'Everything in Free', ar: 'كل ما في المجانية' }, { en: 'Full accounting: journal, statements, tax return', ar: 'محاسبة كاملة: القيود والقوائم المالية والإقرار الضريبي' },
+    { en: 'Payroll and attendance', ar: 'الرواتب والحضور' }, { en: 'Purchasing, recipes and cost reports', ar: 'المشتريات والوصفات وتقارير التكلفة' }, { en: 'Promotions, loyalty, gift cards and packages', ar: 'العروض والولاء وبطاقات الهدايا والباقات' }] },
+  { code: 'business', name_en: 'Business', name_ar: 'الأعمال', tagline_en: 'For growing teams', tagline_ar: 'للفرق المتنامية', monthly_cents: 1900, annual_cents: 19000, max_branches: 3, max_users: 15, max_items: null, is_popular: true, highlights: [
+    { en: '3 branches, 15 users, unlimited products', ar: '3 فروع و15 مستخدماً وأصناف بلا حد' }, { en: 'Everything in Starter', ar: 'كل ما في باقة البداية' }, { en: 'Delivery apps and your own drivers', ar: 'تطبيقات التوصيل وسائقوك' },
+    { en: 'Branch transfers and central kitchen', ar: 'التحويل بين الفروع والمطبخ المركزي' }, { en: 'QR ordering, API and webhooks', ar: 'الطلب عبر QR والربط البرمجي API' }] },
+  { code: 'pro', name_en: 'Pro', name_ar: 'الاحترافية', tagline_en: 'For chains and wholesalers', tagline_ar: 'للسلاسل وتجار الجملة', monthly_cents: 2900, annual_cents: 29000, max_branches: null, max_users: null, max_items: null, is_popular: false, highlights: [
+    { en: 'Unlimited branches and users', ar: 'فروع ومستخدمون بلا حدود' }, { en: 'Everything in Business', ar: 'كل ما في باقة الأعمال' }, { en: 'Built for chains and franchises', ar: 'مصممة للسلاسل والامتيازات' }] },
 ]
-const T = {
-  en: { title: 'Z Trust — POS and ERP for every kind of business', desc: 'One system for restaurants, shops, salons and laundries: point of sale, stock, accounting and payroll. Arabic and English. Works offline. Free to start.',
-    nav: ['Business types', 'Features', 'Pricing', 'FAQ'], signin: 'Sign in', cta: 'Start 7-day free trial', other: 'العربية',
-    h1: 'One system for every kind of business.', sub: 'Point of sale, stock, accounting and payroll that shape themselves around the way you work — in Arabic and English.',
-    note: 'No card needed · 7 days with everything unlocked', see: 'See pricing',
-    typesH: 'Pick your business. Z Trust does the rest.', typesP: 'Choose your type when you sign up: the right screens switch on, the rest stay out of your way, and a sample catalog is ready so you can try a sale in minutes.',
-    fam: { food: 'Food & drinks', retail: 'Retail', services: 'Services' },
-    showH: 'Built for the counter, the kitchen and the back office', show: [['A till your team learns in minutes', 'Touch grid for restaurants and salons, barcode-first for shops.'], ['A first-day checklist for your type', 'Every new business opens on a short guide tailored to it.']],
-    featH: 'Everything in one place', priceH: 'Simple prices. Start free.', priceP: 'Prices in US dollars, per business. Every plan includes all the modules for your business type.',
-    monthly: 'Monthly', annual: 'Annual', save: '2 months free', per: '/ month', free: 'Free forever', yearly: 'billed yearly', billedM: 'Billed monthly, cancel any time', popular: 'Most popular', choose: 'Start free trial',
-    faqH: 'Questions', endH: 'Open your business on Z Trust today', foot: 'Every sale. Every shift. Trusted.' },
-  ar: { title: 'زد ترست — نقاط بيع ونظام ERP لكل أنواع الأنشطة', desc: 'نظام واحد للمطاعم والمحلات والصالونات والمغاسل: نقاط بيع، مخزون، محاسبة ورواتب. عربي وإنجليزي. يعمل بدون إنترنت. ابدأ مجاناً.',
-    nav: ['أنواع الأنشطة', 'المزايا', 'الأسعار', 'الأسئلة'], signin: 'تسجيل الدخول', cta: 'ابدأ تجربة مجانية 7 أيام', other: 'English',
-    h1: 'نظام واحد لكل أنواع الأنشطة.', sub: 'نقاط بيع ومخزون ومحاسبة ورواتب تتشكّل حسب طريقة عملك — بالعربية والإنجليزية.',
-    note: 'بدون بطاقة · 7 أيام بكل المزايا', see: 'شاهد الأسعار',
-    typesH: 'اختر نشاطك، وزد ترست يتكفّل بالباقي.', typesP: 'اختر نوع نشاطك عند التسجيل: تُفعَّل الشاشات المناسبة ويختفي ما لا تحتاجه، مع كتالوج تجريبي جاهز لتجرّب البيع خلال دقائق.',
-    fam: { food: 'أطعمة ومشروبات', retail: 'تجزئة', services: 'خدمات' },
-    showH: 'مصمَّم للكاشير والمطبخ والإدارة', show: [['شاشة بيع يتعلمها فريقك في دقائق', 'شبكة لمس للمطاعم والصالونات، وباركود أولاً للمحلات.'], ['قائمة مهام لليوم الأول حسب نشاطك', 'كل نشاط جديد يبدأ بدليل قصير مخصَّص له.']],
-    featH: 'كل شيء في مكان واحد', priceH: 'أسعار بسيطة. ابدأ مجاناً.', priceP: 'الأسعار بالدولار الأمريكي لكل نشاط. كل باقة تشمل جميع الوحدات الخاصة بنوع نشاطك.',
-    monthly: 'شهري', annual: 'سنوي', save: 'شهران مجاناً', per: '/ شهر', free: 'مجانية دائماً', yearly: 'تُدفع سنوياً', billedM: 'تُدفع شهرياً، ويمكن الإلغاء في أي وقت', popular: 'الأكثر طلباً', choose: 'ابدأ التجربة المجانية',
-    faqH: 'أسئلة شائعة', endH: 'افتح نشاطك على زد ترست اليوم', foot: 'كل بيعة. كل وردية. موثوقة.' },
+async function loadPlans() {
+  try {
+    const r = await fetch(`${SB}/rest/v1/plans?select=*&order=sort`, { headers: { apikey: KEY }, signal: AbortSignal.timeout(10000) })
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    const d = (await r.json()).filter((p) => p.is_public !== false)
+    if (!d.length) throw new Error('no public plans')
+    console.log(`plans: ${d.length} read from ${new URL(SB).host}`)
+    return d
+  } catch (e) {
+    console.warn(`WARNING plans table not reachable (${e.message}); the pages use the built-in fallback prices`)
+    return FALLBACK
+  }
 }
-const LOGO = (s) => `<svg width="${s}" height="${s}" viewBox="0 0 120 120" role="img" aria-label="Z Trust"><rect width="120" height="120" rx="28" fill="#2346D8"/><path d="M32 32H88L32 88H88" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/><path d="M34 60H86" stroke="#F2B53A" stroke-width="9" stroke-linecap="round"/></svg>`
-const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+const PLANS = await loadPlans()
+const rank = (p, i) => RANK[p.code] ?? i
+
+const LOGO = (s, hidden) => `<svg width="${s}" height="${s}" viewBox="0 0 120 120" ${hidden ? 'aria-hidden="true"' : 'role="img" aria-label="Z Trust"'}><rect width="120" height="120" rx="28" fill="#2346D8"/><path d="M32 32H88L32 88H88" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/><path d="M34 60H86" stroke="#F2B53A" stroke-width="9" stroke-linecap="round"/></svg>`
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+// French: no line break before : ; ? and thin space inside numbers
+const typo = (code, s) => (code === 'fr' ? s.replace(/ ([:;?])/g, '\u00a0$1').replace(/(\d) (\d{3})\b/g, '$1\u202f$2') : s)
+const missing = new Set()
+const FONTS = {
+  latin: 'family=Archivo:wdth,wght@112,700;112,800&family=IBM+Plex+Sans:wght@400;500;600',
+  ru: 'family=IBM+Plex+Sans:wght@400;500;600;700',
+  ar: 'family=Archivo:wdth,wght@112,800&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Noto+Kufi+Arabic:wght@700;800',
+}
+const url = (code) => `${SITE}/${code === 'en' ? '' : code + '/'}`
 
 function page(lang) {
-  const t = T[lang], ar = lang === 'ar', a = ar ? '../assets' : 'assets', signup = `${APP}/?signup`
+  const c = lang.code, t = T[c], root = c === 'en' ? '' : '../'
+  /** Text from the plans table: English as is, Arabic from its own column, other languages from the content file (English when a string is new). */
+  const pt = (en, ar) => {
+    if (c === 'en') return en
+    if (c === 'ar') return ar || en
+    if (t.db[en] == null) { missing.add(`${c}: ${en}`); return en }
+    return t.db[en]
+  }
+  const names = Object.fromEntries(['free', 'starter', 'business', 'pro'].map((k) => { const p = PLANS.find((x) => x.code === k) ?? FALLBACK.find((x) => x.code === k); return [k, pt(p.name_en, p.name_ar)] }))
+  const x = (s) => esc(typo(c, s.replace(/\{(free|starter|business|pro)\}/g, (_, k) => names[k])))
+  const num = (n) => new Intl.NumberFormat(lang.num, { maximumFractionDigits: 0 }).format(n)
+  const usd = (cents) => `<bdi>${esc(lang.price.replace('{n}', new Intl.NumberFormat(lang.num, cents % 100 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 }).format(cents / 100)))}</bdi>`
+  const href = (to) => (to === 'en' ? root || './' : `${root}${to}/`)
+  const signin = `${APP}/?lang=${c}`, signup = `${APP}/?signup&amp;lang=${c}`
+  const shot = (n) => `${root}assets/${n}-${lang.shots}.jpg`
   const fams = ['food', 'retail', 'services']
+  const langLinks = LANGS.map((l) => `<li><a href="${href(l.code)}" lang="${l.tag}" hreflang="${l.code}"${l.code === c ? ' aria-current="page"' : ''}>${l.name}</a></li>`).join('')
+  const yes = `<span class="yes">${icon('Check', 18)}<span class="vh">${x(t.cmp.yes)}</span></span>`, no = `<span class="no">${icon('Minus', 18)}<span class="vh">${x(t.cmp.no)}</span></span>`
+  const limit = (v) => (v == null ? x(t.cmp.unlimited) : num(v))
+  const ld = { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Z Trust', applicationCategory: 'BusinessApplication', operatingSystem: 'Web', url: url(c), inLanguage: lang.tag,
+    description: typo(c, t.desc), image: `${SITE}/assets/pos-restaurant-${lang.shots}.jpg`,
+    offers: PLANS.map((p) => ({ '@type': 'Offer', name: pt(p.name_en, p.name_ar), price: (p.monthly_cents / 100).toFixed(2), priceCurrency: 'USD' })) }
+
+  const plan = (p) => {
+    const paid = p.monthly_cents > 0
+    return `<article class="plan${p.is_popular ? ' popular' : ''}">${p.is_popular ? `<span class="flag">${x(t.popular)}</span>` : ''}
+    <h3>${x(pt(p.name_en, p.name_ar))}</h3><p class="tag">${x(pt(p.tagline_en, p.tagline_ar))}</p>
+    ${paid ? `<p class="price pm"><b>${usd(p.monthly_cents)}</b><span>${x(t.perMonth)}</span></p><p class="note pm">${x(t.billedM)}</p>
+    <p class="price pa"><b>${usd(p.annual_cents)}</b><span>${x(t.perYear)}</span></p><p class="note pa">${x(p.annual_cents === p.monthly_cents * 10 ? t.billedY : t.annual)}</p>`
+    : `<p class="price"><b>${usd(0)}</b></p><p class="note">${x(t.free)}</p>`}
+    <ul>${(p.highlights || []).map((h) => `<li>${x(pt(h.en, h.ar))}</li>`).join('')}</ul>
+    <a class="btn ${p.is_popular ? 'primary' : 'ghost'}" href="${signup}">${x(t.choose)}</a></article>`
+  }
+
   return `<!doctype html>
-<html lang="${lang}" dir="${ar ? 'rtl' : 'ltr'}">
+<html lang="${lang.tag}" dir="${lang.dir}">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${t.title}</title><meta name="description" content="${t.desc}">
-<link rel="alternate" hreflang="en" href="/"><link rel="alternate" hreflang="ar" href="/ar/"><link rel="alternate" hreflang="x-default" href="/">
-<meta property="og:title" content="${t.title}"><meta property="og:description" content="${t.desc}"><meta property="og:type" content="website"><meta property="og:image" content="/assets/pos-restaurant-${lang}.jpg">
+<title>${x(t.title)}</title><meta name="description" content="${x(t.desc)}">
+<link rel="canonical" href="${url(c)}">
+${LANGS.map((l) => `<link rel="alternate" hreflang="${l.code}" href="${url(l.code)}">`).join('')}<link rel="alternate" hreflang="x-default" href="${url('en')}">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Z Trust"><meta property="og:url" content="${url(c)}"><meta property="og:title" content="${x(t.title)}"><meta property="og:description" content="${x(t.desc)}">
+<meta property="og:image" content="${SITE}/assets/pos-restaurant-${lang.shots}.jpg"><meta property="og:image:width" content="2560"><meta property="og:image:height" content="1600"><meta property="og:image:alt" content="${x(t.heroAlt)}">
+<meta property="og:locale" content="${lang.og}">${LANGS.filter((l) => l !== lang).map((l) => `<meta property="og:locale:alternate" content="${l.og}">`).join('')}
+<meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#2346D8">
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent(LOGO(64))}">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,700;112,800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Noto+Kufi+Arabic:wght@700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="${ar ? '../' : ''}site.css">
+<link href="https://fonts.googleapis.com/css2?${FONTS[lang.dir === 'rtl' ? 'ar' : c === 'ru' ? 'ru' : 'latin']}&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="${root}site.css">
+<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>
 </head>
 <body>
+<a class="skip" href="#main">${x(t.skip)}</a>
 <header class="top"><div class="wrap">
-  <a class="brand" href="${ar ? '/ar/' : '/'}">${LOGO(36)}<b>Z Trust</b><span>زد ترست</span></a>
-  <nav>${['types', 'features', 'pricing', 'faq'].map((id, i) => `<a href="#${id}">${t.nav[i]}</a>`).join('')}</nav>
-  <div class="top-act"><a class="lang" href="${ar ? '/' : '/ar/'}" hreflang="${ar ? 'en' : 'ar'}">${t.other}</a><a class="btn ghost" href="${APP}">${t.signin}</a><a class="btn primary" href="${signup}">${t.cta}</a></div>
+  <a class="brand" href="${href(c)}">${LOGO(36, true)}<b>Z Trust</b>${c === 'ar' ? '<span>زد ترست</span>' : ''}</a>
+  <nav aria-label="${x(t.navLabel)}">${['types', 'features', 'pricing', 'faq'].map((id, i) => `<a href="#${id}">${x(t.nav[i])}</a>`).join('')}</nav>
+  <div class="top-act">
+    <details class="lang"><summary>${icon('Globe', 18)}<span class="vh">${x(t.langLabel)}:</span> <span class="cur">${lang.name}</span>${icon('ChevronDown', 16)}</summary><ul>${langLinks}</ul></details>
+    <a class="signin" href="${signin}">${x(t.signin)}</a>
+    <a class="btn primary" href="${signup}"><span class="full">${x(t.cta)}</span><span class="short">${x(t.ctaShort)}</span></a>
+  </div>
 </div></header>
-<main>
+<main id="main">
 <section class="hero"><div class="wrap hero-grid">
-  <div><h1>${t.h1}</h1><p class="lead">${t.sub}</p>
-    <p class="hero-cta"><a class="btn amber big" href="${signup}">${t.cta}</a><a class="btn line big" href="#pricing">${t.see}</a></p><p class="hero-note">${t.note}</p></div>
-  <figure class="shot"><img src="${a}/pos-restaurant-${lang}.jpg" width="1280" height="800" alt="${t.show[0][0]}"></figure>
+  <div><h1>${x(t.h1)}</h1><p class="lead">${x(t.sub)}</p>
+    <p class="hero-cta"><a class="btn amber big" href="${signup}">${x(t.cta)}</a><a class="btn line big" href="#pricing">${x(t.see)}</a></p><p class="hero-note">${x(t.note)}</p>
+    <ul class="chips">${t.chips.map((s) => `<li>${icon('Check', 16)}${x(s)}</li>`).join('')}</ul></div>
+  <figure class="shot"><img src="${shot('pos-restaurant')}" width="1280" height="800" alt="${x(t.heroAlt)}" fetchpriority="high"></figure>
 </div></section>
-<section id="types" class="sec"><div class="wrap"><h2>${t.typesH}</h2><p class="sec-p">${t.typesP}</p>
-  ${fams.map((f) => `<h3 class="fam fam-${f}">${t.fam[f]}</h3><ul class="types">${TYPES.filter((x) => x[1] === f).map((x) => `<li class="fam-${f}"><span>${icon(x[0])}</span>${ar ? x[3] : x[2]}</li>`).join('')}</ul>`).join('')}
+<section id="types" class="sec"><div class="wrap"><h2>${x(t.typesH)}</h2><p class="sec-p">${x(t.typesP)}</p>
+  <div class="fams">
+  ${fams.map((f) => `<div class="fam-${f}"><h3 class="fam">${x(t.fam[f])}</h3><ul class="types">${TYPES.map((y, i) => (y[1] === f ? `<li><span>${icon(y[0])}</span>${x(t.types[i])}</li>` : '')).join('')}</ul></div>`).join('\n  ')}
+  </div>
 </div></section>
-<section class="sec alt"><div class="wrap"><h2>${t.showH}</h2><div class="shows">
-  <figure><img loading="lazy" src="${a}/pos-salon-${lang}.jpg" width="1280" height="800" alt="${t.show[0][0]}"><figcaption><b>${t.show[0][0]}</b>${t.show[0][1]}</figcaption></figure>
-  <figure><img loading="lazy" src="${a}/welcome-${lang}.jpg" width="1280" height="800" alt="${t.show[1][0]}"><figcaption><b>${t.show[1][0]}</b>${t.show[1][1]}</figcaption></figure>
-</div></div></section>
-<section id="features" class="sec"><div class="wrap"><h2>${t.featH}</h2><ul class="feats">
-  ${FEATURES.map((f) => `<li><span>${icon(f[0], 24)}</span><b>${ar ? f[3] : f[1]}</b><p>${ar ? f[4] : f[2]}</p></li>`).join('')}
+<section class="sec alt"><div class="wrap"><h2>${x(t.showH)}</h2><div class="shows">
+  ${t.show.map((s, i) => `<figure><img loading="lazy" decoding="async" src="${shot(i ? 'welcome' : 'pos-salon')}" width="1280" height="800" alt="${x(s[2])}"><figcaption><b>${x(s[0])}</b>${x(s[1])}</figcaption></figure>`).join('\n  ')}
+</div>${t.shotNote ? `<p class="fine">${x(t.shotNote)}</p>` : ''}</div></section>
+<section class="sec"><div class="wrap"><h2>${x(t.worldH)}</h2><ul class="feats world">
+  ${t.world.map((f, i) => `<li><span>${icon(WORLD[i], 24)}</span><h3>${x(f[0])}</h3><p>${x(f[1])}</p></li>`).join('\n  ')}
 </ul></div></section>
-<section id="pricing" class="sec alt"><div class="wrap"><h2>${t.priceH}</h2><p class="sec-p">${t.priceP}</p>
-  <div class="cycle" role="group"><button type="button" data-c="monthly" class="on">${t.monthly}</button><button type="button" data-c="annual">${t.annual} <em>${t.save}</em></button></div>
-  <div id="plans" class="plans"></div>
+<section id="features" class="sec alt"><div class="wrap"><h2>${x(t.featH)}</h2><p class="sec-p">${x(t.featP)}</p><ul class="feats">
+  ${t.feats.map((f, i) => `<li><span>${icon(FEATS[i], 24)}</span><h3>${x(f[0])}</h3><p>${x(f[1])}</p></li>`).join('\n  ')}
+</ul></div></section>
+<section id="pricing" class="sec"><div class="wrap"><h2>${x(t.priceH)}</h2><p class="sec-p">${x(t.priceP)}</p>
+  <div class="pricing"><span class="vh" id="cyl">${x(t.cycleLabel)}</span>
+  <input class="cy" type="radio" name="cycle" id="cy-m" aria-describedby="cyl" checked><input class="cy" type="radio" name="cycle" id="cy-a" aria-describedby="cyl">
+  <div class="cycle"><label for="cy-m">${x(t.monthly)}</label><label for="cy-a">${x(t.annual)} <em>${x(t.save)}</em></label></div>
+  <div class="plans">
+  ${PLANS.map(plan).join('\n  ')}
+  </div></div>
+  <p class="fine">${x(t.priceNote)}</p>
+  <h3 class="cmp-h" id="cmp-h">${x(t.cmpH)}</h3>
+  <div class="cmp" role="region" aria-labelledby="cmp-h" tabindex="0"><table>
+    <thead><tr><th scope="col">${x(t.cmp.what)}</th>${PLANS.map((p) => `<th scope="col"${p.is_popular ? ' class="pop"' : ''}>${x(pt(p.name_en, p.name_ar))}</th>`).join('')}</tr></thead>
+    <tbody>
+    ${[['branches', 'max_branches'], ['users', 'max_users'], ['products', 'max_items']].map(([k, col]) => `<tr><th scope="row">${x(t.cmp[k])}</th>${PLANS.map((p) => `<td>${limit(p[col])}</td>`).join('')}</tr>`).join('\n    ')}
+    ${t.cmp.rows.map((r, i) => `<tr><th scope="row">${x(r)}</th>${PLANS.map((p, j) => `<td>${rank(p, j) >= CMP_FROM[i] ? yes : no}</td>`).join('')}</tr>`).join('\n    ')}
+    </tbody></table></div>
+  <p class="fine">${x(t.cmp.foot)}</p>
 </div></section>
-<section id="faq" class="sec"><div class="wrap narrow"><h2>${t.faqH}</h2>
-  ${FAQ.map((q) => `<details><summary>${ar ? q[2] : q[0]}</summary><p>${ar ? q[3] : q[1]}</p></details>`).join('')}
+<section id="faq" class="sec alt"><div class="wrap narrow"><h2>${x(t.faqH)}</h2>
+  ${t.faq.map((q) => `<details><summary>${x(q[0])}</summary><p>${x(q[1])}</p></details>`).join('\n  ')}
 </div></section>
-<section class="end"><div class="wrap"><h2>${t.endH}</h2><a class="btn amber big" href="${signup}">${t.cta}</a><p class="hero-note">${t.note}</p></div></section>
+<section class="end"><div class="wrap"><h2>${x(t.endH)}</h2><a class="btn amber big" href="${signup}">${x(t.cta)}</a><p class="hero-note">${x(t.note)}</p></div></section>
 </main>
-<footer><div class="wrap"><span class="brand">${LOGO(28)}<b>Z Trust</b><span>زد ترست</span></span><span>${t.foot}</span><span>© ${new Date().getFullYear()} Z Trust</span></div></footer>
-<script>
-(function () {
-  var L = ${JSON.stringify(lang)}, S = ${JSON.stringify({ per: t.per, free: t.free, yearly: t.yearly, billedM: t.billedM, popular: t.popular, choose: t.choose })};
-  var plans = ${JSON.stringify(FALLBACK)}, cycle = 'monthly', box = document.getElementById('plans');
-  function usd(c) { return c % 100 === 0 ? '$' + c / 100 : '$' + (c / 100).toFixed(2) }
-  function txt(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML }
-  function draw() {
-    box.innerHTML = plans.map(function (p) {
-      var price = cycle === 'annual' ? Math.round(p.annual_cents / 12) : p.monthly_cents;
-      var note = p.monthly_cents === 0 ? S.free : cycle === 'annual' ? usd(p.annual_cents) + ' ' + S.yearly : S.billedM;
-      return '<article class="plan' + (p.is_popular ? ' popular' : '') + '">' + (p.is_popular ? '<span class="flag">' + S.popular + '</span>' : '') +
-        '<h3>' + txt(L === 'ar' ? p.name_ar : p.name_en) + '</h3><p class="tag">' + txt(L === 'ar' ? p.tagline_ar : p.tagline_en) + '</p>' +
-        '<p class="price"><b>' + usd(price) + '</b><span>' + S.per + '</span></p><p class="note">' + note + '</p><ul>' +
-        (p.highlights || []).map(function (h) { return '<li>' + txt(L === 'ar' ? h.ar : h.en) + '</li>' }).join('') +
-        '</ul><a class="btn ' + (p.is_popular ? 'primary' : 'ghost') + '" href="${signup}">' + S.choose + '</a></article>' }).join('');
-  }
-  document.querySelectorAll('.cycle button').forEach(function (b) { b.addEventListener('click', function () {
-    cycle = b.dataset.c; document.querySelectorAll('.cycle button').forEach(function (x) { x.classList.toggle('on', x === b) }); draw() }) });
-  draw();
-  fetch(${JSON.stringify(SB)} + '/rest/v1/plans?select=*&order=sort', { headers: { apikey: ${JSON.stringify(KEY)} } })
-    .then(function (r) { return r.ok ? r.json() : null }).then(function (d) { if (d && d.length) { plans = d; draw() } }).catch(function () {});
-})();
-</script>
-</body></html>`
+<footer><div class="wrap">
+  <div class="foot-row"><span class="brand">${LOGO(28, true)}<b>Z Trust</b>${c === 'ar' ? '<span>زد ترست</span>' : ''}</span><span>${x(t.foot)}</span><a href="${signin}">${x(t.signin)}</a></div>
+  <nav class="foot-langs" aria-label="${x(t.langLabel)}"><ul>${langLinks}</ul></nav>
+  <p>© ${new Date().getFullYear()} Z Trust</p>
+</div></footer>
+<script>(function(){var d=document.querySelector('details.lang');if(!d)return;document.addEventListener('click',function(e){if(d.open&&!d.contains(e.target))d.open=false});document.addEventListener('keydown',function(e){if(e.key==='Escape'&&d.open){d.open=false;d.querySelector('summary').focus()}})})();</script>
+</body></html>
+`
 }
+
 const out = path.join(here, 'dist')
-fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(path.join(out, 'ar'), { recursive: true })
-fs.writeFileSync(path.join(out, 'index.html'), page('en')); fs.writeFileSync(path.join(out, 'ar/index.html'), page('ar'))
+fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true })
+for (const l of LANGS) {
+  const dir = l.code === 'en' ? out : path.join(out, l.code)
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'index.html'), page(l))
+}
 fs.copyFileSync(path.join(here, 'site.css'), path.join(out, 'site.css'))
 fs.cpSync(path.join(here, 'assets'), path.join(out, 'assets'), { recursive: true })
-fs.writeFileSync(path.join(out, 'robots.txt'), 'User-agent: *\nAllow: /\n')
+fs.writeFileSync(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+${LANGS.map((l) => `<url><loc>${url(l.code)}</loc>${LANGS.map((a) => `<xhtml:link rel="alternate" hreflang="${a.code}" href="${url(a.code)}"/>`).join('')}<xhtml:link rel="alternate" hreflang="x-default" href="${url('en')}"/></url>`).join('\n')}
+</urlset>
+`)
+fs.writeFileSync(path.join(out, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`)
 fs.writeFileSync(path.join(out, '_headers'), '/assets/*\n  Cache-Control: public, max-age=604800\n')
-console.log('site built →', out)
+if (missing.size) console.warn(`WARNING ${missing.size} plan text(s) have no translation and show in English. Add them to "db" in site/content/<lang>.mjs:\n  ${[...missing].join('\n  ')}`)
+console.log(`site built → ${out} (${LANGS.length} languages, ${SITE})`)
