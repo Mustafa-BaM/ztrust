@@ -11,6 +11,7 @@ import { useOnline } from '../lib/net'
 import { dropOutboxEntry, flushOutbox, sendEntry, useOutbox, type OutboxEntry } from '../lib/offline'
 import { useSession } from '../lib/session'
 import { getShift } from '../lib/shift'
+import { openDrawer } from '../lib/hub'
 import { copyText, friendly, parseError, publicAppUrl, rpc, supabase, uuid } from '../lib/supabase'
 import { taxLabel } from '../lib/tax'
 import { shopTz, today, zoned } from '../lib/tz'
@@ -305,6 +306,8 @@ function SaleDetail({ sale, tz, onClose, onChanged }: { sale: Sale; tz: string; 
     setBusy(true)
     try {
       const r = await approval.run((pin) => rpc<Sale>('refund_sale', { p: { sale_id: sale.id, client_id, tender, reason: reason.trim(), cancel, lines, shift_id: shift, approver_pin: pin ?? null } }))
+      // cash goes back to the customer: the drawer on this device's printer opens
+      if (r && tender === 'cash') void openDrawer(client_id)
       if (r) { setModeRaw(null); await onChanged(sale.id) }
     } finally { setBusy(false) }
   }

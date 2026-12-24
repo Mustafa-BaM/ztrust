@@ -52,6 +52,15 @@ Like Loyverse, devices on the same shop Wi-Fi keep working together when the int
 
 With the internet down, sales are queued on the POS, tickets go POS → hub → kitchen screens instantly, and kitchen chits print as images (Arabic shaped correctly) on network printers. When the internet returns, the POS sends the sales and the hub sends the kitchen tickets with their timings, linked to the sales, without duplicates.
 
+### Receipts straight on the printer, and the cash drawer
+
+- Settings → Receipt printers lists the branch's network receipt printers (address, port, 58 or 80 mm, whether a cash drawer is plugged in and on which connector pin). Each till chooses its printer under Settings → This device, can print a test page, and can ask for the receipt after each sale.
+- The till draws the receipt itself, as a black-and-white picture of the printer's width, from the same lines it shows on screen, so every language prints as it reads on that device and the hub needs no fonts. The hub adds the printer commands (reset, raster bands, feed, cut) and sends it.
+- The drawer opens for a cash sale, a cash refund, cash in or out, a shift opening or closing, and an opening without a sale (which needs its permission and a reason, and is in the audit log before the drawer moves).
+- The hub prints only on the printers listed for its branch and only on shop-network addresses. A till names a printer by id: it cannot send an address, a port or printer commands, and a picture never opens the drawer. A job asked twice is done once; there is no second try, so a receipt is never printed twice and a drawer never opened twice. When the printer does not answer, the till opens the system print dialog as before.
+- Limits: network printers only (a USB printer keeps the print dialog); the hosted app on https reaches the hub only when it is opened from the hub's own address or the hub has a certificate (`TLS_CERT`, `TLS_KEY`); a hub older than 0.3.0 keeps working and the till says it needs an update; A4 invoices and documents longer than one metre use the print dialog. Kitchen chits are still drawn by the hub with its own two Arabic and Latin fonts.
+- Tests: `supabase/tests/receipt_printers_flow.sql`, `app/e2e/hub_print.mjs` (a fake printer on a TCP port reads the bytes back).
+
 ## Business types, modules and integrations
 
 - **Business types**: 18 profiles in the catalog (`business_profiles`), 9 open for sign-up: restaurant, café, fast food & cloud kitchen, grocery, fashion, stationery & gifts, perfume & oud, salon & barber, laundry. Each switches on the modules it needs; sign-up cards list only what exists today and mark the rest "Coming".
@@ -165,4 +174,4 @@ Browser tests (need `supabase start` + `npm run dev`; the hub test also needs `n
 
 ## Not in this slice yet
 
-Payment gateway checkout (the link page and webhook are ready), ZATCA Phase 2 signing/reporting, direct ESC/POS printing (Print Bridge), serial/IMEI & warranty, quotations & B2B prices, consignment, gold-rate pricing, WhatsApp and the AI assistant add-ons, platform-specific webhook adapters (need each platform's partner API documentation), bank reconciliation, fixed-asset register and depreciation runs, year-end closing entry, consignment, biometric/geofence attendance, payroll, subscription billing, and on-premise packaging. These follow the roadmap phases.
+Payment gateway checkout (the link page and webhook are ready), ZATCA Phase 2 signing/reporting, printing on USB receipt printers without the print dialog, serial/IMEI & warranty, quotations & B2B prices, consignment, gold-rate pricing, WhatsApp and the AI assistant add-ons, platform-specific webhook adapters (need each platform's partner API documentation), bank reconciliation, fixed-asset register and depreciation runs, year-end closing entry, consignment, biometric/geofence attendance, payroll, subscription billing, and on-premise packaging. These follow the roadmap phases.

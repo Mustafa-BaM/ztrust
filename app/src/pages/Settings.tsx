@@ -17,6 +17,7 @@ import Modules from './settings/Modules'
 import Integrations from './settings/Integrations'
 import Branches from './settings/Branches'
 import Security from './settings/Security'
+import { DevicePrinter, ReceiptPrinters } from './settings/Printers'
 import { ModuleSettings, StaffExtras, TablesSetup } from './settings/ModuleSettings'
 import { RulesSettings } from './settings/Rules'
 import { ZonesAndChecklists } from './settings/Zones'
@@ -40,6 +41,7 @@ export default function Settings() {
     { id: 'dash' as const, label: 'Dashboards', show: owner },
     { id: 'kitchen' as const, label: 'Kitchen stations', show: s.can('settings.manage') && s.has('kitchen') },
     { id: 'tables' as const, label: 'Tables', show: s.can('settings.manage') && s.has('tables') },
+    { id: 'printers' as const, label: 'Receipt printers', show: s.can('settings.manage') },
     { id: 'business' as const, label: 'Business and receipt', show: s.can('settings.manage') },
     { id: 'delivery' as const, label: 'Delivery platforms', show: s.can('settings.manage') && s.has('delivery') },
     { id: 'integrations' as const, label: 'Integrations', show: s.can('settings.manage') },
@@ -61,6 +63,7 @@ export default function Settings() {
       {tab === 'dash' && <Dashboards />}
       {tab === 'kitchen' && <Kitchen />}
       {tab === 'tables' && <TablesSetup />}
+      {tab === 'printers' && <section className="stack"><ReceiptPrinters /><BranchHub /></section>}
       {tab === 'business' && <Business />}
       {tab === 'delivery' && <Delivery />}
       {tab === 'integrations' && <Integrations onOpenModules={() => setTab('modules')} />}
@@ -1132,6 +1135,7 @@ function Device() {
         <Msg note={note} />
       </form>
       <HubPairing />
+      <DevicePrinter />
       <label className="field"><span>{t('Receipt paper width')}</span>
         <select id="paper" value={paper} onChange={(e) => { setPaper(e.target.value); try { localStorage.setItem('zt.paper', e.target.value) } catch { /* ignore */ } }}>
           <option value="80">80 mm</option><option value="58">58 mm</option><option value="a4">A4</option></select></label>
