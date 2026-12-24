@@ -208,6 +208,7 @@ for (const lang of ['ar', 'zh']) {
 await p.evaluate(() => localStorage.setItem('zt.lang', 'en'))
 sql(`update tenants set settings = settings - 'receipt_langs' where id='${T}'`)
 
+let n
 // ---------- the shop logo: printed when this device can read it, left out (never waited for) when it cannot
 const logoPng = Buffer.from((await p.evaluate(() => {
   const c = document.createElement('canvas'); c.width = 240; c.height = 120; const g = c.getContext('2d')
@@ -216,8 +217,7 @@ const logoPng = Buffer.from((await p.evaluate(() => {
 })).split(',')[1], 'base64')
 const hanging = []
 const pictures = http.createServer((req, res) => {
-  if (req.url.startsWith('/shared')) { res.writeHead(200, { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' }); res.end(logoPng) }
-  else if (req.url.startsWith('/closed')) { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(logoPng) }
+  if (req.url.startsWith('/closed')) { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(logoPng) }
   else hanging.push(res) // a link that never answers, like a logo in the cloud while the internet is down
 }).listen(9913, '127.0.0.1')
 const withLogo = async (url, name) => {
@@ -231,20 +231,33 @@ const withLogo = async (url, name) => {
 }
 const none = await withLogo(null, 'none')
 const inline = await withLogo(`data:image/png;base64,${logoPng.toString('base64')}`, 'inline')
-const shared = await withLogo('http://127.0.0.1:9913/shared.png', 'shared')
 const closed = await withLogo('http://127.0.0.1:9913/closed.png', 'closed')
 const stuck = await withLogo('http://127.0.0.1:9913/never.png', 'stuck')
-assert(inline.rows > none.rows + 80 && shared.rows === inline.rows, `a logo this device can read is printed: ${none.rows} rows without, ${inline.rows} with, ${shared.rows} from a link`)
+assert(inline.rows > none.rows + 80, `a logo this device can read is printed: ${none.rows} rows without, ${inline.rows} with`)
 assert(closed.rows === none.rows, 'a logo the other site does not share is left out, and the receipt still prints')
 assert(stuck.rows === none.rows && stuck.ms < 9000, `a logo that never arrives is left out after a short wait (${stuck.ms} ms), and the receipt still prints`)
 assert(await dialogs() === 0, 'none of these opened the print dialog')
 hanging.forEach((r) => r.destroy()); pictures.close()
 sql(`update tenants set settings = settings - 'logo_mono_url' where id='${T}'`)
-log(`logo: printed from the receipt settings (${inline.rows - none.rows} rows); left out when it cannot be read or does not arrive (${stuck.ms} ms), never held back`)
+// the real thing: the owner uploads the logo in Settings; it is kept in the cloud and printed from there
+await p.goto(APP + '/settings?tab=business'); await p.locator('#logo-file').waitFor({ state: 'attached' })
+await p.setInputFiles('#logo-file', { name: 'logo.png', mimeType: 'image/png', buffer: logoPng })
+await p.getByText('Logo saved').waitFor({ timeout: 20000 })
+const kept = sql(`select settings->>'logo_mono_url' from tenants where id='${T}'`)
+assert(kept.startsWith(SB) && !kept.startsWith('data:'), 'the logo is kept in the cloud: ' + kept.slice(0, 60))
+await p.goto(`${APP}/sales`); await p.locator('tbody tr[tabindex="0"]').first().click()
+n = jobs.length
+await p.getByRole('button', { name: 'Reprint (COPY)' }).click()
+const uploaded = receipt(await next(n + 1, 'receipt with the uploaded logo'), 576, 'hub-print-logo-uploaded')
+assert(uploaded.height > none.rows + 40, `the uploaded logo is on the paper: ${uploaded.height} rows against ${none.rows}`)
+assert(await dialogs() === 0, 'and no print dialog opened')
+await p.keyboard.press('Escape')
+sql(`update tenants set logo_url = null, settings = settings - 'logo_mono_url' where id='${T}'`)
+log(`logo: uploaded in Settings and printed from the cloud (${uploaded.height - none.rows} rows); left out when it cannot be read or does not arrive (${stuck.ms} ms), never held back`)
 
 // ---------- cash out, a cash refund and an opening without a sale: each is on record, and each opens the drawer
 await p.goto(APP + '/shift'); await p.getByText('Current shift').waitFor()
-let n = jobs.length
+n = jobs.length
 await p.getByRole('button', { name: 'Cash out' }).click(); await p.fill('#cm-amount', '5')
 await p.fill('#cm-reason', 'Change for the bakery'); await p.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click()
 assert((await next(n + 1, 'drawer at cash out')).toString('hex') === KICK2, 'cash out opens the drawer')
