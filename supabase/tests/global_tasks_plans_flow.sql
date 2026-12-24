@@ -65,8 +65,11 @@ begin
 
   update tenants set plan = 'free' where id = v_t;
   assert not public.has_feature(v_t, 'purchasing'), 'purchasing is not in Free';
-  assert public.has_feature(v_t, 'kitchen'), 'the kitchen screen is in Free';
-  assert not public.role_has(v_t, 'owner', 'finance.view') and public.role_has(v_t, 'owner', 'expenses.create') and public.role_has(v_t, 'owner', 'sale.create'), 'accounting is paid; selling and expenses are free';
+  assert public.role_has(v_t, 'owner', 'sale.create') and public.role_has(v_t, 'owner', 'catalog.manage') and public.role_has(v_t, 'owner', 'customers.manage'), 'Free sells';
+  assert not exists (select 1 from unnest(array['reports.all','reports.exceptions','kds.view','kds.bump','inventory.view','inventory.adjust','inventory.receive','expenses.create','finance.view']) k where public.role_has(v_t, 'owner', k)), 'and does nothing else';
+  assert not public.has_feature(v_t, 'kitchen') and not public.has_feature(v_t, 'job_cards'), 'no kitchen screen or job cards in Free';
+  begin insert into tasks(tenant_id, title) values (v_t, 'Call the supplier'); assert false, 'tasks start at Starter';
+  exception when sqlstate 'ZT422' then null; end;
   begin perform public._require_feature(v_t, 'purchasing'); assert false, 'locked module must refuse';
   exception when sqlstate 'ZT422' then null; end;
 
@@ -104,11 +107,35 @@ begin
   -- a paid package opens its modules; a lapsed one falls back after a week
   update tenants set plan = 'starter', plan_renews_at = now() + interval '20 days' where id = v_t;
   assert public.has_feature(v_t, 'purchasing') and public.role_has(v_t, 'owner', 'payables.pay') and (public.plan_position(v_t)->>'over') is null, 'Starter opens purchasing and paying suppliers';
+  assert public.has_feature(v_t, 'kitchen') and public.role_has(v_t, 'owner', 'reports.all') and public.role_has(v_t, 'owner', 'kds.view') and public.role_has(v_t, 'owner', 'expenses.create') and public.role_has(v_t, 'owner', 'inventory.adjust'), 'Starter opens reports, kitchen, stock and expenses';
   assert not public.role_has(v_t, 'owner', 'finance.view') and not public.role_has(v_t, 'owner', 'payroll.run'), 'the books and payroll start at Business';
   update tenants set features = features || '{"transfers":true}' where id = v_t;
   assert not public.has_feature(v_t, 'transfers'), 'transfers start at Business';
   update tenants set plan = 'business', features = features || '{"integrations":true}' where id = v_t;
   assert public.has_feature(v_t, 'transfers') and public.role_has(v_t, 'owner', 'finance.view') and not public.has_feature(v_t, 'integrations'), 'Business opens transfers and the books; API starts at Pro';
+  -- what only Pro opens; what is there already goes on working on the lower package
+  update tenants set features = features || '{"production":true,"qr_ordering":true}' where id = v_t;
+  assert not public.has_feature(v_t, 'production') and not public.has_feature(v_t, 'qr_ordering') and not public.role_has(v_t, 'owner', 'reports.branches'), 'central kitchen, QR ordering and branch comparison start at Pro';
+  assert (select count(*) from v_rep_branches where tenant_id = v_t) = 0, 'the branch comparison gives nothing below Pro';
+  begin insert into roles(tenant_id, key, name_en, name_ar) values (v_t, 'night', 'Night', 'ليلي'); assert false, 'custom roles start at Pro';
+  exception when sqlstate 'ZT422' then null; end;
+  begin perform public.save_price_list(jsonb_build_object('tenant_id', v_t, 'name', 'Wholesale')); assert false, 'price lists start at Pro';
+  exception when sqlstate 'ZT422' then null; end;
+  begin update branches set monthly_target = 5000000 where id = v_b; assert false, 'targets start at Pro';
+  exception when sqlstate 'ZT422' then null; end;
+  update tenants set plan = 'pro' where id = v_t;
+  assert public.has_feature(v_t, 'production') and public.has_feature(v_t, 'qr_ordering') and public.has_feature(v_t, 'integrations'), 'Pro opens its modules';
+  insert into roles(tenant_id, key, name_en, name_ar) values (v_t, 'night', 'Night', 'ليلي');
+  v_x := public.save_price_list(jsonb_build_object('tenant_id', v_t, 'name', 'Wholesale', 'discount_pct', 5));
+  update branches set monthly_target = 5000000 where id = v_b;
+  assert (select sum(net_sales) from v_rep_branches where tenant_id = v_t) = (select sum(net_sales) from v_daily_sales where tenant_id = v_t)
+     and (select sum(net_sales) from v_rep_branches where tenant_id = v_t) = 20000, 'the branch comparison adds up to the daily report';
+  update tenants set plan = 'business' where id = v_t;
+  update branches set name = 'Main 2', monthly_target = 5000000 where id = v_b;
+  update roles set name_en = 'Night shift' where tenant_id = v_t and key = 'night';
+  perform public.save_price_list(jsonb_build_object('tenant_id', v_t, 'id', v_x, 'name', 'Wholesale', 'discount_pct', 7));
+  assert (select discount_pct from price_lists where id = v_x) = 7, 'what was added on Pro can still be edited after a move down';
+
   update tenants set plan_renews_at = now() - interval '3 days' where id = v_t;
   assert public.has_feature(v_t, 'purchasing'), 'a week of grace after the renewal date';
   update tenants set plan_renews_at = now() - interval '9 days' where id = v_t;
