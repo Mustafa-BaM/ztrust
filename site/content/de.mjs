@@ -100,6 +100,7 @@ export default {
   ],
   endH: 'Eröffnen Sie Ihren Betrieb noch heute auf Z Trust',
   foot: 'Jeder Verkauf. Jede Schicht. Verlässlich.',
+  legal: ['Datenschutzerklärung', 'Nutzungsbedingungen'],
   db: {
     'Sales, books and payroll together': 'Verkauf, Buchhaltung und Löhne zusammen',
     '1 branch, 3 users, up to 3,000 products': '1 Filiale, 3 Benutzer, bis zu 3.000 Artikel',

@@ -100,6 +100,7 @@ export default {
   ],
   endH: '今天就用 Z Trust 开店营业',
   foot: '每一笔销售，每一个班次，都值得信赖。',
+  legal: ['隐私政策', '服务条款'],
   db: {
     'Sales, books and payroll together': '销售、账务和薪资合一',
     '1 branch, 3 users, up to 3,000 products': '1 家门店、3 位用户、最多 3,000 个商品',

@@ -101,5 +101,6 @@ export default {
   ],
   endH: 'Open your business on Z Trust today',
   foot: 'Every sale. Every shift. Trusted.',
+  legal: ['Privacy policy', 'Terms of service'],
   db: {},
 }

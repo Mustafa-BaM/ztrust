@@ -100,6 +100,7 @@ export default {
   ],
   endH: 'Buka usaha Anda di Z Trust hari ini',
   foot: 'Setiap penjualan. Setiap sif. Tepercaya.',
+  legal: ['Kebijakan privasi', 'Ketentuan layanan'],
   db: {
     'Sales, books and payroll together': 'Penjualan, pembukuan, dan penggajian jadi satu',
     '1 branch, 3 users, up to 3,000 products': '1 cabang, 3 pengguna, hingga 3.000 produk',

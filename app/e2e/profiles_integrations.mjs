@@ -37,6 +37,12 @@ const receiver = http.createServer((req, res) => {
 })
 await new Promise((r) => receiver.listen(0, '127.0.0.1', r))
 const HOOK = `http://127.0.0.1:${receiver.address().port}/webhook/zt`
+// Webhooks are sent to public https addresses only. The business saves a public address; in this test the dispatcher's
+// network call for that name is carried to the local receiver, so the real signing and delivery code still runs.
+// (a name of its own for each run: events left waiting by an earlier run go nowhere)
+const HOST = `https://n8n-${Date.now()}.acme-test.org`, PUBLIC_HOOK = HOST + '/webhook/zt'
+const net = { resolve: async () => ['93.184.216.34'],
+  fetchFn: (url, init) => (String(url).startsWith(HOST) ? fetch(String(url).replace(HOST, `http://127.0.0.1:${receiver.address().port}`), init) : Promise.reject(new Error('unreachable in this test'))) }
 const admin = createClient(SB, SERVICE, { auth: { persistSession: false } })
 
 const browser = await chromium.launch()
@@ -109,12 +115,19 @@ await p.getByRole('button', { name: 'Add webhook' }).first().click()
 await p.fill('#wh-name', 'n8n'); await p.fill('#wh-url', HOOK)
 await p.getByLabel(/Refund issued/).check(); await p.getByLabel(/New customer/).check()
 await p.getByRole('button', { name: 'Save webhook' }).click()
+await p.getByText('Enter the full address, starting with https://').waitFor()
+await p.fill('#wh-url', 'https://192.168.1.20/hook'); await p.getByRole('button', { name: 'Save webhook' }).click()
+await p.getByText('Use a public address. One inside your own network cannot be reached from here.').waitFor()
+must(sql(`select count(*) from webhook_endpoints where tenant_id='${tenant}'`) === '0', 'an address inside the network is not saved')
+log('a webhook to an http or internal address is refused on the screen (the server refuses it too: staff_security_flow.sql)')
+await p.fill('#wh-url', PUBLIC_HOOK)
+await p.getByRole('button', { name: 'Save webhook' }).click()
 secret = await p.locator('#wh-secret').innerText()
 must(/^whsec_[0-9a-f]{48}$/.test(secret), 'secret shown once')
 await p.getByRole('button', { name: 'Done' }).click()
 await p.getByRole('button', { name: 'Send test' }).click()
 await p.getByText('Test event queued').waitFor()
-let r = await dispatchOnce(admin)
+let r = await dispatchOnce(admin, net)
 must(r.sent === 1 && received.length === 1 && received[0].event === 'ping' && received[0].valid, 'signed ping delivered: ' + JSON.stringify(received))
 log('webhook added, secret shown once, signed test ping delivered')
 
@@ -134,7 +147,7 @@ await p.getByRole('button', { name: /Complete sale/ }).click(); await p.getByTex
 await p.locator('.receipt img.r-logo').first().waitFor().catch(() => {})
 await p.getByRole('button', { name: 'New sale' }).click()
 sql(`insert into customers(tenant_id, name, phone) values ('${tenant}', 'Sara', '+96552222222')`)
-r = await dispatchOnce(admin)
+r = await dispatchOnce(admin, net)
 const sale = received.find((x) => x.event === 'sale.completed'), cust = received.find((x) => x.event === 'customer.created')
 must(r.sent === 2 && sale?.valid && cust?.valid, 'sale + customer delivered: ' + JSON.stringify(r))
 must(sale.body.data.total === 25000 && sale.body.data.lines[0].name === 'Abaya' && sale.body.data.currency === 'KWD', 'sale payload')
@@ -143,7 +156,7 @@ log(`sale.completed (${sale.body.data.number}, 25.000 KWD, lines included) and c
 // ---- a failing endpoint is retried later, and shows in the log
 const bad = secret; secret = 'wrong-on-purpose'
 sql(`insert into customers(tenant_id, name) values ('${tenant}', 'Retry Test')`)
-r = await dispatchOnce(admin)
+r = await dispatchOnce(admin, net)
 must(r.failed === 1, 'rejected delivery counted as failed')
 must(sql(`select status||':'||attempts||':'||response_code from event_outbox where tenant_id='${tenant}' order by id desc limit 1`) === 'pending:1:401', 'queued for retry')
 secret = bad

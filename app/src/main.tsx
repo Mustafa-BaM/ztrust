@@ -10,14 +10,18 @@ import { SessionProvider } from './lib/session'
 import './styles.css'
 import './themes.css'
 import { applyThemeEarly, PrefsProvider } from './lib/prefs'
+import { ErrorBoundary } from './components/ErrorBoundary'
+import { startMonitor } from './lib/monitor'
 
 applyThemeEarly()
+startMonitor()
 registerSW({ immediate: true })
 window.addEventListener('load', () => { void flushOutbox(); void startHub() })
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <LangProvider>
+      <ErrorBoundary>
       <SessionProvider>
         <PrefsProvider>
           <BrowserRouter>
@@ -25,6 +29,7 @@ createRoot(document.getElementById('root')!).render(
           </BrowserRouter>
         </PrefsProvider>
       </SessionProvider>
+      </ErrorBoundary>
     </LangProvider>
   </StrictMode>,
 )

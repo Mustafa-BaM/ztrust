@@ -1,25 +1,38 @@
 # Nightly backup of the Supabase database (the free plan has no automatic backups).
-# Needs the repository secret SUPABASE_DB_URL (Supabase → Connect → Session pooler URI, with the database password).
-# Each dump is kept as a workflow artifact for 30 days; download it from the Actions tab.
+#
+# Repository secrets it needs (Settings → Secrets and variables → Actions → Secrets):
+#   SUPABASE_DB_URL     Supabase → Connect → Session pooler URI, with the database password
+#   BACKUP_PASSPHRASE   20 characters or more. Keep a copy somewhere safe outside GitHub: without it a backup cannot be opened.
+#
+# The dump holds every business's records and the sign-in table, so it is never stored as it is: it is checked, encrypted
+# (AES-256) and only the encrypted file is kept, as a workflow artifact for 30 days (Actions tab → the run → Artifacts).
+# Files uploaded by businesses (logos, item pictures) are in Supabase Storage and are not part of this dump.
+# How to restore is at the top of .github/scripts/db-backup.sh.
+#
+# Scheduled workflows run only from the repository's default branch.
 name: db-backup
 on:
   schedule: [{ cron: '43 0 * * *' }]   # nightly
   workflow_dispatch: {}
+permissions: { contents: read }
 jobs:
   dump:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github/scripts, sparse-checkout-cone-mode: false }
       - name: Install PostgreSQL 17 client
         run: |
           sudo install -d /usr/share/postgresql-common/pgdg
           sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
-      - name: Dump schema and data
-        env: { DB_URL: '${{ secrets.SUPABASE_DB_URL }}' }
-        run: |
-          stamp=$(date -u +%Y-%m-%d)
-          /usr/lib/postgresql/17/bin/pg_dump "$DB_URL" --no-owner --no-privileges --schema=public --schema=auth -Fc -f ztrust-$stamp.dump
-          ls -lh ztrust-$stamp.dump
+      - name: Dump, check, encrypt, check again
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          PG_BIN: /usr/lib/postgresql/17/bin
+        run: bash .github/scripts/db-backup.sh
       - uses: actions/upload-artifact@v4
-        with: { name: 'ztrust-db-backup', path: 'ztrust-*.dump', retention-days: 30 }
+        with: { name: 'ztrust-db-backup', path: 'ztrust-*.dump.gpg', retention-days: 30, if-no-files-found: error }

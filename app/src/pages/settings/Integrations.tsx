@@ -173,7 +173,12 @@ function WebhookForm({ edit, types, onClose, onSaved }: { edit: Endpoint | null;
     e.preventDefault()
     if (busy) return
     const url = f.url.trim()
-    if (!/^https?:\/\/\S+$/.test(url)) { setNote({ ok: false, text: t('Enter the full address, starting with https://') }); return }
+    if (!/^https:\/\/\S+$/.test(url)) { setNote({ ok: false, text: t('Enter the full address, starting with https://') }); return }
+    // events are sent from our servers: an address inside the shop's own network cannot be reached, and is refused
+    let host = ''; try { host = new URL(url).hostname } catch { /* told below */ }
+    if (!host.includes('.') || /^[\d.]+$/.test(host) || host.startsWith('[') || /\.(local|localhost|internal|intranet|lan|home|corp)$/i.test(host)) {
+      setNote({ ok: false, text: t('Use a public address. One inside your own network cannot be reached from here.') }); return
+    }
     setBusy(true); setNote(null)
     try {
       const r = await rpc<{ secret: string | null }>('save_webhook', { p_tenant: s.tenant!.id, p: { ...(edit ? { id: edit.id } : {}), name: f.name.trim(), url, events: f.events } })

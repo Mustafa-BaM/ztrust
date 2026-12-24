@@ -3,13 +3,13 @@ import { LangPicker } from '../components/LangPicker'
 import AuthHero from '../components/AuthHero'
 import { Logo } from '../components/ui'
 import { useT } from '../lib/i18n'
-import { authMessage, isConfigured, linkFailed, supabase } from '../lib/supabase'
+import { authMessage, isConfigured, legalReady, linkFailed, siteUrl, supabase } from '../lib/supabase'
 
 type Mode = 'signin' | 'signup' | 'forgot'
 interface Msg { ok: boolean; text: string; /** what helps from here: a new password, or the confirmation e-mail again */ next?: 'reset' | 'resend' }
 
 export default function Login() {
-  const { t } = useT()
+  const { t, lang } = useT()
   const [mode, setMode] = useState<Mode>(() => (new URLSearchParams(window.location.search).has('signup') ? 'signup' : 'signin'))
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -17,6 +17,7 @@ export default function Login() {
   const [msg, setMsg] = useState<Msg | null>(linkFailed ? { ok: false, text: t('This link has expired or was already used. Ask for a new one.'), next: 'reset' } : null)
   const go = (m: Mode) => { setMode(m); setMsg(null) }
   const back = window.location.origin
+  const legal = (page: string) => `${siteUrl}/${lang === 'ar' ? 'ar' : 'en'}/${page}/`
 
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setMsg(null)
@@ -67,6 +68,7 @@ export default function Login() {
           <button className="primary big" disabled={busy}>{busy ? t('Please wait…') : mode === 'signin' ? t('Sign in') : mode === 'forgot' ? t('Send the link') : t('Create account')}</button>
           {mode === 'signin' && msg?.next !== 'reset' && <button type="button" id="login-forgot" className="ghost" onClick={() => go('forgot')}>{t('Forgot your password?')}</button>}
           {mode === 'forgot' && <button type="button" className="ghost" onClick={() => go('signin')}>{t('Back to sign in')}</button>}
+          {mode === 'signup' && legalReady && <p className="muted small" id="login-legal">{t('Creating an account means you accept:')} <a href={legal('terms')} target="_blank" rel="noreferrer">{t('Terms of service')}</a> · <a href={legal('privacy')} target="_blank" rel="noreferrer">{t('Privacy policy')}</a></p>}
         </form>
         <LangPicker />
       </div>

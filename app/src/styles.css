@@ -1032,3 +1032,7 @@ table.payroll tr > :last-child { padding-inline: 1px }
 table.adv-list { min-width: 720px }
 table.adv-list td:first-child { min-width: 200px }
 table.adv-list td.num { white-space: nowrap }
+
+/* a screen that broke: plain message and a way back; sign-up: links to the terms */
+.crash-h { font-size: 1.25rem; margin: 0 }
+#login-legal a { color: var(--accent) }

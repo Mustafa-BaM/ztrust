@@ -13,6 +13,12 @@ that holds everything they had until they renew; requests waiting for payment at
 
 `part9.sql` (migration 0040: selling never stops because of the package, 14-day trial) can be applied on its own to a database that already has parts 1–8.
 
+`part50.sql` (migration 0050, numbered apart from the package migrations so the two never collide: errors from the app kept for the operator, approval PINs out of reach of staff, staff cannot raise their own access,
+credit limits, webhook addresses, fixed search path) can be applied on its own to a database that already has parts 1–9. Apply it before the app
+that goes with it; the app from before keeps working on it. To read the errors: `select last_seen, hits, kind, route, app_version, message from
+client_errors order by last_seen desc limit 50;` in the SQL editor. The Edge Functions `invite-staff` and `dispatch-events` changed with it
+(`supabase functions deploy invite-staff dispatch-events`).
+
 `part5.sql` (migrations 0030–0032: sample data per business type, gym calendar default, subscriptions and plans) can be applied on its own to a database that already has parts 1–4.
 
 For e-mail to reach customers: Authentication → URL Configuration (Site URL and Redirect URLs = the app address) and Authentication → SMTP (the built-in sender only writes to members of the Supabase organization).

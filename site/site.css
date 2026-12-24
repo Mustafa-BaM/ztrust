@@ -88,3 +88,10 @@ footer { padding: 30px 0; color: var(--muted); font-size: .92rem } footer p { ma
 @media (max-width: 640px) { .signin, .full { display: none } .short { display: inline } .top .wrap { gap: 8px } .top-act { gap: 8px } .top-act .btn { padding: 8px 12px; font-size: .88rem } .brand b { font-size: 1.1rem }
   .brand span, .cur { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) } .lang summary { padding: 8px } .lang ul { top: calc(100% - 2px) } .lang li a { padding: 10px 12px } .btn.big { padding: 13px 20px } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } .btn, .lang summary svg { transition: none } .btn:hover { transform: none } }
+
+/* privacy policy and terms */
+.foot-legal { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 14px 0 0 } .foot-legal a { color: inherit }
+.legal { padding: 44px 0 56px } .legal h1 { font-size: clamp(1.7rem, 4vw, 2.3rem); margin: 0 0 6px } .legal .legal-intro { margin: 18px 0 8px; font-size: 1.06rem }
+.legal h2 { font-size: 1.12rem; margin: 30px 0 8px } .legal p { margin: 0 0 12px; line-height: 1.75 } .legal a { color: var(--accent) }
+.legal-nav { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 36px; padding-top: 18px; border-top: 1px solid var(--line); font-weight: 600 }
+.other-lang { font-weight: 600; color: var(--ink); text-decoration: none; padding: 8px 4px } .other-lang:hover { color: var(--accent) }

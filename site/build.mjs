@@ -4,6 +4,7 @@
 // and written into the pages; FALLBACK below is used only when the table cannot be reached.
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
+import crypto from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -34,6 +35,11 @@ const LANGS = [
   { code: 'de', name: 'Deutsch', tag: 'de', dir: 'ltr', og: 'de_DE', shots: 'en', num: 'de', price: '{n} $' },
 ]
 const T = {}
+const LEGAL = (await import('./content/legal.mjs')).default; const { UPDATED } = await import('./content/legal.mjs')
+// Who runs the service, under which law, and how to reach them. The legal pages are published only when all of it is filled in.
+const OP = JSON.parse(fs.readFileSync(path.join(here, '../app/src/lib/legal.json'), 'utf8'))
+const LEGAL_READY = Boolean(OP.operator && OP.email && OP.country?.en && OP.country?.ar)
+const legalLang = (c) => (c === 'ar' ? 'ar' : 'en')
 for (const l of LANGS) T[l.code] = (await import(`./content/${l.code}.mjs`)).default
 
 // Every language must have exactly the keys and list lengths of the English file.
@@ -212,10 +218,47 @@ ${LANGS.map((l) => `<link rel="alternate" hreflang="${l.code}" href="${url(l.cod
 </main>
 <footer><div class="wrap">
   <div class="foot-row"><span class="brand">${LOGO(28, true)}<b>Z Trust</b>${c === 'ar' ? '<span>زد ترست</span>' : ''}</span><span>${x(t.foot)}</span><a href="${signin}">${x(t.signin)}</a></div>
+  ${LEGAL_READY ? `<p class="foot-legal"><a href="${root}${legalLang(c)}/privacy/">${x(t.legal[0])}</a><a href="${root}${legalLang(c)}/terms/">${x(t.legal[1])}</a></p>` : ''}
   <nav class="foot-langs" aria-label="${x(t.langLabel)}"><ul>${langLinks}</ul></nav>
   <p>© ${new Date().getFullYear()} Z Trust</p>
 </div></footer>
 <script>(function(){var d=document.querySelector('details.lang');if(!d)return;document.addEventListener('click',function(e){if(d.open&&!d.contains(e.target))d.open=false});document.addEventListener('keydown',function(e){if(e.key==='Escape'&&d.open){d.open=false;d.querySelector('summary').focus()}})})();</script>
+</body></html>
+`
+}
+
+// Privacy policy and terms: English and Arabic. The other languages link to the English pages.
+function legalPage(code, kind) {
+  const lang = LANGS.find((l) => l.code === code), L10 = LEGAL[code], doc = L10[kind], other = kind === 'privacy' ? 'terms' : 'privacy'
+  const fill = (s) => esc(s.replace(/\{operator\}/g, OP.operator).replace(/\{email\}/g, OP.email).replace(/\{country\}/g, OP.country[code]))
+    .replace(esc(OP.email), `<a href="mailto:${esc(OP.email)}" dir="ltr">${esc(OP.email)}</a>`)
+  const self = `${SITE}/${code}/${kind}/`, home = code === 'en' ? '../../' : '../'
+  const date = new Intl.DateTimeFormat(code === 'ar' ? 'ar-u-nu-latn' : 'en-GB', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(UPDATED + 'T00:00:00Z'))
+  return `<!doctype html>
+<html lang="${lang.tag}" dir="${lang.dir}">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(doc.title)} · Z Trust</title>
+<link rel="canonical" href="${self}"><link rel="alternate" hreflang="en" href="${SITE}/en/${kind}/"><link rel="alternate" hreflang="ar" href="${SITE}/ar/${kind}/">
+<meta name="theme-color" content="#2346D8">
+<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(LOGO(64))}">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?${FONTS[lang.dir === 'rtl' ? 'ar' : 'latin']}&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../site.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="${home}">${LOGO(36, true)}<b>Z Trust</b>${code === 'ar' ? '<span>زد ترست</span>' : ''}</a>
+  <div class="top-act"><a class="other-lang" href="../../${code === 'ar' ? 'en' : 'ar'}/${kind}/" lang="${code === 'ar' ? 'en' : 'ar'}">${code === 'ar' ? 'English' : 'العربية'}</a></div>
+</div></header>
+<main id="main" class="legal"><div class="wrap narrow">
+  <h1>${esc(doc.title)}</h1>
+  <p class="fine">${esc(L10.labels.updated)}: <time datetime="${UPDATED}">${date}</time></p>
+  <p class="legal-intro">${fill(doc.intro)}</p>
+  ${doc.sections.map(([h, ps], i) => `<section><h2>${i + 1}. ${esc(h)}</h2>${ps.map((p) => `<p>${fill(p)}</p>`).join('')}</section>`).join('\n  ')}
+  <p class="legal-nav"><a href="../${other}/">${esc(L10.labels[other])}</a><a href="${home}">${esc(L10.labels.back)}</a></p>
+</div></main>
+<footer><div class="wrap"><p>© ${new Date().getFullYear()} Z Trust</p></div></footer>
 </body></html>
 `
 }
@@ -227,6 +270,11 @@ for (const l of LANGS) {
   fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'index.html'), page(l))
 }
 fs.copyFileSync(path.join(here, 'site.css'), path.join(out, 'site.css'))
+if (LEGAL_READY) for (const code of ['en', 'ar']) for (const kind of ['privacy', 'terms']) {
+  const dir = path.join(out, code, kind); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'index.html'), legalPage(code, kind))
+}
+// the English home page is at the root; /en/ only holds the legal pages
+fs.writeFileSync(path.join(out, '_redirects'), '/en / 302\n/en/ / 302\n')
 fs.cpSync(path.join(here, 'assets'), path.join(out, 'assets'), { recursive: true })
 fs.writeFileSync(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
@@ -234,6 +282,21 @@ ${LANGS.map((l) => `<url><loc>${url(l.code)}</loc>${LANGS.map((a) => `<xhtml:lin
 </urlset>
 `)
 fs.writeFileSync(path.join(out, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`)
-fs.writeFileSync(path.join(out, '_headers'), '/assets/*\n  Cache-Control: public, max-age=604800\n')
+// Security headers for every page. The only inline script (the language menu) is allowed by its hash; nothing else may run.
+const inline = /<script>(\(function\(\)\{var d=document\.querySelector[\s\S]*?)<\/script>/.exec(page(LANGS[0]))[1]
+const CSP = ["default-src 'none'", `script-src 'sha256-${crypto.createHash('sha256').update(inline).digest('base64')}'`, "style-src 'self' https://fonts.googleapis.com", 'font-src https://fonts.gstatic.com',
+  "img-src 'self' data:", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'"].join('; ')
+fs.writeFileSync(path.join(out, '_headers'), `/*
+  Content-Security-Policy: ${CSP}
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Cross-Origin-Opener-Policy: same-origin
+
+/assets/*
+  Cache-Control: public, max-age=604800
+`)
 if (missing.size) console.warn(`WARNING ${missing.size} plan text(s) have no translation and show in English. Add them to "db" in site/content/<lang>.mjs:\n  ${[...missing].join('\n  ')}`)
 console.log(`site built → ${out} (${LANGS.length} languages, ${SITE})`)
