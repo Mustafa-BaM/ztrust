@@ -60,6 +60,7 @@ export default {
   billedY: '{amount} facturés par an',
   saveY: 'Vous économisez {amount} par an',
   tipY: 'Nous conseillons le paiement annuel : 12 mois pour le prix de 10.',
+  taxIncl: 'Tous les prix sont taxes comprises.',
   popular: 'Recommandé',
   choose: 'Démarrer l’essai gratuit',
   priceNote: 'Prix en dollars américains, par commerce. Changez de formule à tout moment : vos données sont conservées et le temps payé non utilisé est déduit du prix.',

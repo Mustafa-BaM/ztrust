@@ -60,6 +60,7 @@ export default {
   billedY: '按年收取 {amount}',
   saveY: '每年节省 {amount}',
   tipY: '推荐按年付费：用 10 个月的价格使用 12 个月。',
+  taxIncl: '所有价格均含税。',
   popular: '推荐',
   choose: '开始免费试用',
   priceNote: '价格以美元计，按商户收费。套餐可随时升级或降级：数据都会保留，未使用的付费时间会从价格中扣除。',

@@ -60,6 +60,7 @@ export default {
   billedY: '{amount} jährlich abgerechnet',
   saveY: 'Sie sparen {amount} im Jahr',
   tipY: 'Wir empfehlen die jährliche Zahlung: 12 Monate zum Preis von 10.',
+  taxIncl: 'Alle Preise inklusive Steuern.',
   popular: 'Empfohlen',
   choose: 'Kostenlos testen',
   priceNote: 'Preise in US-Dollar, pro Betrieb. Sie können jederzeit in ein größeres oder kleineres Paket wechseln: Ihre Daten bleiben erhalten, und bezahlte, nicht genutzte Zeit wird vom Preis abgezogen.',

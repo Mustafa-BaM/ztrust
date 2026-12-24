@@ -61,6 +61,7 @@ export default {
   billedY: '{amount} billed yearly',
   saveY: 'You save {amount} a year',
   tipY: 'We recommend paying yearly: 12 months for the price of 10.',
+  taxIncl: 'All prices include tax.',
   popular: 'Recommended',
   choose: 'Start free trial',
   priceNote: 'Prices are in US dollars, per business. Move up or down at any time: your data is kept, and paid time you have not used is taken off the price.',

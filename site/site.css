@@ -58,7 +58,7 @@ section[id] { scroll-margin-top: 70px }
 .feats li { padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface) } .feats span { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; background: var(--soft); color: var(--accent); margin-bottom: 12px }
 .feats h3 { font-family: var(--body); font-stretch: normal; font-weight: 600; font-size: 1.05rem; line-height: 1.35 } .feats p { margin: 6px 0 0; color: var(--muted) }
 .pricing { position: relative } .cy { position: absolute; top: 30px; inset-inline-start: 8px; width: 1px; height: 1px; opacity: 0; margin: 0 }
-.cyc { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin: 26px 0 30px } .cyc .tip { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--good); font-weight: 600 } .cyc .tip svg { flex: none }
+.cyc { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin: 26px 0 30px } .cyc .tip { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--good); font-weight: 600 } .cyc .tip svg { flex: none } .cyc .tax { margin: 0; color: var(--muted) }
 .cycle { display: inline-flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface) }
 .cycle label { font-weight: 600; padding: 10px 18px; cursor: pointer }
 #cy-m:checked ~ .cyc .cycle [for="cy-m"], #cy-a:checked ~ .cyc .cycle [for="cy-a"] { background: var(--accent); color: #fff }

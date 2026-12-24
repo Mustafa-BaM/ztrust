@@ -192,6 +192,7 @@ export default function Subscription() {
         </div>
       </div>
       <p className="sub-tip" id="sub-tip"><BadgePercent size={16} aria-hidden="true" /> {t('We recommend paying yearly: 12 months for the price of 10.')}</p>
+      <p className="muted small" id="sub-tax">{t('All prices include tax.')}</p>
       <div className="plan-grid">
         {plans.map((p) => {
           const ok = fits(p, n)

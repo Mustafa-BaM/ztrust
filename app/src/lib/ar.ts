@@ -1491,6 +1491,7 @@ export const ar: Record<string, string> = {
   'Monthly sales target': 'هدف المبيعات الشهري',
   'Optional. Reports → Branch comparison shows how much of it was reached.': 'اختياري. يعرض التقارير → مقارنة الفروع كم تحقق منه.',
   'We recommend paying yearly: 12 months for the price of 10.': 'ننصح بالدفع السنوي: 12 شهراً بسعر 10.',
+  'All prices include tax.': 'جميع الأسعار شاملة الضريبة.',
   'You save {amount} a year': 'توفّر {amount} في السنة',
   '{amount} less a year when paid yearly': 'أقل بـ {amount} في السنة عند الدفع السنوي',
   'Branches side by side: sales, profit and targets': 'مقارنة الفروع جنباً إلى جنب: المبيعات والربح والهدف',
