@@ -264,6 +264,14 @@ function SaleDetail({ sale, tz, onClose, onChanged }: { sale: Sale; tz: string; 
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState<string | null>(null)
   const [printing, setPrinting] = useState<ReceiptData | null>(null)
+  // a tip left with this invoice (kept apart from the invoice itself)
+  const [tip, setTip] = useState<{ amount: number; tender: string } | null>(null)
+  useEffect(() => {
+    let live = true
+    setTip(null)
+    if (sale.doc_type === 'invoice' && tenant.settings?.tips_enabled) void supabase.from('sale_tips').select('amount, tender').eq('sale_id', sale.id).maybeSingle().then(({ data }) => { if (live && data) setTip(data as { amount: number; tender: string }) })
+    return () => { live = false }
+  }, [sale.id, sale.doc_type, tenant.settings?.tips_enabled])
   const due = sale.doc_type === 'invoice' ? sale.total - sale.paid_total - sale.refunded_total : 0
   const shift = getShift(s.branch?.id, s.session?.user.id)
   const setMode = (m: typeof mode) => { approval.setError(null); setModeRaw(m) }
@@ -342,7 +350,7 @@ function SaleDetail({ sale, tz, onClose, onChanged }: { sale: Sale; tz: string; 
     lines: (sale.lines ?? []).map((l) => ({ name: l.name, qty: l.qty, line_total: l.line_total })),
     subtotal: sale.subtotal, tax_total: sale.tax_total, total: sale.total, discount_total: sale.discount_total,
     payments: (sale.payments ?? []).map((p) => ({ tender: p.tender, amount: p.amount, status: p.status })),
-    customer: sale.customer ?? null, reason: sale.reason,
+    customer: sale.customer ?? null, reason: sale.reason, tip,
   }
 
   return (
@@ -369,7 +377,8 @@ function SaleDetail({ sale, tz, onClose, onChanged }: { sale: Sale; tz: string; 
           {due > 0 && <><dt>{t('Balance due')}</dt><dd className="bad">{fmt(due, tenant, lang)}</dd></>}
         </dl>
         <ul className="plain">{(sale.payments ?? []).map((p) => (
-          <li key={p.id}>{tenderLabel(p.tender, lang)} · {fmt(p.amount, tenant, lang)} · {t(p.status)}{p.reference ? ` · ${p.reference}` : ''}</li>))}</ul>
+          <li key={p.id}>{tenderLabel(p.tender, lang)} · {fmt(p.amount, tenant, lang)} · {t(p.status)}{p.reference ? ` · ${p.reference}` : ''}</li>))}
+          {tip && <li id="sale-tip">{t('Tip')} · {tenderLabel(tip.tender, lang)} · {fmt(tip.amount, tenant, lang)}</li>}</ul>
         {sale.doc_type === 'invoice' && (sale as Sale & { public_token?: string }).public_token && <ReceiptShare token={(sale as Sale & { public_token?: string }).public_token!} phone={sale.customer?.phone ?? ''} />}
         {(sale.links ?? []).filter((k) => k.status === 'pending').map((k) => {
           const url = `${publicAppUrl}/pay/${k.token}`

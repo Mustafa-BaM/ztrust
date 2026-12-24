@@ -144,6 +144,8 @@ create or replace function public._sale_extras(p_sale uuid, p jsonb) returns voi
 language plpgsql security definer set search_path = public, extensions as $$
 declare s sales%rowtype; t tenants%rowtype; v_pct numeric; v_n int; v_price bigint; v_disc bigint; v_qty numeric; v_base bigint;
         v_tip bigint; v_tender text; v_tip_id uuid;
+        -- a sale made without internet has already happened: it is written down as it was, and what differs goes on the exceptions list
+        v_offline boolean := coalesce((p->>'offline')::boolean, false);
 begin
   select * into s from sales where id = p_sale;
   select * into t from tenants where id = s.tenant_id;
@@ -156,13 +158,18 @@ begin
    where l.sale_id = s.id and not (l.item_id is null and (l.name = 'Service charge' or l.name like 'Delivery fee%'))
      and coalesce(i.item_type::text, '') not in ('gift_card', 'package') and l.customer_package_id is null;
   if v_n > 1 then raise exception 'one service charge per invoice' using errcode = 'ZT422'; end if;
-  if v_n = 1 then
+  if v_n = 1 and v_offline and v_qty = 1 and v_disc = 0 and v_price <= v_base
+     and (v_pct <= 0 or v_pct > 100 or abs(v_price - round(v_base * v_pct / 100)) > 1) then
+    perform _audit(s.tenant_id, s.branch_id, 'sale.service_charge_differs', 'sale', s.id, v_price, null, null,
+                   jsonb_build_object('percent_now', v_pct, 'expected', round(v_base * greatest(v_pct, 0) / 100)));
+  elsif v_n = 1 then
     if v_pct <= 0 or v_pct > 100 then raise exception 'the service charge is switched off in Settings' using errcode = 'ZT422'; end if;
     if v_qty <> 1 or v_disc <> 0 or abs(v_price - round(v_base * v_pct / 100)) > 1 then
       raise exception 'the service charge must be % percent of the items (%)', v_pct, round(v_base * v_pct / 100) using errcode = 'ZT422';
     end if;
   elsif v_pct > 0 and v_base > 0
-        and (coalesce(t.settings->>'service_charge_on', 'tables') = 'all' or nullif(p->>'open_order_id', '') is not null) then
+        and (coalesce(t.settings->>'service_charge_on', 'tables') = 'all' or nullif(p->>'open_order_id', '') is not null
+             or coalesce((p->>'no_service_charge')::boolean, false) or p->'kitchen'->>'order_type' = 'dine_in') then
     -- left off on purpose or by an old till: the sale stands, and the owner sees it among the exceptions
     perform _audit(s.tenant_id, s.branch_id, 'sale.no_service_charge', 'sale', s.id, round(v_base * v_pct / 100)::bigint, nullif(p->>'note', ''), null,
                    jsonb_build_object('percent', v_pct));
@@ -170,13 +177,13 @@ begin
 
   if jsonb_typeof(p->'tip') = 'object' and coalesce((p->'tip'->>'amount')::bigint, 0) <> 0 then
     v_tip := (p->'tip'->>'amount')::bigint; v_tender := p->'tip'->>'tender';
-    if not coalesce((t.settings->>'tips_enabled')::boolean, false) then raise exception 'tips are switched off in Settings' using errcode = 'ZT422'; end if;
+    if not v_offline and not coalesce((t.settings->>'tips_enabled')::boolean, false) then raise exception 'tips are switched off in Settings' using errcode = 'ZT422'; end if;
     if v_tip < 0 then raise exception 'the tip cannot be negative' using errcode = 'ZT422'; end if;
     if v_tender is null or v_tender not in ('cash', 'card') then raise exception 'a tip is taken in cash or by card' using errcode = 'ZT422'; end if;
-    if v_tender = 'cash' and s.shift_id is null then raise exception 'open a shift to take a cash tip' using errcode = 'ZT422'; end if;
+    if v_tender = 'cash' and s.shift_id is null and not v_offline then raise exception 'open a shift to take a cash tip' using errcode = 'ZT422'; end if;
     insert into sale_tips(tenant_id, branch_id, shift_id, sale_id, tender, amount, created_by, created_at)
     values (s.tenant_id, s.branch_id, s.shift_id, s.id, v_tender, v_tip, auth.uid(), s.created_at) returning id into v_tip_id;
-    if v_tender = 'cash' then
+    if v_tender = 'cash' and s.shift_id is not null then
       insert into cash_moves(id, tenant_id, branch_id, shift_id, kind, amount, counter, reason, sale_id, created_by)
       values (gen_random_uuid(), s.tenant_id, s.branch_id, s.shift_id, 'in', v_tip, 'tips', 'Tip · ' || s.number, s.id, auth.uid());
     end if;
@@ -222,13 +229,24 @@ begin
     if n = d then raise exception 'could not add tips to cash_move (account)'; end if;
     execute n;
   end if;
+
+  -- the shift report shows the tips by how they were paid (card tips are in the card machine's total, not in card sales)
+  d := pg_get_functiondef('public.shift_summary(uuid)'::regprocedure);
+  if d not like '%sale_tips%' then
+    n := replace(d, $q$'expected_cash', case when v_show$q$,
+      $q$'tips', (select coalesce(jsonb_object_agg(tender, amt), '{}') from (select st.tender, sum(st.amount) amt from sale_tips st where st.shift_id = s.id group by st.tender) x),
+    'expected_cash', case when v_show$q$);
+    if n = d then raise exception 'could not add tips to shift_summary'; end if;
+    execute n;
+  end if;
 end $$;
 
 -- tips by day, branch, way of paying and who took the sale
 create or replace view public.v_rep_tips with (security_invoker = true) as
-  select st.tenant_id, st.branch_id, (st.created_at at time zone _shop_tz(st.tenant_id, st.branch_id))::date as day,
+  select st.tenant_id, st.branch_id, (st.created_at at time zone b.timezone)::date as day,
          st.tender, st.created_by as staff_id, m.display_name as staff_name, count(*)::int as tips, sum(st.amount)::bigint as amount
-    from sale_tips st left join memberships m on m.tenant_id = st.tenant_id and m.user_id = st.created_by
+    from sale_tips st join branches b on b.id = st.branch_id
+    left join memberships m on m.tenant_id = st.tenant_id and m.user_id = st.created_by
    group by 1, 2, 3, 4, 5, 6;
 revoke all on public.v_rep_tips from anon;
 grant select on public.v_rep_tips to authenticated;

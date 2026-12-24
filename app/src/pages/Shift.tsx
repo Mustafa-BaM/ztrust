@@ -19,9 +19,11 @@ interface Summary {
   shift: { id: string; opened_at: string; closed_at: string | null; opening_float: number; counted_cash: number | null; variance: number | null }
   invoices: number; credit_notes: number; sales_total: number; refunds_total: number; discounts_total?: number; tax_total: number
   tenders: Record<string, number>; methods?: Record<string, number>; cash_in?: number; cash_out?: number; moves?: Move[]
+  /** tips for the staff by how they were paid; not part of sales */
+  tips?: Record<string, number>
   expected_cash: number | null; printed_at?: string
 }
-const COUNTER_LABEL: Record<string, string> = { safe: 'Safe', bank: 'Bank', expense: 'Expense', owner: 'Owner', exchange: 'Exchange difference', supplier: 'Supplier' }
+const COUNTER_LABEL: Record<string, string> = { safe: 'Safe', bank: 'Bank', expense: 'Expense', owner: 'Owner', exchange: 'Exchange difference', supplier: 'Supplier', tips: 'Tips paid to staff' }
 /** Locale for clock times: the browser's own habit in English, the chosen language otherwise. */
 const when = (lang: string) => (lang === 'en' ? undefined : loc(lang))
 /** A plain message for a failed save or load (translated by the caller). */
@@ -130,8 +132,8 @@ export default function Shift() {
               <button onClick={() => setMove('out')}><ArrowUpFromLine size={16} />{t('Cash out')}</button>
               <button onClick={() => setMove('in')}><ArrowDownToLine size={16} />{t('Cash in')}</button>
             </div>
-            {summary?.moves && summary.moves.length > 0 && (
-              <ul className="feed">{summary.moves.map((x, i) => (
+            {summary?.moves && summary.moves.some((x) => !(x.counter === 'tips' && x.kind === 'in')) && (
+              <ul className="feed">{summary.moves.filter((x) => !(x.counter === 'tips' && x.kind === 'in')).map((x, i) => (
                 <li key={i}><span className={`feed-ico ${x.kind === 'out' ? 'bad' : ''}`} aria-hidden="true">{x.kind === 'out' ? '−' : '+'}</span>
                   <div><b>{x.reason}</b><p className="muted small">{t(COUNTER_LABEL[x.counter] ?? x.counter)} · {new Date(x.at).toLocaleTimeString(when(lang), { hour: '2-digit', minute: '2-digit' })}</p></div>
                   <b className="num">{x.kind === 'out' ? '−' : '+'}{m(x.amount)}</b></li>))}</ul>)}
@@ -188,6 +190,7 @@ function ShiftDl({ r, m, final }: { r: Summary; m: (v: number | null | undefined
       <dt>{taxLabel(s.tenant)}</dt><dd>{m(r.tax_total)}</dd>
       {Object.entries(r.tenders).map(([k, v]) => <Fragment key={k}><dt>{tenderLabel(k, lang)}</dt><dd>{m(v)}</dd></Fragment>)}
       {r.methods && Object.entries(r.methods).map(([k, v]) => <Fragment key={k}><dt className="sub">· {k}</dt><dd>{m(v)}</dd></Fragment>)}
+      {r.tips && Object.entries(r.tips).map(([k, v]) => <Fragment key={k}><dt data-tips={k}>{t('Tips')} · {tenderLabel(k, lang)}</dt><dd>{m(v)}</dd></Fragment>)}
       <dt>{t('Opening float')}</dt><dd>{m(r.shift.opening_float)}</dd>
       {(r.cash_in ?? 0) > 0 && <><dt>{t('Cash in')}</dt><dd>{m(r.cash_in)}</dd></>}
       {(r.cash_out ?? 0) > 0 && <><dt>{t('Cash out')}</dt><dd>−{m(r.cash_out)}</dd></>}
@@ -221,7 +224,7 @@ function CashMoveDialog({ kind, shiftId, onClose, onDone }: { kind: 'in' | 'out'
     setBusy(false)
     if (r) onDone(r)
   }
-  const counters = kind === 'out' ? ['safe', 'bank', 'expense', 'owner'] : ['safe', 'bank', 'owner']
+  const counters = kind === 'out' ? ['safe', 'bank', 'expense', 'owner', ...(tenant.settings?.tips_enabled ? ['tips'] : [])] : ['safe', 'bank', 'owner']
   return (
     <Modal title={kind === 'out' ? t('Cash out') : t('Cash in')} onClose={onClose}>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void save() }}>
