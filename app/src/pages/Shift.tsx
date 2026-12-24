@@ -1,10 +1,13 @@
 import { ArrowDownToLine, ArrowUpFromLine, Printer } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useState } from 'react'
+import { useConfirm } from '../components/Confirm'
 import { PrintDoc } from '../components/PrintDoc'
 import { tenderLabel } from '../components/Receipt'
 import { Modal, useApproval } from '../components/ui'
 import { loc, rn, useT } from '../lib/i18n'
 import { fmt, toMinor } from '../lib/money'
+import { isCloudUp, useOnline } from '../lib/net'
+import { flushOutbox, listOutbox } from '../lib/offline'
 import { useSession } from '../lib/session'
 import { getShift, setShift } from '../lib/shift'
 import { parseError, rpc, supabase } from '../lib/supabase'
@@ -18,7 +21,7 @@ interface Summary {
   tenders: Record<string, number>; methods?: Record<string, number>; cash_in?: number; cash_out?: number; moves?: Move[]
   expected_cash: number | null; printed_at?: string
 }
-const COUNTER_LABEL: Record<string, string> = { safe: 'Safe', bank: 'Bank', expense: 'Expense', owner: 'Owner', exchange: 'Exchange difference' }
+const COUNTER_LABEL: Record<string, string> = { safe: 'Safe', bank: 'Bank', expense: 'Expense', owner: 'Owner', exchange: 'Exchange difference', supplier: 'Supplier' }
 /** Locale for clock times: the browser's own habit in English, the chosen language otherwise. */
 const when = (lang: string) => (lang === 'en' ? undefined : loc(lang))
 /** A plain message for a failed save or load (translated by the caller). */
@@ -43,6 +46,7 @@ export default function Shift() {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const approval = useApproval()
+  const confirm = useConfirm()
 
   const load = useCallback(async () => {
     // reconcile local memory with the server
@@ -54,7 +58,8 @@ export default function Shift() {
     if (!id) return
     try { setSummary(await rpc<Summary>('shift_summary', { p_shift: id })) } catch (e) { setErr(t(keyOf(e))) }
   }, [branch.id, user, t])
-  useEffect(() => { if (navigator.onLine) void load() }, [load])
+  const online = useOnline()
+  useEffect(() => { if (online) void load() }, [load, online])
 
   async function open() {
     if (busy) return
@@ -71,8 +76,15 @@ export default function Shift() {
     const v = toMinor(counted, tenant.currency_decimals)
     if (!Number.isFinite(v) || v < 0) return setErr(t('Enter the counted cash'))
     setBusy(true)
-    try { const z = await rpc<Summary>('close_shift', { p_shift: shiftId, p_counted: v }); setShift(branch.id, user, null); setShiftId(null); setSummary(null); setCounted(''); setZReport(z) }
-    catch (e) { setErr(t(keyOf(e))) } finally { setBusy(false) }
+    try {
+      // the count is compared with what the server knows, so sales still on this device must arrive first
+      await flushOutbox()
+      const waiting = (await listOutbox()).filter((e) => e.payload.shift_id === shiftId)
+      if (!isCloudUp()) return setErr(t('Closing a shift needs internet. Keep the cash count and close when the connection is back.'))
+      if (waiting.some((e) => !e.error)) return setErr(t('{n} sales are still being sent. Try again in a moment.', { n: waiting.length }))
+      if (waiting.length && !(await confirm({ title: t('Close shift'), body: t('{n} sales of this shift were refused and wait for a manager in Sales. If you close now, their cash will show as over. Close anyway?', { n: waiting.length }), confirmLabel: t('Close shift'), danger: true }))) return
+      const z = await rpc<Summary>('close_shift', { p_shift: shiftId, p_counted: v }); setShift(branch.id, user, null); setShiftId(null); setSummary(null); setCounted(''); setZReport(z)
+    } catch (e) { setErr(t(keyOf(e))) } finally { setBusy(false) }
   }
   async function noSale() {
     setNote(null)
@@ -101,7 +113,8 @@ export default function Shift() {
           <h2>{t('Open shift')}</h2>
           <label className="field"><span>{t('Opening cash float')} ({tenant.currency})</span>
             <input id="shift-float" inputMode="decimal" value={float} onChange={(e) => setFloat(e.target.value)} placeholder="0" /></label>
-          <button className="primary big" onClick={open} disabled={busy}>{t('Open shift')}</button>
+          {!online && <p className="amber-note">{t('Opening a shift needs internet.')}</p>}
+          <button className="primary big" onClick={open} disabled={busy || !online}>{t('Open shift')}</button>
         </section>
       ) : (
         <>
@@ -128,7 +141,8 @@ export default function Shift() {
             <p className="muted">{t('Count the cash in the drawer and enter the total. The expected amount is shown after you close.')}</p>
             <label className="field"><span>{t('Counted cash')} ({tenant.currency})</span>
               <input id="shift-counted" inputMode="decimal" value={counted} onChange={(e) => setCounted(e.target.value)} /></label>
-            <button className="primary" onClick={close} disabled={!counted.trim() || busy}>{t('Close shift and print Z report')}</button>
+            {!online && <p className="amber-note">{t('Closing a shift needs internet. Keep the cash count and close when the connection is back.')}</p>}
+            <button className="primary" onClick={close} disabled={!counted.trim() || busy || !online}>{t('Close shift and print Z report')}</button>
           </section>
           <section className="card stack">
             <h2>{t('Open drawer without a sale')}</h2>
@@ -155,6 +169,7 @@ export default function Shift() {
         </PrintDoc>
       )}
       {approval.dialog}
+      {confirm.element}
     </div>
   )
 }

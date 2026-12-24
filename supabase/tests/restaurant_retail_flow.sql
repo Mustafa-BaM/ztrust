@@ -64,14 +64,14 @@ do $$ begin
   assert (select total from sales where client_id = 'dddddddd-0000-0000-0000-000000000002') = 0, 'free coffee';
 end $$;
 do $$ begin
-  perform public.complete_sale(jsonb_build_object('tenant_id', pg_temp.v('t'), 'branch_id', pg_temp.v('b'), 'client_id', 'dddddddd-0000-0000-0000-000000000003',
+  perform public.complete_sale(jsonb_build_object('tenant_id', pg_temp.v('t'), 'branch_id', pg_temp.v('b'), 'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id', 'dddddddd-0000-0000-0000-000000000003',
     'customer_id', pg_temp.v('cust'), 'lines', jsonb_build_array(jsonb_build_object('item_id', pg_temp.v('coffee'), 'qty', 1, 'punch_program_id', pg_temp.v('card'), 'promo_discount', 1000)), 'payments', '[]'::jsonb));
   raise exception 'no punches left';
 exception when sqlstate 'ZT422' then null; end $$;
 
 -- delivery zone: below the minimum is refused; soup + burger + fee, courses held
 do $$ begin
-  perform public.complete_sale(jsonb_build_object('tenant_id', pg_temp.v('t'), 'branch_id', pg_temp.v('b'), 'client_id', 'dddddddd-0000-0000-0000-000000000004', 'customer_id', pg_temp.v('cust'),
+  perform public.complete_sale(jsonb_build_object('tenant_id', pg_temp.v('t'), 'branch_id', pg_temp.v('b'), 'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id', 'dddddddd-0000-0000-0000-000000000004', 'customer_id', pg_temp.v('cust'),
     'lines', jsonb_build_array(jsonb_build_object('item_id', pg_temp.v('soup'), 'qty', 1), jsonb_build_object('name', 'Delivery fee', 'qty', 1, 'unit_price', 500)),
     'payments', jsonb_build_array(jsonb_build_object('tender','cash','amount',1500)), 'delivery', jsonb_build_object('address', 'Block 1', 'zone_id', pg_temp.v('zone'))));
   raise exception 'minimum order';

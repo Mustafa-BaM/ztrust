@@ -5,7 +5,7 @@ import { useParams, useSearchParams } from 'react-router-dom'
 import { Logo, Modal } from '../components/ui'
 import { useT } from '../lib/i18n'
 import { fmt } from '../lib/money'
-import { parseError, rpc } from '../lib/supabase'
+import { parseError, rpc, uuid } from '../lib/supabase'
 
 interface Opt { id: string; name: string; name_ar: string | null; price: number }
 interface Group { id: string; name: string; name_ar: string | null; min_select: number; max_select: number; options: Opt[] }
@@ -50,7 +50,7 @@ export default function Order() {
     if (i.groups.length) return setPick(i)
     const idx = cart.findIndex((l) => l.item.id === i.id && !l.mods.length)
     if (idx >= 0) setCart(cart.map((l, j) => (j === idx ? { ...l, qty: l.qty + 1 } : l)))
-    else setCart([...cart, { key: crypto.randomUUID(), item: i, qty: 1, mods: [], note: '' }])
+    else setCart([...cart, { key: uuid(), item: i, qty: 1, mods: [], note: '' }])
   }
   async function send() {
     setErr(null)
@@ -90,7 +90,7 @@ export default function Order() {
         </button>))}</div>
       {count > 0 && <button className="primary order-cart-btn" onClick={() => setOpen(true)}><ShoppingBag size={18} />{t('View order')} · {count} · {money(total)}</button>}
       {pick && <PickMods item={pick} groups={menu.groups.filter((g) => pick.groups.includes(g.id))} money={money} nm={nm} onClose={() => setPick(null)}
-        onAdd={(mods) => { setCart([...cart, { key: crypto.randomUUID(), item: pick, qty: 1, mods, note: '' }]); setPick(null) }} />}
+        onAdd={(mods) => { setCart([...cart, { key: uuid(), item: pick, qty: 1, mods, note: '' }]); setPick(null) }} />}
       {open && (
         <Modal title={t('Your order')} onClose={() => setOpen(false)}>
           <div className="stack">

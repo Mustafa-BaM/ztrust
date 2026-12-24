@@ -41,8 +41,11 @@ function quickCash(due: number, decimals: number, notes: number[]): number[] {
  * Split payment: any number of tenders until the remaining amount is zero.
  * Cash may be over-tendered; the difference is change. On account, payment link and store credit need a customer.
  */
-export function PayDialog({ total, tenant, customer, online, channels = [], points = null, cod = false, giftCards = false, initial, covered = false, onClose, onConfirm, onPickCustomer }: {
-  total: number; tenant: Tenant; customer: Customer | null; online: boolean; channels?: { id: string; display_name: string }[]
+export function PayDialog({ total, tenant, customer, online, creditOffline, channels = [], points = null, cod = false, giftCards = false, initial, covered = false, onClose, onConfirm, onPickCustomer }: {
+  total: number; tenant: Tenant; customer: Customer | null; online: boolean
+  /** may sell above credit limits, so the balance does not have to be checked with the server */
+  creditOffline: boolean
+  channels?: { id: string; display_name: string }[]
   /** the customer's loyalty points (null = loyalty off or no customer) */
   points?: number | null
   /** own delivery: the driver collects cash on delivery */
@@ -100,7 +103,8 @@ export function PayDialog({ total, tenant, customer, online, channels = [], poin
   /** why a payment method cannot be used right now (null = it can) */
   const blocked = (x: Tender): string | null => {
     if (needsCustomer(x) && !customer) return t('Choose a customer first')
-    if ((x === 'payment_link' || x === 'loyalty') && !online) return t('Needs internet')
+    // only the server knows what the customer owes or has left; without it these cannot be promised
+    if (!online && (['payment_link', 'loyalty', 'store_credit', 'gift_card', 'cod'].includes(x) || (x === 'on_account' && !creditOffline))) return t('Needs internet')
     if (x === 'loyalty' && (points ?? 0) < Math.max(minPts, 1)) return t('Not enough points to pay with yet')
     if (x === 'loyalty' && pointsValue - usedPts <= 0) return t('All the points are already used on this sale')
     return null

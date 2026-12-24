@@ -75,7 +75,7 @@ export interface BusinessProfile {
 
 export interface Membership {
   tenant_id: string; user_id: string; role: Role; display_name: string; branch_ids: string[] | null; is_active: boolean
-  pin_hash?: string | null; tenants?: Tenant
+  tenants?: Tenant
 }
 
 export interface Branch { id: string; tenant_id: string; code: string; name: string; name_ar: string | null; timezone: string; lat?: number | null; lng?: number | null; geofence_m?: number; monthly_target?: number | null }
@@ -83,7 +83,7 @@ export interface Category { id: string; tenant_id: string; name: string; name_ar
 
 export interface Item {
   id: string; tenant_id: string; category_id: string | null; name: string; name_ar: string | null; sku: string | null
-  barcode: string | null; price: number; cost: number; tax_rate: number | null; track_stock: boolean; is_active: boolean
+  barcode: string | null; price: number; cost: number; tax_rate: number | null; tax_exempt?: boolean; track_stock: boolean; is_active: boolean
   image_url: string | null; item_type?: 'standard' | 'ingredient' | 'recipe' | 'service' | 'package' | 'gift_card'; unit?: string; reorder_point?: number | null
   parent_id?: string | null; is_template?: boolean; variant_attrs?: Record<string, string> | null; sold_by_weight?: boolean; plu?: string | null; track_serial?: boolean; warranty_months?: number | null; course?: number | null; brand_id?: string | null
   track_expiry?: boolean; commission_pct?: number | null; duration_min?: number | null

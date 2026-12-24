@@ -11,7 +11,7 @@ import { fmt, num as plain, toMinor } from '../lib/money'
 const num = (v: number, d: number) => new Intl.NumberFormat('en', { minimumFractionDigits: d, maximumFractionDigits: d }).format(v / 10 ** d)
 import { downloadCsv, toCsv } from '../lib/reports'
 import { useSession } from '../lib/session'
-import { parseError, rpc, supabase } from '../lib/supabase'
+import { allRows, parseError, rpc, supabase } from '../lib/supabase'
 import { taxLabel } from '../lib/tax'
 import { monthStart, today } from '../lib/tz'
 import type { Supplier } from '../lib/types'
@@ -190,17 +190,21 @@ async function buildAuditPack(tenantId: string, name: string, d: number, v: Veri
   const n = (x: number) => (x / 10 ** d).toFixed(d)
   const [acc, ent, aud, tb] = await Promise.all([
     supabase.from('accounts').select('*').eq('tenant_id', tenantId).order('code'),
-    supabase.from('journal_entries').select('*, journal_lines(*)').eq('tenant_id', tenantId).order('entry_no').limit(100000),
-    supabase.from('audit_log').select('*').eq('tenant_id', tenantId).order('id').limit(100000),
+    allRows<Entry>((a, b) => supabase.from('journal_entries').select('*, journal_lines(*)').eq('tenant_id', tenantId).order('entry_no').range(a, b)),
+    allRows<Record<string, unknown>>((a, b) => supabase.from('audit_log').select('*').eq('tenant_id', tenantId).order('id').range(a, b)),
     rpc<Array<{ code: string; name_en: string; opening: number; debit: number; credit: number; closing: number }>>('fin_trial_balance', { p_tenant: tenantId, p_from: '1900-01-01', p_to: today(), p_branch: null }),
   ])
   // an audit pack with a file missing must not look complete
   const bad = acc.error ?? ent.error ?? aud.error
   if (bad) throw bad
+  const entries = ent.data ?? [], audit = aud.data ?? []
+  // numbers are gapless, so the last one says how many there must be
+  const cut = entries.length && entries.length !== entries[entries.length - 1].entry_no - entries[0].entry_no + 1
+  if (cut) throw new Error('The audit pack is incomplete. Try again.')
   const accounts = (acc.data ?? []) as Account[]
   const byId = new Map(accounts.map((a) => [a.id, a]))
   const lines: Record<string, unknown>[] = []
-  for (const e of (ent.data ?? []) as Entry[]) for (const l of e.journal_lines.sort((a, b) => a.id - b.id)) {
+  for (const e of entries) for (const l of e.journal_lines.sort((a, b) => a.id - b.id)) {
     lines.push({ entry_no: e.entry_no, entry_date: e.entry_date, source: e.source_type, memo: e.memo ?? '', reference: e.reference ?? '',
       account_code: byId.get(l.account_id)?.code, account_name: byId.get(l.account_id)?.name_en, debit: n(l.debit), credit: n(l.credit),
       branch_id: l.branch_id ?? '', customer_id: l.customer_id ?? '', supplier_id: l.supplier_id ?? '', created_at: e.created_at,
@@ -210,10 +214,10 @@ async function buildAuditPack(tenantId: string, name: string, d: number, v: Veri
   zip.file('journal_lines.csv', toCsv(lines))
   zip.file('trial_balance.csv', toCsv(tb.map((r) => ({ code: r.code, account: r.name_en, opening: n(r.opening), debit: n(r.debit), credit: n(r.credit), closing: n(r.closing) }))))
   zip.file('chart_of_accounts.csv', toCsv(accounts.map((a) => ({ code: a.code, name_en: a.name_en, name_ar: a.name_ar, type: a.type, section: a.section, system: a.is_system, active: a.is_active }))))
-  zip.file('audit_log.csv', toCsv(((aud.data ?? []) as Record<string, unknown>[]).map((r) => ({ ...r, meta: JSON.stringify(r.meta) }))))
+  zip.file('audit_log.csv', toCsv(audit.map((r) => ({ ...r, meta: JSON.stringify(r.meta) }))))
   zip.file('verification.json', JSON.stringify(v, null, 2))
   zip.file('README.txt', [
-    `Z Trust audit pack · ${name} · generated ${new Date().toISOString()}`, '',
+    `Z Trust audit pack · ${name} · generated ${new Date().toISOString()}`, `${entries.length} journal entries · ${lines.length} lines · ${audit.length} audit log rows`, '',
     'journal_lines.csv  every posted line with its entry number, source document, approver and hash',
     'trial_balance.csv  all-time trial balance (debits equal credits)',
     'chart_of_accounts.csv, audit_log.csv (discounts, refunds, cancellations, approvals, period close/reopen)', '',
@@ -239,6 +243,7 @@ function Journal() {
   const aname = (id: string) => { const a = byId.get(id); return a ? `${a.code} · ${aName(a)}` : '…' }
   const [from, setFrom] = useState(monthStart()); const [to, setTo] = useState(today())
   const [entries, setEntries] = useState<Entry[]>([])
+  const [inPeriod, setInPeriod] = useState(0)
   const [drafts, setDrafts] = useState<Draft[]>([])
   const [open, setOpen] = useState<number | null>(null)
   const [people, setPeople] = useState<Record<string, string>>({})
@@ -252,13 +257,13 @@ function Journal() {
 
   const load = useCallback(async () => {
     const [e, dr, mb] = await Promise.all([
-      canView ? supabase.from('journal_entries').select('*, journal_lines(*)').eq('tenant_id', tn.id).gte('entry_date', from).lte('entry_date', to).order('entry_no', { ascending: false }).limit(300) : Promise.resolve({ data: [], error: null }),
-      supabase.from('journal_drafts').select('*').eq('tenant_id', tn.id).order('created_at', { ascending: false }).limit(50),
+      canView ? supabase.from('journal_entries').select('*, journal_lines(*)', { count: 'exact' }).eq('tenant_id', tn.id).gte('entry_date', from).lte('entry_date', to).order('entry_no', { ascending: false }).limit(300) : Promise.resolve({ data: [], error: null, count: 0 }),
+      supabase.from('journal_drafts').select('*').eq('tenant_id', tn.id).neq('status', 'posted').order('status').order('created_at', { ascending: false }).limit(300),
       supabase.from('memberships').select('user_id, display_name').eq('tenant_id', tn.id),
     ])
     const bad = e.error ?? dr.error
     setErr(bad ? t(keyOf(bad)) : null)
-    if (!e.error) setEntries((e.data ?? []) as Entry[])
+    if (!e.error) { setEntries((e.data ?? []) as Entry[]); setInPeriod(e.count ?? 0) }
     if (!dr.error) setDrafts((dr.data ?? []) as Draft[])
     const m: Record<string, string> = {}; for (const x of mb.data ?? []) m[x.user_id] = x.display_name; setPeople(m)
   }, [tn.id, from, to, canView, t])
@@ -328,6 +333,7 @@ function Journal() {
           })}</tbody>
         </table></div>
       )}
+      {canView && inPeriod > entries.length && <p className="amber-note" role="status">{t('Showing the newest {n} of {total}. Narrow the dates to see older ones.', { n: entries.length, total: inPeriod })}</p>}
       {rejected.length > 0 && (
         <details className="panel" open={rejected.some((x) => x.created_by === me)}><summary>{t('Rejected journals')}</summary>
           <div className="table-wrap"><table className="list compact">
@@ -442,6 +448,12 @@ function JournalForm({ accounts, mode, draft, onClose, onSaved }: { accounts: Ac
 }
 
 // ---------------------------------------------------------------- statements
+interface VatReturn {
+  sales: { rate: number; exempt: boolean; net: number; tax: number }[]; sales_net: number
+  debit_notes_net: number; debit_notes_vat: number; other_output_vat: number; output_vat: number
+  expenses_taxed: number; expenses_vat: number; bills_taxed: number; bills_vat: number; returns_net: number; returns_vat: number
+  untaxed_purchases: number; other_input_vat: number; input_vat: number; net_vat: number
+}
 type StatementKind = 'pl' | 'bs' | 'tb' | 'vat'
 function Statements() {
   const { t, lang } = useT()
@@ -452,7 +464,7 @@ function Statements() {
   const [from, setFrom] = useState(monthStart()); const [to, setTo] = useState(today())
   const [branch, setBranch] = useState('')
   const [rows, setRows] = useState<Array<Record<string, unknown>>>([])
-  const [vat, setVat] = useState<Record<string, number> | null>(null)
+  const [vat, setVat] = useState<VatReturn | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const tax = taxLabel(tn)
   const TITLE: Record<StatementKind, string> = { pl: t('Income statement'), bs: t('Balance sheet'), tb: t('Trial balance'), vat: t('{tax} return', { tax }) }
@@ -466,14 +478,28 @@ function Statements() {
     if (kind === 'pl') rpc<Array<Record<string, unknown>>>('fin_income_statement', { p_tenant: tn.id, p_from: from, p_to: to, p_branch: branch || null }).then(setRows).catch(fail)
     if (kind === 'bs') rpc<Array<Record<string, unknown>>>('fin_balance_sheet', { p_tenant: tn.id, p_as_of: to }).then(setRows).catch(fail)
     if (kind === 'tb') rpc<Array<Record<string, unknown>>>('fin_trial_balance', { p_tenant: tn.id, p_from: from, p_to: to, p_branch: branch || null }).then(setRows).catch(fail)
-    if (kind === 'vat') rpc<Record<string, number>>('fin_vat_return', { p_tenant: tn.id, p_from: from, p_to: to }).then(setVat).catch(fail)
+    if (kind === 'vat') rpc<VatReturn>('fin_vat_return', { p_tenant: tn.id, p_from: from, p_to: to }).then(setVat).catch(fail)
   }, [kind, from, to, branch, tn.id, t])
 
   const sumOf = (secs: string[]) => rows.filter((r) => secs.includes(String(r.section))).reduce((a, r) => a + Number(r.amount ?? 0), 0)
   const block = (secs: string[]) => rows.filter((r) => secs.includes(String(r.section)))
+  // each line of the return with its net amount and its tax; the totals are the ledger's
+  const vatLines: { sec: string; label: string; net: number | null; tax: number; total?: boolean }[] = !vat ? [] : [
+    ...vat.sales.map((x) => ({ sec: t('Sales'), net: x.net, tax: x.tax,
+      label: Number(x.rate) > 0 ? t('Sales at {r}%', { r: Number(x.rate) }) : x.exempt ? t('Exempt sales') : t('Zero-rated sales') })),
+    ...(vat.debit_notes_net || vat.debit_notes_vat ? [{ sec: t('Sales'), label: t('Debit notes to customers'), net: vat.debit_notes_net, tax: vat.debit_notes_vat }] : []),
+    ...(vat.other_output_vat ? [{ sec: t('Sales'), label: t('Manual journals'), net: null, tax: vat.other_output_vat }] : []),
+    { sec: t('Sales'), label: t('Output {tax}', { tax }), net: vat.sales_net + vat.debit_notes_net, tax: vat.output_vat, total: true },
+    { sec: t('Purchases and expenses'), label: t('Supplier bills with {tax}', { tax }), net: vat.bills_taxed, tax: vat.bills_vat },
+    { sec: t('Purchases and expenses'), label: t('Expenses with {tax}', { tax }), net: vat.expenses_taxed, tax: vat.expenses_vat },
+    ...(vat.returns_net || vat.returns_vat ? [{ sec: t('Purchases and expenses'), label: t('Returned to suppliers'), net: -vat.returns_net, tax: -vat.returns_vat }] : []),
+    ...(vat.untaxed_purchases ? [{ sec: t('Purchases and expenses'), label: t('Bills and expenses without {tax}', { tax }), net: vat.untaxed_purchases, tax: 0 }] : []),
+    ...(vat.other_input_vat ? [{ sec: t('Purchases and expenses'), label: t('Manual journals'), net: null, tax: vat.other_input_vat }] : []),
+    { sec: t('Purchases and expenses'), label: t('Input {tax}', { tax }), net: vat.bills_taxed + vat.expenses_taxed - vat.returns_net + vat.untaxed_purchases, tax: vat.input_vat, total: true },
+  ]
   const exportRows = () => kind === 'tb'
     ? rows.map((r) => ({ code: r.code, account: name(r), opening: p(Number(r.opening)), debit: p(Number(r.debit)), credit: p(Number(r.credit)), closing: p(Number(r.closing)) }))
-    : kind === 'vat' ? [Object.fromEntries(Object.entries(vat ?? {}).map(([k, v]) => [k, p(Number(v))]))]
+    : kind === 'vat' ? vatLines.map((x) => ({ section: x.sec, line: x.label, net: x.net == null ? '' : p(x.net), tax: p(x.tax) }))
     : rows.map((r) => ({ section: t(SECTION[String(r.section)] ?? String(r.section)), code: r.code, account: name(r), amount: p(Number(r.amount)) }))
 
   const Section = ({ title, secs, sign = 1 }: { title: string; secs: string[]; sign?: number }) => {
@@ -543,16 +569,16 @@ function Statements() {
               <td className="num">{n(rows.reduce((a, r) => a + Math.max(0, Number(r.closing)), 0))}</td><td className="num">{n(rows.reduce((a, r) => a + Math.max(0, -Number(r.closing)), 0))}</td></tr></tfoot>
           </table></div>)}
         {kind === 'vat' && vat && (
-          <table className="list st"><tbody>
-            <tr className="st-sec"><td colSpan={2}>{t('Sales')}</td></tr>
-            <tr><td className="indent">{t('Taxable sales (net)')}</td><td className="num">{n(vat.sales_net)}</td></tr>
-            <tr><td className="indent">{t('Output {tax}', { tax })}</td><td className="num">{n(vat.output_vat)}</td></tr>
-            <tr className="st-sec"><td colSpan={2}>{t('Purchases and expenses')}</td></tr>
-            <tr><td className="indent">{t('Expenses (net)')}</td><td className="num">{n(vat.expenses_net)}</td></tr>
-            <tr><td className="indent">{t('Stock purchases (net)')}</td><td className="num">{n(vat.purchases_net)}</td></tr>
-            <tr><td className="indent">{t('Input {tax}', { tax })}</td><td className="num">{n(vat.input_vat)}</td></tr>
-            <Total label={vat.net_vat >= 0 ? t('{tax} payable', { tax }) : t('{tax} refundable', { tax })} value={Math.abs(vat.net_vat)} strong />
-          </tbody></table>)}
+          <><div className="table-wrap"><table className="list st" id="vat-return">
+            <thead><tr><th /><th className="num">{t('Net')}</th><th className="num">{tax}</th></tr></thead>
+            <tbody>{vatLines.map((x, i) => (
+              <Fragment key={x.sec + x.label}>
+                {vatLines[i - 1]?.sec !== x.sec && <tr className="st-sec"><td colSpan={3}>{x.sec}</td></tr>}
+                <tr className={x.total ? 'st-total' : ''}><td className={x.total ? '' : 'indent'}>{x.label}</td><td className="num">{x.net == null ? '—' : n(x.net)}</td><td className="num">{n(x.tax)}</td></tr>
+              </Fragment>))}
+              <tr className="st-total strong"><td colSpan={2}>{vat.net_vat >= 0 ? t('{tax} payable', { tax }) : t('{tax} refundable', { tax })}</td><td className="num">{n(Math.abs(vat.net_vat))}</td></tr>
+            </tbody></table></div>
+            <p className="muted small">{t('Refunds are taken off. Purchases count on the date of the supplier bill, not the day the goods arrived. Check with your tax adviser which box each line belongs to.')}</p></>)}
       </section>
     </div>
   )
@@ -642,6 +668,12 @@ function ArAp() {
 }
 interface AgingRow { party_id: string | null; party: string; total: number; d0_30: number | null; d31_60: number | null; d61_90: number | null; d90_plus: number | null }
 
+/** Money from the drawer leaves the count of the open shift, so it needs one. */
+function DrawerNote() {
+  const { t } = useT()
+  return <p className="muted small">{t('Paid from your own open shift, today. It lowers the cash expected in the drawer.')}</p>
+}
+
 function PayForm({ row, onClose, onDone }: { row: AgingRow; onClose: () => void; onDone: () => void }) {
   const { t, lang } = useT()
   const s = useSession()
@@ -670,7 +702,8 @@ function PayForm({ row, onClose, onDone }: { row: AgingRow; onClose: () => void;
     <Modal title={`${t('Pay')} ${row.party}`} onClose={onClose}>
       <form className="stack" onSubmit={save}>
         <label className="field"><span>{t('Amount')} ({tn.currency})</span><input id="pay-sup-amount" inputMode="decimal" required value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></label>
-        <div className="seg"><button type="button" className={f.from === 'bank' ? 'on' : ''} onClick={() => setF({ ...f, from: 'bank' })}>{t('Bank')}</button><button type="button" className={f.from === 'cash' ? 'on' : ''} onClick={() => setF({ ...f, from: 'cash' })}>{t('Cash')}</button></div>
+        <div className="seg">{(['bank', 'cash_safe', 'cash'] as const).map((k) => <button type="button" key={k} className={f.from === k ? 'on' : ''} onClick={() => setF({ ...f, from: k })}>{t(PAID_FROM[k])}</button>)}</div>
+        {f.from === 'cash' && <DrawerNote />}
         <label className="field"><span>{t('Transfer / cheque reference')}</span><input id="pay-sup-ref" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></label>
         <label className="field"><span>{t('Date')}</span><input id="pay-sup-date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
         {err && <p className="error" role="alert">{err}</p>}
@@ -681,7 +714,7 @@ function PayForm({ row, onClose, onDone }: { row: AgingRow; onClose: () => void;
 }
 
 // ---------------------------------------------------------------- expenses
-const PAID_FROM: Record<string, string> = { cash: 'Cash', petty_cash: 'Petty cash', bank: 'Bank', ap: 'Unpaid bill' }
+const PAID_FROM: Record<string, string> = { cash: 'Cash drawer', cash_safe: 'Safe', petty_cash: 'Petty cash', bank: 'Bank', ap: 'Unpaid bill' }
 
 function Expenses() {
   const { t, lang } = useT()
@@ -691,15 +724,17 @@ function Expenses() {
   const tax = taxLabel(tn)
   const { accounts, reload: reloadAccounts, error: accErr } = useAccounts(tn.id)
   const [rows, setRows] = useState<Expense[]>([])
+  const [shown, setShown] = useState(200)
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [open, setOpen] = useState(false)
   const [voiding, setVoiding] = useState<Expense | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const load = useCallback(async () => {
-    const { data, error } = await supabase.from('expenses').select('*').eq('tenant_id', tn.id).order('entry_date', { ascending: false }).order('created_at', { ascending: false }).limit(200)
+    // every row: the total under the list must be the total of all of them
+    const { data, error } = await allRows<Expense>((a, b) => supabase.from('expenses').select('*').eq('tenant_id', tn.id).order('entry_date', { ascending: false }).order('created_at', { ascending: false }).order('id').range(a, b))
     if (error) { setErr(t(keyOf(error))); return }
-    setErr(null); setRows((data ?? []) as Expense[])
+    setErr(null); setRows(data ?? [])
   }, [tn.id, t])
   useEffect(() => {
     void load()
@@ -720,7 +755,7 @@ function Expenses() {
       {rows.length === 0 ? <Empty title={t('No expenses recorded')} /> : (
         <div className="table-wrap"><table className="list">
           <thead><tr><th>{t('Date')}</th><th>{t('Description')}</th><th>{t('Account')}</th><th>{t('Paid from')}</th><th className="num">{t('Net')}</th><th className="num">{tax}</th><th className="num">{t('Total')}</th>{canVoid && <th />}</tr></thead>
-          <tbody>{rows.map((r) => <tr key={r.id} className={r.voided_at ? 'voided dim' : ''}><td>{r.entry_date}</td>
+          <tbody>{rows.slice(0, shown).map((r) => <tr key={r.id} className={r.voided_at ? 'voided dim' : ''}><td>{r.entry_date}</td>
             <td><span className="void-text">{r.description}{r.reference && <span className="muted small"> · {r.reference}</span>}</span>
               {r.voided_at && <> <span className="pill cancelled">{t('Voided')}</span>{r.void_reason && <span className="muted small void-why"> {r.void_reason}</span>}</>}</td>
             <td>{an(r.account_id)}</td>
@@ -730,6 +765,8 @@ function Expenses() {
           <tfoot><tr className="st-total"><td colSpan={4}>{t('Total')}{live.length !== rows.length && <span className="muted small"> · {t('voided expenses are not counted')}</span>}</td>
             <td className="num">{num(sum('amount'), d)}</td><td className="num">{num(sum('vat'), d)}</td><td className="num"><b>{num(sum('total'), d)}</b></td>{canVoid && <td />}</tr></tfoot>
         </table></div>)}
+      {rows.length > shown && <div className="row wrap"><span className="muted small">{t('Showing the newest {n} of {total}. The total counts them all.', { n: shown, total: rows.length })}</span>
+        <button onClick={() => setShown((x) => x + 200)}>{t('Load more')}</button></div>}
       {open && <ExpenseForm accounts={expenseAccounts} suppliers={suppliers} onAccount={() => void reloadAccounts()}
         onSupplier={(r) => setSuppliers((cur) => [...cur.filter((x) => x.id !== r.id), r].sort((a, b) => a.name.localeCompare(b.name)))}
         onClose={() => setOpen(false)} onSaved={async () => { setOpen(false); setNote(t('Expense recorded.')); await load() }} />}
@@ -793,7 +830,8 @@ function ExpenseForm({ accounts, suppliers, onAccount, onSupplier, onClose, onSa
         </div>
         {tn.vat_rate > 0 && <label className="check"><input id="ex-vat" type="checkbox" checked={f.withVat} onChange={(e) => setF({ ...f, withVat: e.target.checked })} />{t('Includes {tax} {r}% (tax invoice received)', { tax, r: tn.vat_rate })}</label>}
         <p className="muted small">{t('Net')} {num(gross - vat, d)} · {tax} {num(vat, d)}</p>
-        <div className="seg">{(['bank', 'cash', 'petty_cash', 'ap'] as const).map((k) => <button type="button" key={k} className={f.paid_from === k ? 'on' : ''} onClick={() => setF({ ...f, paid_from: k })}>{t(PAID_FROM[k])}</button>)}</div>
+        <div className="seg">{(['bank', 'cash_safe', 'cash', 'petty_cash', 'ap'] as const).map((k) => <button type="button" key={k} className={f.paid_from === k ? 'on' : ''} onClick={() => setF({ ...f, paid_from: k })}>{t(PAID_FROM[k])}</button>)}</div>
+        {f.paid_from === 'cash' && <DrawerNote />}
         {showCentre && <div className="field"><span><label htmlFor="ex-cc">{t('Cost centre')}</label></span>
           <div className="with-add">
             <select id="ex-cc" value={f.cost_center_id} onChange={(e) => setF({ ...f, cost_center_id: e.target.value })}><option value="">{t('The branch\'s cost centre')}</option>{centers.map((c) => <option key={c.id} value={c.id}>{c.code} · {nameOf(c)}</option>)}</select>

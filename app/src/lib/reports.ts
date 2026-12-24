@@ -165,6 +165,8 @@ export const ACTION_LABEL: Record<string, string> = {
   'staff.access': 'Staff role or access changed', 'journal.post': 'Journal entry posted', 'journal.reverse': 'Journal entry reversed', 'journal.reject': 'Journal entry rejected',
   'period.close': 'Period closed', 'period.reopen': 'Period reopened', 'open_order.void': 'Open order voided', 'purchase.bill_variance': 'Supplier bill differs from the order',
   'delivery.order': 'Delivery app order', 'delivery.settlement': 'Delivery app payout', 'hub.create': 'Branch added',
+  'sale.open_item': 'Item not in catalogue', 'sale.old_price': 'Sold offline at the old price', 'sale.offline_discard': 'Offline sale removed',
+  'sale.no_shift': 'Offline cash after the shift closed', 'payment_link.late': 'Paid after the link was withdrawn',
 }
 
 /** Fills empty hours so the chart keeps a readable time axis (at least 8 hours wide). */
@@ -288,9 +290,9 @@ export interface AppointmentRow { staff_id: string; staff: string; booked: numbe
 export const appointmentsByStaff = (r: Range, o?: LoadOpts) =>
   fetchAll<AppointmentRow>('v_rep_appointments', '*', scope(r), ['day', 'tenant_id', 'branch_id', 'staff_id'], o)
 
-export interface TaxRow { tax_rate: number; kind: 'sale' | 'prepaid' | 'redeemed'; taxable: number; tax: number; total: number }
+export interface TaxRow { tax_rate: number; tax_exempt: boolean; kind: 'sale' | 'prepaid' | 'redeemed'; taxable: number; tax: number; total: number }
 export const taxByRate = (r: Range, o?: LoadOpts) =>
-  fetchAll<TaxRow>('v_rep_tax', '*', scope(r), ['day', 'tenant_id', 'branch_id', 'tax_rate', 'kind'], o)
+  fetchAll<TaxRow>('v_rep_tax', '*', scope(r), ['day', 'tenant_id', 'branch_id', 'tax_rate', 'kind', 'tax_exempt'], o)
 
 export interface ExpenseRow { account_id: string; account_code: string | null; account_en: string | null; account_ar: string | null; supplier_id: string | null; supplier: string | null; supplier_ar: string | null
   cost_center_id: string | null; cost_center_code: string | null; cost_center: string | null; cost_center_ar: string | null; count: number; amount: number; vat: number; total: number }

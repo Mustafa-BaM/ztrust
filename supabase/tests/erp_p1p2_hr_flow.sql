@@ -171,7 +171,7 @@ do $$ declare q jsonb; o jsonb; d jsonb; s jsonb; begin
   assert (q->>'total')::bigint = 49000, 'quotation priced from the list: 10×4.000 + 5×1.800';
   o := public.advance_sales_doc((q->>'id')::uuid, 'to_order');
   d := public.advance_sales_doc((o->>'id')::uuid, 'to_delivery');
-  s := public.complete_sale(jsonb_build_object('tenant_id', pg_temp.v('t'), 'branch_id', pg_temp.v('b'), 'client_id', 'cccccccc-0000-0000-0000-000000000010',
+  s := public.complete_sale(jsonb_build_object('tenant_id', pg_temp.v('t'), 'branch_id', pg_temp.v('b'), 'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id', 'cccccccc-0000-0000-0000-000000000010',
         'customer_id', pg_temp.v('cust'), 'sales_doc_id', d->>'id',
         'lines', jsonb_build_array(jsonb_build_object('item_id', pg_temp.v('charger'), 'qty', 10), jsonb_build_object('item_id', pg_temp.v('cable'), 'qty', 5)),
         'payments', jsonb_build_array(jsonb_build_object('tender', 'on_account', 'amount', 49000))));

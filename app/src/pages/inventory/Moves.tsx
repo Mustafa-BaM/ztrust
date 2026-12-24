@@ -5,7 +5,7 @@ import { Empty } from '../../components/ui'
 import { useName, useT } from '../../lib/i18n'
 import { num, toMinor } from '../../lib/money'
 import { useSession } from '../../lib/session'
-import { parseError, rpc, supabase } from '../../lib/supabase'
+import { allRows, parseError, rpc, supabase } from '../../lib/supabase'
 import type { Item } from '../../lib/types'
 
 /** "1,5" and "1.5" both read as one and a half; NaN when it is not a number. */
@@ -30,9 +30,10 @@ export function Transfers() {
   const bname = (id: string) => { const b = s.branches.find((x) => x.id === id); return b ? nameOf(b) : '…' }
   const load = useCallback(async () => {
     if (!s.branch || !s.tenant) return
+    const tid = s.tenant.id
     const [tr, it] = await Promise.all([
       supabase.from('stock_transfers').select('*').or(`from_branch.eq.${s.branch.id},to_branch.eq.${s.branch.id}`).order('created_at', { ascending: false }).limit(100),
-      supabase.from('items').select('*').eq('tenant_id', s.tenant.id).eq('track_stock', true).eq('is_template', false).order('name'),
+      allRows<Item>((a, b) => supabase.from('items').select('*').eq('tenant_id', tid).eq('track_stock', true).eq('is_template', false).order('name').order('id').range(a, b)),
     ])
     if (!tr.error) setList((tr.data ?? []) as Transfer[])
     if (!it.error) setItems((it.data ?? []) as Item[])
@@ -116,8 +117,8 @@ export function Production() {
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     void Promise.all([
-      supabase.from('items').select('*').eq('tenant_id', s.tenant!.id).eq('track_stock', true).neq('item_type', 'ingredient').order('name'),
-      supabase.from('recipe_lines').select('item_id').eq('tenant_id', s.tenant!.id),
+      allRows<Item>((a, b) => supabase.from('items').select('*').eq('tenant_id', s.tenant!.id).eq('track_stock', true).neq('item_type', 'ingredient').order('name').order('id').range(a, b)),
+      allRows<{ item_id: string }>((a, b) => supabase.from('recipe_lines').select('item_id').eq('tenant_id', s.tenant!.id).order('item_id').order('ingredient_id').range(a, b)),
     ]).then(([i, r]) => {
       if (i.error || r.error) { setMsg({ ok: false, text: t('Could not load this. Check the connection and try again.') }); return }
       const has = new Set((r.data ?? []).map((x) => x.item_id as string)); setItems(((i.data ?? []) as Item[]).filter((x) => has.has(x.id)))

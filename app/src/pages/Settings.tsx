@@ -680,7 +680,6 @@ function BranchHub() {
   }, [branchId, t])
   useEffect(() => { void load() }, [load])
   const online = (h: HubRow) => h.last_seen_at && Date.now() - Date.parse(h.last_seen_at) < 3 * 60_000
-  const cmd = token ? `SUPABASE_URL=${supabaseUrl} SUPABASE_ANON_KEY=<publishable key> HUB_TOKEN=${token} npx z-trust-hub` : ''
 
   async function create(e: React.FormEvent) {
     e.preventDefault()
@@ -702,6 +701,12 @@ function BranchHub() {
       body: t('Its token stops working: devices in the branch no longer sync through this hub until you switch it on again.') }))) return
     await patch(h, { is_active: on })
   }
+  function downloadConfig() {
+    const cfg = { SUPABASE_URL: supabaseUrl, SUPABASE_ANON_KEY: import.meta.env.VITE_SUPABASE_ANON_KEY, HUB_TOKEN: token }
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' }))
+    a.download = 'hub.config.json'; a.click(); URL.revokeObjectURL(a.href)
+  }
   return (
     <div className="card">
       <h2>{t('Branch hub (works without internet)')}</h2>
@@ -718,9 +723,11 @@ function BranchHub() {
         </li>))}</ul>}
       {token ? (
         <div className="amber-note stack">
-          <b>{t('Copy this token now. It is shown only once.')}</b>
-          <code className="token">{token}</code>
-          <span className="small">{t('Start the hub with:')}</span><code className="token">{cmd}</code>
+          <b>{t('Download this file now. The token in it is shown only once.')}</b>
+          <button type="button" className="primary" id="hub-config" onClick={downloadConfig}>{t('Download hub.config.json')}</button>
+          <span className="small">{t('On the hub device, put the file in hub/data inside the Z Trust folder, then run:')}</span>
+          <code className="token">npm --prefix app ci && npm --prefix app run build{'\n'}npm --prefix hub ci{'\n'}cd hub && node src/hub.mjs</code>
+          <code className="token" id="hub-token">{token}</code>
           <span className="small">{t('Then open the address it prints on every POS and kitchen tablet, and enter the pairing code it shows once on each device.')}</span>
           <div className="row wrap">
             <button type="button" onClick={async () => setCopied(await copyText(token))}>{t('Copy token')}</button>
@@ -1121,7 +1128,7 @@ function HubPairing() {
       </div>
       <Msg note={note} />
       <div className="row between wrap">
-        <span className={`hub-badge ${hub.status}`}>{hub.status === 'connected' ? t('Connected to the hub') : hub.status === 'error' && hub.error === 'pairing_code' ? t('Wrong or missing pairing code') : hub.status === 'connecting' ? t('Connecting…') : t('Not using a hub')}</span>
+        <span className={`hub-badge ${hub.status}`}>{hub.status === 'connected' ? t('Connected to the hub') : hub.status === 'error' ? t(hub.error === 'insecure' ? 'Open the hub address on this device' : hub.error === 'pairing_blocked' ? 'Too many wrong pairing codes. Wait 5 minutes.' : 'Wrong or missing pairing code') : hub.status === 'connecting' ? t('Connecting…') : t('Not using a hub')}</span>
         <div className="row"><button type="button" className="ghost" onClick={() => void stop()}>{t('Stop using hub')}</button><button className="primary">{t('Connect')}</button></div>
       </div>
       {confirm.element}

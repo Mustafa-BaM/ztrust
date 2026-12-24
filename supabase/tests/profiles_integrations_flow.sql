@@ -94,13 +94,13 @@ select public.set_feature(pg_temp.v('t')::uuid, 'credit', true);
 select public.set_business_profile(pg_temp.v('t')::uuid, 'cafe', false);
 select public.set_feature(pg_temp.v('t')::uuid, 'kitchen', true);
 select pg_temp.as_user('C');
-select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'client_id',gen_random_uuid(),'customer_id',pg_temp.v('cust'),
+select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id',gen_random_uuid(),'customer_id',pg_temp.v('cust'),
   'kitchen', jsonb_build_object('order_type','takeaway'),
   'lines', jsonb_build_array(jsonb_build_object('item_id',pg_temp.v('scarf'),'qty',1)), 'payments', jsonb_build_array(jsonb_build_object('tender','on_account','amount',4000))));
 select pg_temp.as_user('O');
 select public.set_feature(pg_temp.v('t')::uuid, 'kitchen', false);
 select pg_temp.as_user('C');
-select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'client_id',gen_random_uuid(),
+select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id',gen_random_uuid(),
   'kitchen', jsonb_build_object('order_type','takeaway'),
   'lines', jsonb_build_array(jsonb_build_object('item_id',pg_temp.v('scarf'),'qty',1)), 'payments', jsonb_build_array(jsonb_build_object('tender','cash','amount',4000))));
 reset role;
@@ -127,7 +127,7 @@ update tenants set logo_url = 'https://cdn.example/logo.png' where id = pg_temp.
 do $$ declare f record; begin for f in select p.oid::regprocedure s from pg_proc p where p.pronamespace = pg_my_temp_schema() loop execute format('grant execute on function %s to public', f.s); end loop; end $$;
 set role authenticated;
 select pg_temp.as_user('C');
-insert into px select 'tok', (public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'client_id',gen_random_uuid(),'customer_id',pg_temp.v('cust'),
+insert into px select 'tok', (public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id',gen_random_uuid(),'customer_id',pg_temp.v('cust'),
   'lines', jsonb_build_array(jsonb_build_object('item_id',pg_temp.v('scarf'),'qty',1)), 'payments', jsonb_build_array(jsonb_build_object('tender','payment_link','amount',4000)))))->'links'->0->>'token';
 reset role;
 do $$ declare tok text := pg_temp.v('tok'); begin
@@ -165,7 +165,7 @@ insert into stock_movements(tenant_id, branch_id, item_id, qty, reason, unit_cos
 do $$ declare f record; begin for f in select p.oid::regprocedure s from pg_proc p where p.pronamespace = pg_my_temp_schema() loop execute format('grant execute on function %s to public', f.s); end loop; end $$;
 set role authenticated;
 select pg_temp.as_user('C');
-insert into px select 'sale', (public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'client_id',gen_random_uuid(),
+insert into px select 'sale', (public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id',gen_random_uuid(),
   'lines', jsonb_build_array(jsonb_build_object('item_id',pg_temp.v('abaya'),'qty',2)), 'payments', jsonb_build_array(jsonb_build_object('tender','cash','amount',50000)))))->>'id';
 reset role;
 insert into customers(tenant_id, name, phone) values (pg_temp.v('t')::uuid, 'Sara', '+96552222222');
@@ -182,7 +182,7 @@ end $$;
 do $$ declare f record; begin for f in select p.oid::regprocedure s from pg_proc p where p.pronamespace = pg_my_temp_schema() loop execute format('grant execute on function %s to public', f.s); end loop; end $$;
 set role authenticated;
 select pg_temp.as_user('C');
-select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'client_id',gen_random_uuid(),
+select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id',gen_random_uuid(),
   'lines', jsonb_build_array(jsonb_build_object('item_id',pg_temp.v('abaya'),'qty',1)), 'payments', jsonb_build_array(jsonb_build_object('tender','cash','amount',25000))));
 reset role;
 do $$ begin

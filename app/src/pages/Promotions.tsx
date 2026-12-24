@@ -7,7 +7,7 @@ import { Empty, Modal } from '../components/ui'
 import { useName, useT } from '../lib/i18n'
 import { num, toMinor } from '../lib/money'
 import { useSession } from '../lib/session'
-import { supabase } from '../lib/supabase'
+import { allRows, supabase } from '../lib/supabase'
 import type { Category, Item, Promotion } from '../lib/types'
 import { dbText, toNum, useStable } from './products/util'
 
@@ -42,7 +42,7 @@ export default function Promotions() {
     // switched-off items are read too: a promotion that still points at one must be able to show it and let it go
     const [p, i, c] = await Promise.all([
       supabase.from('promotions').select('*').eq('tenant_id', tn.id).order('created_at', { ascending: false }),
-      supabase.from('items').select('*').eq('tenant_id', tn.id).neq('item_type', 'ingredient').order('name'),
+      allRows<Item>((a, b) => supabase.from('items').select('*').eq('tenant_id', tn.id).neq('item_type', 'ingredient').order('name').order('id').range(a, b)),
       supabase.from('categories').select('*').eq('tenant_id', tn.id).order('sort').order('name'),
     ])
     const bad = p.error ?? i.error ?? c.error

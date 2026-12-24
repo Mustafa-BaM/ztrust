@@ -5,7 +5,8 @@ import { registerSW } from 'virtual:pwa-register'
 import App from './App'
 import { LangProvider } from './lib/i18n'
 import { startHub } from './lib/hub'
-import { flushOutbox } from './lib/offline'
+import { startNet } from './lib/net'
+import { startOutbox } from './lib/offline'
 import { SessionProvider } from './lib/session'
 import './styles.css'
 import './themes.css'
@@ -16,7 +17,8 @@ import { startMonitor } from './lib/monitor'
 applyThemeEarly()
 startMonitor()
 registerSW({ immediate: true })
-window.addEventListener('load', () => { void flushOutbox(); void startHub() })
+startNet()
+window.addEventListener('load', () => { startOutbox(); void startHub() })
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

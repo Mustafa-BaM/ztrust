@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js'
+import { createClient, type Session } from '@supabase/supabase-js'
 import legal from './legal.json'
 
 const rawUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
@@ -13,9 +13,17 @@ const linkHash = new URLSearchParams(window.location.hash.slice(1))
 /** 'recovery' or 'invite' = the person came to set a password */
 export const linkType = linkHash.get('access_token') ? linkHash.get('type') : null
 export const linkFailed = Boolean(linkHash.get('error_code') || linkHash.get('error'))
-export const supabase = createClient(url || 'http://localhost:54321', key || 'public-anon-key', {
-  auth: { persistSession: true, autoRefreshToken: true },
+const base = url || 'http://localhost:54321'
+const storageKey = `sb-${new URL(base).hostname.split('.')[0]}-auth-token` // same as the library default
+export const supabase = createClient(base, key || 'public-anon-key', {
+  auth: { persistSession: true, autoRefreshToken: true, storageKey },
 })
+/** The signed-in session as saved on this device, even if its token has expired. Without internet the library cannot
+ *  renew an expired token and reports "no session", although the person is still signed in. */
+export function savedSession(): Session | null {
+  try { const s = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as Session | null; return s?.user?.id && s.refresh_token ? s : null } catch { return null }
+}
+export function forgetSession() { try { localStorage.removeItem(storageKey) } catch { /* ignore */ } }
 /** The marketing site: the terms and the privacy policy live there. */
 export const siteUrl = ((import.meta.env.VITE_PUBLIC_SITE_URL as string | undefined) || 'https://ztrust-site.pages.dev').replace(/\/$/, '')
 /** The terms and the privacy policy are published only when the operator's details are filled in (lib/legal.json). */
@@ -46,6 +54,7 @@ export function authMessage(e: { code?: string; message: string }): string {
 /** Server error codes that deserve a plain-language message (translated by the caller through t()). */
 export function friendly(msg: string): string {
   if (msg.startsWith('PERIOD_CLOSED:')) return 'This accounting period is closed. Ask the owner to reopen it, or use a date in an open period.'
+  if (msg === 'SHIFT_REQUIRED') return 'Open your shift first. Cash can only move inside your own open shift.'
   if (/duplicate key value.*items_barcode_uq/.test(msg)) return 'Another product already uses this barcode.'
   if (/duplicate key value.*items_sku_uq/.test(msg)) return 'Another product already uses this SKU.'
   if (/duplicate key value.*items_plu_uq/.test(msg)) return 'Another product already uses this scale code.'
@@ -68,4 +77,37 @@ export async function rpc<T>(fn: string, args: Record<string, unknown>): Promise
   return data as T
 }
 
-export const uuid = () => crypto.randomUUID()
+/** Reads every row. The API returns at most 1,000 per request and says nothing about the rest. The query needs a stable order. */
+export async function fetchAll<T>(query: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: unknown }>): Promise<T[]> {
+  const out: T[] = [], size = 1000
+  for (;;) {
+    const { data, error } = await query(out.length, out.length + size - 1)
+    if (error) throw error
+    out.push(...((data ?? []) as T[]))
+    if ((data?.length ?? 0) < size) return out
+  }
+}
+
+/** fetchAll in the shape of a normal answer ({ data, error }), for screens that load several lists at once. */
+export const allRows = <T>(query: Parameters<typeof fetchAll>[0]) =>
+  fetchAll<T>(query).then((data) => ({ data, error: null }), (error: { message?: string; code?: string }) => ({ data: null, error }))
+
+/** crypto.randomUUID exists only on https and localhost, not when the app is opened from the branch hub (http://192.168…). */
+export function uuid(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const b = crypto.getRandomValues(new Uint8Array(16))
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+}
+
+/** Copies text; the clipboard API is also missing on plain http. False when the browser refuses. */
+export async function copyText(text: string): Promise<boolean> {
+  try { if (navigator.clipboard) { await navigator.clipboard.writeText(text); return true } } catch { /* fall through */ }
+  const el = document.createElement('textarea')
+  el.value = text; el.style.position = 'fixed'; el.style.opacity = '0'
+  document.body.append(el); el.select()
+  const ok = document.execCommand('copy')
+  el.remove()
+  return ok
+}

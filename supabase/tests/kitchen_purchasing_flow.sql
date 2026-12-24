@@ -41,13 +41,13 @@ do $$ declare f record; begin for f in select p.oid::regprocedure s from pg_proc
 set role authenticated;
 select pg_temp.as_user('C');
 insert into kx select 's1', (public.complete_sale(jsonb_build_object(
-  'tenant_id',(select v from kx where k='t'),'branch_id',(select v from kx where k='b'),'client_id','d0000000-0000-0000-0000-000000000001',
+  'tenant_id',(select v from kx where k='t'),'branch_id',(select v from kx where k='b'),'shift_id',public.open_shift((select v::uuid from kx where k='b'),0),'client_id','d0000000-0000-0000-0000-000000000001',
   'kitchen', jsonb_build_object('order_type','dine_in','table_no','5'),
   'lines', jsonb_build_array(jsonb_build_object('item_id',(select id from items where name='Latte' and tenant_id=(select v::uuid from kx where k='t')),'qty',2),
                              jsonb_build_object('item_id',(select id from items where name='Burger' and tenant_id=(select v::uuid from kx where k='t')),'qty',1,'note','no onion')),
   'payments', jsonb_build_array(jsonb_build_object('tender','cash','amount',6000)))))->>'id';
 insert into kx select 's2', (public.complete_sale(jsonb_build_object(
-  'tenant_id',(select v from kx where k='t'),'branch_id',(select v from kx where k='b'),'client_id','d0000000-0000-0000-0000-000000000002',
+  'tenant_id',(select v from kx where k='t'),'branch_id',(select v from kx where k='b'),'shift_id',public.open_shift((select v::uuid from kx where k='b'),0),'client_id','d0000000-0000-0000-0000-000000000002',
   'kitchen', jsonb_build_object('order_type','takeaway'),
   'lines', jsonb_build_array(jsonb_build_object('item_id',(select id from items where name='Latte' and tenant_id=(select v::uuid from kx where k='t')),'qty',1)),
   'payments', jsonb_build_array(jsonb_build_object('tender','card','amount',1500)))))->>'id';
@@ -78,7 +78,7 @@ do $$ declare t1 uuid; begin
   assert (select done from kitchen_ticket_items where ticket_id = t1 limit 1), 'item ticked';
   -- the kitchen role cannot sell
   begin perform public.complete_sale(jsonb_build_object('tenant_id',(select v from kx where k='t'),'branch_id',(select v from kx where k='b'),
-      'client_id','d0000000-0000-0000-0000-000000000009','lines','[{"name":"x","qty":1,"unit_price":1}]','payments','[{"tender":"cash","amount":1}]'));
+      'shift_id',public.open_shift((select v::uuid from kx where k='b'),0),'client_id','d0000000-0000-0000-0000-000000000009','lines','[{"name":"x","qty":1,"unit_price":1}]','payments','[{"tender":"cash","amount":1}]'));
     raise exception 'kitchen must not sell';
   exception when sqlstate 'ZT401' then null; end;
 end $$;

@@ -14,7 +14,7 @@ begin execute q; return ''; exception when others then return sqlstate || ':' ||
 grant execute on function pg_temp.fails(text) to authenticated, anon, service_role;
 -- a sale as the cashier: lines + cash for the given amount
 create or replace function pg_temp.sell(p_lines jsonb, p_pay jsonb, p_extra jsonb default '{}') returns jsonb language sql as $$
-  select public.complete_sale(jsonb_build_object('tenant_id', pg_temp.v('t'), 'branch_id', pg_temp.v('b'), 'client_id', gen_random_uuid(),
+  select public.complete_sale(jsonb_build_object('tenant_id', pg_temp.v('t'), 'branch_id', pg_temp.v('b'), 'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id', gen_random_uuid(),
     'lines', p_lines, 'payments', p_pay) || p_extra) $$;
 grant execute on function pg_temp.sell(jsonb, jsonb, jsonb) to authenticated;
 
@@ -260,7 +260,7 @@ set role authenticated;
 select pg_temp.as_user('C');
 insert into mx select 'job', (public.save_work_order(jsonb_build_object('branch_id', pg_temp.v('b'), 'kind', 'job', 'customer_id', pg_temp.v('cust'), 'tags', '101-106',
   'lines', jsonb_build_array(jsonb_build_object('item_id', pg_temp.v('shirt'), 'qty', 5), jsonb_build_object('item_id', pg_temp.v('suit'), 'qty', 1)))))->>'id';
-select public.take_deposit(pg_temp.v('job')::uuid, 'cash', 2000);
+select public.take_deposit(pg_temp.v('job')::uuid, 'cash', 2000, null, public.open_shift(pg_temp.v('b')::uuid, 0));
 select public.set_work_order_status(pg_temp.v('job')::uuid, 'ready');
 -- collected: 5.500 total, 2.000 deposit applied automatically, 3.500 card
 select pg_temp.sell(jsonb_build_array(jsonb_build_object('item_id', pg_temp.v('shirt'), 'qty', 5), jsonb_build_object('item_id', pg_temp.v('suit'), 'qty', 1)),

@@ -13,7 +13,7 @@ import { fmt, num, toMinor } from '../lib/money'
 import { PRIORITIES, PRIORITY_LABEL, type Priority } from '../lib/priority'
 import { useSession } from '../lib/session'
 import { getShift, norm } from '../lib/shift'
-import { friendly, parseError, rpc, supabase } from '../lib/supabase'
+import { allRows, friendly, parseError, rpc, supabase } from '../lib/supabase'
 import { partsIn, shopTz, zoned } from '../lib/tz'
 import type { CartLine, Customer, Item, Tender, WorkOrder as BaseOrder } from '../lib/types'
 import type { CheckoutContext } from './Pos'
@@ -52,8 +52,8 @@ export default function Orders() {
     if (!s.branch) return
     const [w, c, i] = await Promise.all([
       supabase.from('work_orders').select('*').eq('branch_id', s.branch.id).eq('kind', kind).in('status', ['received', 'in_progress', 'ready']).order('due_at', { nullsFirst: false }).order('created_at'),
-      supabase.from('customers').select('*').eq('tenant_id', tn.id).order('name').limit(2000),
-      supabase.from('items').select('*').eq('tenant_id', tn.id).eq('is_active', true).not('item_type', 'in', '(ingredient,package)').eq('is_template', false).order('name'),
+      allRows<Customer>((a, b) => supabase.from('customers').select('*').eq('tenant_id', tn.id).order('name').order('id').range(a, b)),
+      allRows<Item>((a, b) => supabase.from('items').select('*').eq('tenant_id', tn.id).eq('is_active', true).not('item_type', 'in', '(ingredient,package)').eq('is_template', false).order('name').order('id').range(a, b)),
     ])
     // a failed load keeps what is on screen and says so
     if (!w.error) setList((w.data ?? []) as WorkOrder[])

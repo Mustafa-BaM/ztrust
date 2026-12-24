@@ -3,28 +3,34 @@
 // Run on one always-on device in the branch. POS and kitchen screens connect over the shop Wi-Fi;
 // kitchen tickets flow and print even when the internet is down, and sync to the cloud when it returns.
 //
-// Config (env or hub.config.json next to the data folder):
+// Config (env, or data/hub.config.json as downloaded from Settings → Kitchen stations → Branch hub):
 //   SUPABASE_URL, SUPABASE_ANON_KEY  – the cloud project
-//   HUB_TOKEN                        – from Settings → Kitchen stations → Branch hub
-//   PORT (8787), APP_DIR (built web app to serve on the LAN), DATA_DIR (./data)
+//   HUB_TOKEN                        – this branch's token
+//   PORT (8787), DATA_DIR (./data), APP_DIR (built web app to serve on the LAN; defaults to app/dist in this repository)
+//   TLS_CERT, TLS_KEY                – optional certificate files (PEM): serve https/wss instead of http/ws
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
+import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { renderChit, sendRaw, toEscPos } from './escpos.mjs'
 
-const VERSION = '0.1.0'
+const VERSION = '0.2.0'
 const DATA = path.resolve(process.env.DATA_DIR || './data')
 fs.mkdirSync(DATA, { recursive: true })
 const fileCfg = (() => { try { return JSON.parse(fs.readFileSync(path.join(DATA, 'hub.config.json'), 'utf8')) } catch { return {} } })()
+const builtApp = fileURLToPath(new URL('../../app/dist', import.meta.url))
 const CFG = {
   url: process.env.SUPABASE_URL || fileCfg.SUPABASE_URL,
   key: process.env.SUPABASE_ANON_KEY || fileCfg.SUPABASE_ANON_KEY,
   token: process.env.HUB_TOKEN || fileCfg.HUB_TOKEN,
   port: Number(process.env.PORT || fileCfg.PORT || 8787),
-  appDir: process.env.APP_DIR || fileCfg.APP_DIR || '',
+  appDir: process.env.APP_DIR || fileCfg.APP_DIR || (fs.existsSync(path.join(builtApp, 'index.html')) ? builtApp : ''),
+  cert: process.env.TLS_CERT || fileCfg.TLS_CERT || '',
+  tlsKey: process.env.TLS_KEY || fileCfg.TLS_KEY || '',
 }
 if (!CFG.url || !CFG.key || !CFG.token) {
   console.error('Missing SUPABASE_URL, SUPABASE_ANON_KEY or HUB_TOKEN (env or data/hub.config.json).'); process.exit(1)
@@ -36,10 +42,11 @@ const state = (() => { try { return JSON.parse(fs.readFileSync(statePath, 'utf8'
 state.pairingCode ??= String(crypto.randomInt(100000, 999999))
 state.tickets ??= {}
 state.config ??= null
-let saveTimer = null
+// every change is on disk before anyone is told about it, so a power cut loses nothing
 function save() {
-  clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => { const tmp = statePath + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(state)); fs.renameSync(tmp, statePath) }, 150)
+  const tmp = statePath + '.tmp', fd = fs.openSync(tmp, 'w')
+  try { fs.writeSync(fd, JSON.stringify(state)); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+  fs.renameSync(tmp, statePath)
 }
 save()
 
@@ -53,21 +60,39 @@ async function rpc(fn, args) {
     method: 'POST', headers: { apikey: CFG.key, Authorization: `Bearer ${CFG.key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(args), signal: AbortSignal.timeout(8000),
   })
-  if (!r.ok) throw new Error(`${fn}: ${r.status} ${await r.text()}`)
+  if (!r.ok) throw Object.assign(new Error(`${fn}: ${r.status} ${await r.text()}`), { status: r.status })
   return r.json()
 }
 async function refreshConfig() {
   try { state.config = await rpc('hub_config', { p_token: CFG.token, p_version: VERSION }); cloudOnline = true; save() }
   catch (e) { cloudOnline = false; if (!state.config) log('cloud unreachable and no cached config yet:', e.message) }
 }
+// every change bumps rev, so a ticket changed while it was being sent stays dirty and is sent again
+function touch(t) { t.updated_at = new Date().toISOString(); t.rev = (t.rev ?? 0) + 1; t.dirty = true }
+const strip = ({ dirty: _d, rev: _r, sync_error: _e, ...t }) => t
+async function sendBatch(batch) {
+  const revs = batch.map((t) => t.rev)
+  try { await rpc('hub_sync', { p_token: CFG.token, p_tickets: batch.map(strip) }) }
+  catch (e) {
+    // the cloud refuses the data itself: find the bad ticket and set it aside instead of blocking all the others
+    if (e.status !== 400) throw e
+    if (batch.length > 1) { for (const t of batch) await sendBatch([t]); return }
+    batch[0].sync_error = e.message.slice(0, 300); log(`cloud refused ticket ${batch[0].order_ref}:`, batch[0].sync_error)
+  }
+  batch.forEach((t, i) => { if (t.rev === revs[i]) t.dirty = false })
+}
+let syncing = false
 async function syncTickets() {
-  const dirty = Object.values(state.tickets).filter((t) => t.dirty)
-  if (!dirty.length) return
+  if (syncing) return
+  syncing = true
   try {
-    await rpc('hub_sync', { p_token: CFG.token, p_tickets: dirty.map(({ dirty: _d, ...t }) => t) })
-    for (const t of dirty) if (state.tickets[t.id]?.updated_at === t.updated_at) state.tickets[t.id].dirty = false
-    cloudOnline = true; save(); log(`synced ${dirty.length} ticket(s) to the cloud`)
-  } catch (e) { cloudOnline = false; log('sync deferred:', e.message.slice(0, 120)) }
+    // small batches: a day without internet must not become one huge request that always times out
+    for (let batch; (batch = Object.values(state.tickets).filter((t) => t.dirty).slice(0, 50)).length;) {
+      await sendBatch(batch)
+      cloudOnline = true; save(); log(`synced ${batch.length} ticket(s) to the cloud`)
+    }
+  } catch (e) { cloudOnline = false; save(); log('sync deferred:', e.message.slice(0, 120)) }
+  finally { syncing = false }
 }
 function prune() {
   const cutoff = Date.now() - 24 * 3600_000
@@ -103,16 +128,22 @@ function setStatus(t, to) {
   if (to === 'served') t.served_at = now
   return true
 }
+const isUuid = (x) => typeof x === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x)
+const isDate = (x) => typeof x === 'string' && !Number.isNaN(Date.parse(x))
 function upsertTicket(t) {
-  if (!t?.id || !t.station_id || !Array.isArray(t.items)) return null
+  if (!isUuid(t?.id) || !isUuid(t.station_id) || !Array.isArray(t.items) || !t.items.every((i) => i && typeof i === 'object')) return null
   const now = new Date().toISOString()
   const existing = state.tickets[t.id]
-  if (existing) { if (t.order_ref && !String(t.order_ref).startsWith('OFF-')) existing.order_ref = t.order_ref; existing.updated_at = now; existing.dirty = true; return existing }
+  // a repeat is a till that did not hear our answer: answer again, change nothing but a better order number
+  if (existing) {
+    if (t.order_ref && !String(t.order_ref).startsWith('OFF-') && existing.order_ref !== String(t.order_ref)) { existing.order_ref = String(t.order_ref); touch(existing) }
+    return existing
+  }
   const clean = {
-    id: t.id, station_id: t.station_id, sale_client_id: t.sale_client_id ?? null, order_ref: String(t.order_ref ?? '—'), order_type: t.order_type ?? 'takeaway',
+    id: t.id, station_id: t.station_id, sale_client_id: isUuid(t.sale_client_id) ? t.sale_client_id : null, order_ref: String(t.order_ref ?? '—'), order_type: ['takeaway', 'dine_in', 'delivery', 'pickup'].includes(t.order_type) ? t.order_type : 'takeaway',
     table_no: t.table_no ?? null, customer_name: t.customer_name ?? null, note: t.note ?? null, status: 'new',
-    created_at: t.created_at ?? now, started_at: null, ready_at: null, served_at: null, updated_at: now, dirty: true,
-    items: t.items.map((i) => ({ id: i.id ?? crypto.randomUUID(), name: String(i.name ?? ''), name_ar: i.name_ar ?? null, qty: Number(i.qty) || 1, note: i.note ?? null, done: false })),
+    created_at: isDate(t.created_at) ? t.created_at : now, started_at: null, ready_at: null, served_at: null, updated_at: now, rev: 1, dirty: true,
+    items: t.items.map((i) => ({ id: isUuid(i.id) ? i.id : crypto.randomUUID(), name: String(i.name ?? ''), name_ar: i.name_ar ?? null, qty: Number(i.qty) || 1, note: i.note ?? null, done: false })),
   }
   state.tickets[clean.id] = clean
   return clean
@@ -120,7 +151,7 @@ function upsertTicket(t) {
 
 // ---------------------------------------------------------------- HTTP: API + the web app for LAN devices
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.ico': 'image/x-icon' }
-const server = http.createServer((req, res) => {
+function serve(req, res) {
   const url = new URL(req.url, 'http://hub')
   res.setHeader('Access-Control-Allow-Origin', '*')
   if (url.pathname === '/api/hub') {
@@ -137,28 +168,45 @@ const server = http.createServer((req, res) => {
     if (!fs.existsSync(f)) { res.writeHead(404); return res.end() }
     res.writeHead(200, { 'Content-Type': 'image/png' }); return fs.createReadStream(f).pipe(res)
   }
-  if (!CFG.appDir) { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('Z Trust hub is running.') }
+  if (!CFG.appDir) { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('Z Trust hub is running, but the web app is not built. Run: cd app && npm run build') }
   const root = path.resolve(CFG.appDir)
   let file = path.resolve(root, '.' + decodeURIComponent(url.pathname))
-  if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(root, 'index.html')
+  if (!(file === root || file.startsWith(root + path.sep)) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(root, 'index.html')
   res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream', 'Cache-Control': file.endsWith('index.html') || file.endsWith('sw.js') ? 'no-cache' : 'public, max-age=31536000' })
-  fs.createReadStream(file).pipe(res)
-})
+  fs.createReadStream(file).on('error', () => res.destroy()).pipe(res)
+}
+// one malformed request must never take the kitchen down
+const handler = (req, res) => { try { serve(req, res) } catch { if (!res.headersSent) res.writeHead(400); res.end() } }
+const tls = Boolean(CFG.cert && CFG.tlsKey)
+const server = tls ? https.createServer({ cert: fs.readFileSync(CFG.cert), key: fs.readFileSync(CFG.tlsKey) }, handler) : http.createServer(handler)
 
 // ---------------------------------------------------------------- WebSocket: POS → hub → kitchen screens
-const wss = new WebSocketServer({ server, path: '/ws' })
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 * 1024 })
 const broadcast = (msg) => { const s = JSON.stringify(msg); for (const c of wss.clients) if (c.paired && c.readyState === 1) c.send(s) }
+const publicTicket = (t) => ({ ...strip(t), synced: !t.dirty })
 const active = () => Object.values(state.tickets).filter((t) => !['served', 'cancelled'].includes(t.status) || Date.now() - Date.parse(t.updated_at) < 10 * 60_000)
-  .map(({ dirty, ...t }) => ({ ...t, synced: !dirty }))
+  .map(publicTicket)
+
+// 5 wrong pairing codes from one device: it waits 5 minutes, so the 6 digits cannot be guessed
+const guesses = new Map() // ip → { n, until }
+const blocked = (ip) => (guesses.get(ip)?.until ?? 0) > Date.now()
+function wrongCode(ip) {
+  const g = guesses.get(ip) ?? { n: 0, until: 0 }
+  if (++g.n >= 5) { g.n = 0; g.until = Date.now() + 5 * 60_000; log(`pairing blocked for 5 minutes: ${ip}`) }
+  guesses.set(ip, g)
+}
 
 wss.on('connection', (ws, req) => {
   ws.paired = false
   const ip = req.socket.remoteAddress
-  ws.on('message', (raw) => {
-    let m; try { m = JSON.parse(raw) } catch { return }
+  ws.on('error', () => ws.terminate())
+  ws.on('message', (raw) => { try { onMessage(raw) } catch (e) { log(`ignored a bad message from ${ip}: ${e.message}`) } })
+  function onMessage(raw) {
+    const m = JSON.parse(raw)
     if (m.type === 'hello') {
-      if (String(m.code) !== state.pairingCode) { ws.send(JSON.stringify({ type: 'error', error: 'pairing_code' })); return ws.close() }
-      ws.paired = true; ws.role = m.role
+      if (blocked(ip)) { ws.send(JSON.stringify({ type: 'error', error: 'pairing_blocked' })); return ws.close() }
+      if (String(m.code) !== state.pairingCode) { if (m.code) wrongCode(ip); ws.send(JSON.stringify({ type: 'error', error: 'pairing_code' })); return ws.close() }
+      guesses.delete(ip); ws.paired = true; ws.role = m.role
       ws.send(JSON.stringify({ type: 'welcome', hub: state.config?.hub ?? null, cloud_online: cloudOnline, stations: state.config?.stations ?? [] }))
       ws.send(JSON.stringify({ type: 'snapshot', tickets: active() }))
       log(`${m.role ?? 'device'} connected from ${ip}`); return
@@ -168,22 +216,23 @@ wss.on('connection', (ws, req) => {
       for (const t of m.tickets ?? [m.ticket]) {
         const isNew = !state.tickets[t?.id]
         const saved = upsertTicket(t)
-        if (!saved) continue
-        broadcast({ type: 'ticket', ticket: { ...saved, dirty: undefined } })
+        if (!saved) { ws.send(JSON.stringify({ type: 'error', error: 'bad_ticket', id: t?.id })); continue }
+        if (isNew) save()
+        broadcast({ type: 'ticket', ticket: publicTicket(saved) })
         if (isNew) void printTicket(saved)
       }
       save(); void syncTickets()
     } else if (m.type === 'ticket.status') {
       const t = state.tickets[m.id]
-      if (t && setStatus(t, m.status)) { t.updated_at = new Date().toISOString(); t.dirty = true; save(); broadcast({ type: 'ticket', ticket: { ...t, dirty: undefined } }); void syncTickets() }
+      if (t && setStatus(t, m.status)) { touch(t); save(); broadcast({ type: 'ticket', ticket: publicTicket(t) }); void syncTickets() }
       else ws.send(JSON.stringify({ type: 'error', error: 'bad_transition', id: m.id }))
     } else if (m.type === 'item.toggle') {
       const t = state.tickets[m.id]; const it = t?.items.find((i) => i.id === m.item)
-      if (it) { it.done = !it.done; t.updated_at = new Date().toISOString(); t.dirty = true; save(); broadcast({ type: 'ticket', ticket: { ...t, dirty: undefined } }) }
+      if (it) { it.done = !it.done; touch(t); save(); broadcast({ type: 'ticket', ticket: publicTicket(t) }) }
     } else if (m.type === 'ticket.print') {
       const t = state.tickets[m.id]; if (t) void printTicket(t)
     }
-  })
+  }
 })
 setInterval(() => broadcast({ type: 'status', cloud_online: cloudOnline, pending_sync: Object.values(state.tickets).filter((t) => t.dirty).length }), 5000)
 
@@ -194,6 +243,6 @@ setInterval(() => { void syncTickets(); prune() }, Number(process.env.SYNC_EVERY
 server.listen(CFG.port, '0.0.0.0', () => {
   const ips = Object.values(os.networkInterfaces()).flat().filter((n) => n && n.family === 'IPv4' && !n.internal).map((n) => n.address)
   log(`Z Trust hub ${VERSION} · ${state.config?.hub?.name ?? 'not yet configured'} · cloud ${cloudOnline ? 'online' : 'offline'}`)
-  log(`Open on tablets and POS: ${[...ips, 'localhost'].map((i) => `http://${i}:${CFG.port}`).join('  ')}`)
+  log(`Open on tablets and POS: ${[...ips, 'localhost'].map((i) => `${tls ? 'https' : 'http'}://${i}:${CFG.port}`).join('  ')}`)
   log(`PAIRING CODE: ${state.pairingCode}`)
 })
