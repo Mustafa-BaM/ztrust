@@ -85,6 +85,8 @@ export const ACTION_LABEL: Record<string, string> = {
   'sale.discount': 'Discount', 'sale.refund': 'Refund', 'sale.cancel': 'Invoice cancelled', 'shift.variance': 'Cash over/short',
   'drawer.no_sale': 'Drawer opened, no sale', 'inventory.adjust': 'Stock adjustment',
   'purchase.approve': 'Purchase approved', 'purchase.cancel': 'Purchase cancelled',
+  'approval.denied': 'Wrong PIN', 'sale.open_item': 'Item not in catalogue',
+  'staff.add': 'Staff added', 'staff.change': 'Staff changed', 'staff.remove': 'Staff removed',
 }
 
 /** Fills empty hours so the chart keeps a readable time axis (at least 8 hours wide). */

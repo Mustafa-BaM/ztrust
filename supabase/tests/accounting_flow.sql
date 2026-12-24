@@ -79,10 +79,8 @@ do $$ begin
   exception when sqlstate 'ZT422' then null; end;
   begin perform public.post_journal_draft(pg_temp.v('jd')::uuid, null); raise exception 'needs approver';
   exception when sqlstate 'ZT401' then null; end;
-  begin perform public.post_journal_draft(pg_temp.v('jd')::uuid, '6666'); raise exception 'preparer cannot post';
-  exception when sqlstate 'ZT403' then null; end;
-  begin perform public.post_journal_draft(pg_temp.v('jd')::uuid, '1111'); raise exception 'manager limit 1,000 SAR is below 5,000';
-  exception when sqlstate 'ZT403' then null; end;
+  assert public.post_journal_draft(pg_temp.v('jd')::uuid, '6666')->>'code' = 'ZT403', 'preparer cannot post';
+  assert public.post_journal_draft(pg_temp.v('jd')::uuid, '1111')->>'code' = 'ZT403', 'manager limit 1,000 SAR is below 5,000';
   perform public.post_journal_draft(pg_temp.v('jd')::uuid, '9999');
   assert (select status from journal_drafts where id = pg_temp.v('jd')::uuid) = 'posted', 'posted';
   begin perform public.reverse_entry((select posted_entry_id from journal_drafts where id = pg_temp.v('jd')::uuid), current_date, 'x');

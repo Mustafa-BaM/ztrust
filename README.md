@@ -9,7 +9,7 @@ POS + store back office on **React (Vite) + Supabase**. One catalog, one custome
 | Onboarding | Sign-up, 7-day trial clock, country pack (currency, decimals, VAT, inclusive/exclusive), business type, first branch, owner PIN |
 | POS | Touch mode and keyboard mode (F2 search · F3 customer · F4 qty · F6 discount · F8 pay · F9 hold), barcode / SKU scan, `3*` quantity prefix, Arabic-aware search, hold & recall |
 | Payments | Split across cash (with change and quick notes), card, on account (credit limit), payment link, bank transfer, store credit |
-| Controls | Permission matrix with limits (discount %, refund amount, cancel amount), manager PIN approval, every exception written to an append-only audit log |
+| Controls | Permission matrix with limits (discount %, refund amount, cancel amount), manager PIN approval, every exception written to an append-only audit log. PIN hashes are never readable by clients; 5 wrong PINs in 15 minutes (15 a day) lock approvals for that user and are audited. Items outside the catalogue need approval, refund limits count all refunds on the invoice, and only the owner hands out sensitive roles |
 | Refunds | Partial refund or full cancellation always issues a **credit note**; posted invoices can't be edited or deleted (enforced by triggers) |
 | Offline | PWA service worker + IndexedDB catalog and outbox; sales replay safely thanks to a per-sale `client_id` idempotency key |
 | Shift | Opening float, blind cash count, Z report, cash over/short posted to the ledger, "no sale" drawer log |
@@ -57,10 +57,12 @@ Deploy the database to a cloud project with `npx supabase db push` **after revie
 
 Edge functions: `supabase functions deploy invite-staff` and `supabase functions deploy payment-webhook --no-verify-jwt` (set `PAYMENT_WEBHOOK_SECRET`).
 
+Upgrading past `20261224000001_fraud_hardening.sql`: release the migration, the `invite-staff` function and the app together. The older app reads `memberships` in a way the database now refuses, and the older function still skips the new staff checks. Functions that take a PIN answer a wrong PIN with HTTP 403 and an error body instead of raising, so that the failed attempt is recorded; server-side SQL callers must check the returned `code`.
+
 ## Tests
 
 ```bash
-supabase/tests/run.sh   # throwaway Postgres 16 · pos_flow + kitchen_purchasing_flow + accounting_flow (incl. tamper detection): applies migrations, runs the money-flow test (split tender, approvals, refunds, AR, payment link, shift variance, ledger balance, hash chain, tenant isolation, VAT-inclusive maths)
+supabase/tests/run.sh   # throwaway Postgres 16 · pos_flow + kitchen_purchasing_flow + accounting_flow (incl. tamper detection) + hub_flow + fraud_flow (replays seven fraud attacks): applies migrations, runs the money-flow test (split tender, approvals, refunds, AR, payment link, shift variance, ledger balance, hash chain, tenant isolation, VAT-inclusive maths)
 ```
 
 Browser tests (need `supabase start` + `npm run dev`; the hub test also needs `npm run build`) — `app/e2e/hub_offline.mjs` cuts the internet for the whole shop including the hub: `node app/e2e/smoke.mjs` and `SERVICE_KEY=… node app/e2e/roles_kds.mjs` and `SERVICE_KEY=… node app/e2e/accounting.mjs`.
