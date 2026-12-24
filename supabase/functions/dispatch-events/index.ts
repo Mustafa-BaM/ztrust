@@ -14,7 +14,15 @@ Deno.serve(async (req) => {
   const total = { sent: 0, failed: 0 }
   while (Date.now() < until) {
     // look every name up and refuse the ones that point inside (private, loopback, link-local, metadata addresses)
-    const resolve = async (host: string) => (await Promise.all((['A', 'AAAA'] as const).map((t) => Deno.resolveDns(host, t).catch(() => [] as string[])))).flat()
+    // (a name with no record of a kind gives an empty list; if looking names up is not possible here at all, the address is
+    // still judged by its text and the delivery goes ahead, so a runtime limit never silently stops every webhook)
+    const lookup = async (host: string, kind: 'A' | 'AAAA') => {
+      try { return await Deno.resolveDns(host, kind) } catch (e) { if (e instanceof Deno.errors.NotFound) return [] as string[]; throw e }
+    }
+    const resolve = async (host: string) => {
+      try { return (await Promise.all([lookup(host, 'A'), lookup(host, 'AAAA')])).flat() }
+      catch (e) { console.warn('name lookup is not available, address judged by its text only:', (e as Error).message); return null }
+    }
     const r = await dispatchOnce(admin, { limit: 100, resolve })
     total.sent += r.sent; total.failed += r.failed
     if (r.sent + r.failed === 0) break

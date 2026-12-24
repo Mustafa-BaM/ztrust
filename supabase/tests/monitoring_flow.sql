@@ -53,15 +53,21 @@ do $$ begin
   assert (select tenant_id::text = pg_temp.v('t') and user_id = '91111111-1111-1111-1111-111111111111' and kind = 'render' from client_errors where message = 'member fault'), 'a member''s error carries the business';
 end $$;
 
--- a flood stops at 300 different errors a day; known ones are still counted; old rows go after 60 days
+-- a flood from signed-out callers stops at 100 different errors a day and leaves room for signed-in ones; known ones are still counted; old rows go after 60 days
 insert into client_errors(day, fingerprint, message) values (current_date - 90, 'old', 'very old');
 set role anon;
 select set_config('request.jwt.claim.sub', '', false);
 select public.log_client_error(jsonb_build_object('message', 'flood ' || g)) from generate_series(1, 400) g;
 select public.log_client_error(jsonb_build_object('kind', 'error', 'message', 'x is not a function', 'stack', E'TypeError: x is not a function\n    at Pos (index.js:10:5)', 'route', '/pos'));
+set role authenticated;
+select set_config('request.jwt.claim.sub', '91111111-1111-1111-1111-111111111111', false);
+select public.log_client_error(jsonb_build_object('message', 'member during the flood'));
 reset role;
 do $$ begin
-  assert (select count(*) from client_errors where day = current_date) = 300, 'no more than 300 different errors in a day';
+  assert exists (select 1 from client_errors where message = 'member during the flood'), 'a signed-in person''s error is still kept while signed-out callers flood';
+  delete from client_errors where message = 'member during the flood';
+  assert (select count(*) from client_errors where day = current_date and user_id is null) = 100, 'no more than 100 different errors a day from signed-out callers';
+  assert (select count(*) from client_errors where day = current_date and user_id is not null) = 1, 'the signed-in ones are counted apart';
   assert (select hits from client_errors where message = 'x is not a function') = 3, 'a known error is still counted during a flood';
   assert not exists (select 1 from client_errors where message = 'very old'), 'rows older than 60 days are removed';
   -- every function in the schema now has a fixed search path

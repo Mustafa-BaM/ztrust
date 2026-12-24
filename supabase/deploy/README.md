@@ -19,6 +19,11 @@ that goes with it; the app from before keeps working on it. To read the errors: 
 client_errors order by last_seen desc limit 50;` in the SQL editor. The Edge Functions `invite-staff` and `dispatch-events` changed with it
 (`supabase functions deploy invite-staff dispatch-events`).
 
+After part 50, and after every part applied later, this must return no rows. A row means a later change brought back a function
+that checks approval PINs against the staff table, where the hash no longer is, and approvals by PIN would be refused:
+`select proname from pg_proc where pronamespace = 'public'::regnamespace and prosrc ~ 'crypt\(p_pin, m\.pin_hash\)';`
+A new migration that recreates `_require`, `approve_po` or `post_journal_draft` must start from the version in migration 0050.
+
 `part5.sql` (migrations 0030–0032: sample data per business type, gym calendar default, subscriptions and plans) can be applied on its own to a database that already has parts 1–4.
 
 For e-mail to reach customers: Authentication → URL Configuration (Site URL and Redirect URLs = the app address) and Authentication → SMTP (the built-in sender only writes to members of the Supabase organization).
