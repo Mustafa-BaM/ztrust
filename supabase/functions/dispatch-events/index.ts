@@ -13,7 +13,9 @@ Deno.serve(async (req) => {
   const until = Date.now() + 50_000
   const total = { sent: 0, failed: 0 }
   while (Date.now() < until) {
-    const r = await dispatchOnce(admin, { limit: 100 })
+    // look every name up and refuse the ones that point inside (private, loopback, link-local, metadata addresses)
+    const resolve = async (host: string) => (await Promise.all((['A', 'AAAA'] as const).map((t) => Deno.resolveDns(host, t).catch(() => [] as string[])))).flat()
+    const r = await dispatchOnce(admin, { limit: 100, resolve })
     total.sent += r.sent; total.failed += r.failed
     if (r.sent + r.failed === 0) break
   }

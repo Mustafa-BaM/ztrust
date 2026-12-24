@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import legal from './legal.json'
 
 const rawUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
 // a relative address ("/sb") means "same server as the app" (used for previews through a proxy)
@@ -15,6 +16,10 @@ export const linkFailed = Boolean(linkHash.get('error_code') || linkHash.get('er
 export const supabase = createClient(url || 'http://localhost:54321', key || 'public-anon-key', {
   auth: { persistSession: true, autoRefreshToken: true },
 })
+/** The marketing site: the terms and the privacy policy live there. */
+export const siteUrl = ((import.meta.env.VITE_PUBLIC_SITE_URL as string | undefined) || 'https://ztrust-site.pages.dev').replace(/\/$/, '')
+/** The terms and the privacy policy are published only when the operator's details are filled in (lib/legal.json). */
+export const legalReady = Boolean(legal.operator && legal.email && legal.country.en && legal.country.ar)
 export const publicAppUrl = (import.meta.env.VITE_PUBLIC_APP_URL as string | undefined) || window.location.origin
 
 export type ZtError = { kind: 'approval' | 'denied'; perm: string } | { kind: 'message'; message: string }

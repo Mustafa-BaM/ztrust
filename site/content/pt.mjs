@@ -100,6 +100,7 @@ export default {
   ],
   endH: 'Abra o seu negócio no Z Trust hoje',
   foot: 'Cada venda. Cada turno. Com confiança.',
+  legal: ['Política de privacidade', 'Termos de serviço'],
   db: {
     'Sales, books and payroll together': 'Vendas, contabilidade e folha juntas',
     '1 branch, 3 users, up to 3,000 products': '1 filial, 3 usuários, até 3.000 produtos',

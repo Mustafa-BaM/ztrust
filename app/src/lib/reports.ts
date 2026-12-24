@@ -162,7 +162,7 @@ export const ACTION_LABEL: Record<string, string> = {
   'purchase.approve': 'Purchase approved', 'purchase.cancel': 'Purchase cancelled', 'purchase.return': 'Returned to supplier', 'supplier.pay': 'Supplier paid',
   'expense.record': 'Expense recorded', 'expense.void': 'Expense voided', 'inventory.count': 'Stock count', 'deposit.refund': 'Deposit refunded',
   'drawer.cash_in': 'Cash put in the drawer', 'drawer.cash_out': 'Cash taken from the drawer', 'customer.debit_note': 'Debit note', 'payroll.post': 'Payroll posted',
-  'journal.post': 'Journal entry posted', 'journal.reverse': 'Journal entry reversed', 'journal.reject': 'Journal entry rejected',
+  'staff.access': 'Staff role or access changed', 'journal.post': 'Journal entry posted', 'journal.reverse': 'Journal entry reversed', 'journal.reject': 'Journal entry rejected',
   'period.close': 'Period closed', 'period.reopen': 'Period reopened', 'open_order.void': 'Open order voided', 'purchase.bill_variance': 'Supplier bill differs from the order',
   'delivery.order': 'Delivery app order', 'delivery.settlement': 'Delivery app payout', 'hub.create': 'Branch added',
 }

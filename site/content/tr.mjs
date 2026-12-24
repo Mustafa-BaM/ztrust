@@ -100,6 +100,7 @@ export default {
   ],
   endH: 'İşletmenizi bugün Z Trust’ta açın',
   foot: 'Her satış. Her vardiya. Güvenle.',
+  legal: ['Gizlilik politikası', 'Hizmet şartları'],
   db: {
     'Sales, books and payroll together': 'Satış, muhasebe ve bordro bir arada',
     '1 branch, 3 users, up to 3,000 products': '1 şube, 3 kullanıcı, 3.000 ürüne kadar',
