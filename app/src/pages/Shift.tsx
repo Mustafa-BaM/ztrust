@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { useT } from '../lib/i18n'
 import { fmt, toMinor } from '../lib/money'
+import { isCloudUp, useOnline } from '../lib/net'
+import { flushOutbox, listOutbox } from '../lib/offline'
 import { useSession } from '../lib/session'
 import { getShift, setShift } from '../lib/shift'
 import { rpc, supabase } from '../lib/supabase'
@@ -31,12 +33,14 @@ export default function Shift() {
 
   const load = useCallback(async () => {
     // reconcile local memory with the server
-    const { data } = await supabase.from('shifts').select('id').eq('branch_id', branch.id).eq('opened_by', user).is('closed_at', null).maybeSingle()
+    const { data, error } = await supabase.from('shifts').select('id').eq('branch_id', branch.id).eq('opened_by', user).is('closed_at', null).maybeSingle()
+    if (error) return // no answer is not "no open shift": keep the shift this device knows
     const id = data?.id ?? null
     setShift(branch.id, user, id); setShiftId(id)
-    if (id) setSummary(await rpc<Summary>('shift_summary', { p_shift: id }))
+    if (id) await rpc<Summary>('shift_summary', { p_shift: id }).then(setSummary, () => undefined)
   }, [branch.id, user])
-  useEffect(() => { if (navigator.onLine) void load() }, [load])
+  const online = useOnline()
+  useEffect(() => { if (online) void load() }, [load, online])
 
   async function open() {
     setErr(null)
@@ -49,6 +53,12 @@ export default function Shift() {
     setErr(null)
     const v = toMinor(counted, tenant.currency_decimals)
     if (!Number.isFinite(v)) return setErr(t('Enter the counted cash'))
+    // the count is compared with what the server knows, so sales still on this device must arrive first
+    await flushOutbox()
+    const waiting = (await listOutbox()).filter((e) => e.payload.shift_id === shiftId)
+    if (!isCloudUp()) return setErr(t('Closing a shift needs internet. Keep the cash count and close when the connection is back.'))
+    if (waiting.some((e) => !e.error)) return setErr(t('{n} sales are still being sent. Try again in a moment.', { n: waiting.length }))
+    if (waiting.length && !window.confirm(t('{n} sales of this shift were refused and wait for a manager in Sales. If you close now, their cash will show as over. Close anyway?', { n: waiting.length }))) return
     try { const z = await rpc<Summary>('close_shift', { p_shift: shiftId, p_counted: v }); setShift(branch.id, user, null); setShiftId(null); setSummary(null); setZReport(z) }
     catch (e) { setErr((e as Error).message) }
   }
@@ -86,7 +96,8 @@ export default function Shift() {
           <h2>{t('Open shift')}</h2>
           <label className="field"><span>{t('Opening cash float')} ({tenant.currency})</span>
             <input id="shift-float" inputMode="decimal" value={float} onChange={(e) => setFloat(e.target.value)} placeholder="0" /></label>
-          <button className="primary big" onClick={open}>{t('Open shift')}</button>
+          {!online && <p className="amber-note">{t('Opening a shift needs internet.')}</p>}
+          <button className="primary big" onClick={open} disabled={!online}>{t('Open shift')}</button>
         </section>
       ) : (
         <>
@@ -107,7 +118,8 @@ export default function Shift() {
             <p className="muted">{t('Count the cash in the drawer and enter the total. The expected amount is shown after you close.')}</p>
             <label className="field"><span>{t('Counted cash')} ({tenant.currency})</span>
               <input id="shift-counted" inputMode="decimal" value={counted} onChange={(e) => setCounted(e.target.value)} /></label>
-            <button className="primary" onClick={close} disabled={!counted}>{t('Close shift and print Z report')}</button>
+            {!online && <p className="amber-note">{t('Closing a shift needs internet. Keep the cash count and close when the connection is back.')}</p>}
+            <button className="primary" onClick={close} disabled={!counted || !online}>{t('Close shift and print Z report')}</button>
           </section>
           <section className="card stack">
             <h2>{t('Open drawer without a sale')}</h2>

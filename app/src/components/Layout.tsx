@@ -3,7 +3,8 @@ import { useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { configureHub, hubSettings, useHub } from '../lib/hub'
 import { useT } from '../lib/i18n'
-import { flushOutbox, useOnline, useOutboxCount } from '../lib/offline'
+import { isCloudUp, probeCloud, useOnline } from '../lib/net'
+import { flushOutbox, pendingFor, useOutboxCount } from '../lib/offline'
 import { useSession } from '../lib/session'
 import { Logo } from './ui'
 
@@ -17,12 +18,15 @@ export default function Layout() {
   const { t, lang, setLang } = useT()
   const s = useSession()
   const loc = useLocation()
-  const browserOnline = useOnline()
-  const hubState = useHub()
-  // behind a hub, "online" means the cloud is reachable, not just the shop Wi-Fi
-  const online = hubState.status === 'connected' ? Boolean(hubState.cloudOnline) && browserOnline : browserOnline
+  const online = useOnline()
   const queued = useOutboxCount()
   const trialDays = s.tenant ? Math.ceil((new Date(s.tenant.trial_ends_at).getTime() - Date.now()) / 86_400_000) : 0
+  async function signOut() {
+    const n = s.session ? await pendingFor(s.session.user.id) : 0
+    if (n > 0 && !window.confirm(t('{n} sales on this device have not been sent yet. They stay here and are sent only when you sign in on this device again. Sign out?', { n }))) return
+    if (!isCloudUp() && !window.confirm(t('There is no internet. You cannot sign in again until it is back. Sign out?'))) return
+    await s.signOut()
+  }
   const any = (...p: string[]) => p.some((x) => s.can(x))
 
   const nav: { to: string; label: string; icon: LucideIcon; show: boolean }[] = [
@@ -56,7 +60,7 @@ export default function Layout() {
           <button className="rail-btn" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} title={lang === 'ar' ? 'English' : 'العربية'} aria-label={lang === 'ar' ? 'English' : 'العربية'}>
             <Languages size={19} strokeWidth={1.8} aria-hidden="true" /><span>{lang === 'ar' ? 'EN' : 'ع'}</span>
           </button>
-          <button className="rail-btn" onClick={() => void s.signOut()} title={t('Sign out')}><LogOut size={19} strokeWidth={1.8} aria-hidden="true" /><span>{t('Sign out')}</span></button>
+          <button className="rail-btn" onClick={() => void signOut()} title={t('Sign out')}><LogOut size={19} strokeWidth={1.8} aria-hidden="true" /><span>{t('Sign out')}</span></button>
           <div className="avatar" title={`${s.member?.display_name} · ${s.roleName(s.role, lang)}`}>{initials}</div>
         </div>
       </aside>
@@ -73,8 +77,8 @@ export default function Layout() {
                 {s.branches.map((b) => <option key={b.id} value={b.id}>{lang === 'ar' && b.name_ar ? b.name_ar : b.name}</option>)}
               </select>
             ) : <span className="tb-chip"><FileText size={14} aria-hidden="true" />{lang === 'ar' && s.branch?.name_ar ? s.branch.name_ar : s.branch?.name}</span>}
-            {s.tenant?.plan === 'trial' && trialDays >= 0 && <span className="tb-chip amber">{t('Trial: {n} days left', { n: trialDays })}</span>}
-            <button className={`status ${online ? 'ok' : 'off'}`} onClick={() => void flushOutbox()} title={t('Sync now')}>
+            {s.tenant?.plan === 'trial' && <span className="tb-chip amber">{trialDays > 0 ? t('Trial: {n} days left', { n: trialDays }) : t('Trial ended')}</span>}
+            <button className={`status ${online ? 'ok' : 'off'}`} onClick={() => void probeCloud().then(flushOutbox)} title={t('Sync now')}>
               <i />{online ? t('Online') : t('Offline')}{queued > 0 && <em>{t('{n} waiting to sync', { n: queued })}</em>}
             </button>
             <span className="tb-user">{s.member?.display_name} · {s.roleName(s.role, lang)}</span>
@@ -92,7 +96,15 @@ function HubPairPrompt() {
   const { t } = useT()
   const hub = useHub()
   const [code, setCode] = useState('')
-  if (!(hub.status === 'error' && hub.error === 'pairing_code')) return null
+  if (hub.status !== 'error') return null
+  if (hub.error === 'insecure') return (
+    <div className="pair-bar"><span>{t('This browser does not let the app reach the branch hub from here. Open the hub address on this device instead:')}</span>
+      <a href={hub.url ?? ''}>{hub.url}</a></div>
+  )
+  if (hub.error === 'pairing_blocked') return (
+    <div className="pair-bar"><span>{t('Too many wrong pairing codes. Wait 5 minutes.')}</span>
+      <button className="small" onClick={() => configureHub(hubSettings().url, null)}>{t('Try again')}</button></div>
+  )
   return (
     <form className="pair-bar" onSubmit={(e) => { e.preventDefault(); configureHub(hubSettings().url, code) }}>
       <span>{t('This device is on the branch hub network. Enter the pairing code shown by the hub:')}</span>

@@ -86,6 +86,8 @@ export const ACTION_LABEL: Record<string, string> = {
   'drawer.no_sale': 'Drawer opened, no sale', 'inventory.adjust': 'Stock adjustment',
   'purchase.approve': 'Purchase approved', 'purchase.cancel': 'Purchase cancelled',
   'approval.denied': 'Wrong PIN', 'sale.open_item': 'Item not in catalogue',
+  'sale.old_price': 'Sold offline at the old price', 'sale.offline_discard': 'Offline sale removed', 'sale.no_shift': 'Offline cash after the shift closed',
+  'payment_link.late': 'Paid after the link was withdrawn',
   'staff.add': 'Staff added', 'staff.change': 'Staff changed', 'staff.remove': 'Staff removed',
 }
 

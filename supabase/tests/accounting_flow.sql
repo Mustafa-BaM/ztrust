@@ -36,7 +36,7 @@ end $$;
 -- ---------- sales by the cashier
 set role authenticated;
 select pg_temp.as_user('C');
-select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'client_id','e0000000-0000-0000-0000-000000000001',
+select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'client_id','e0000000-0000-0000-0000-000000000001','shift_id',public.open_shift(pg_temp.v('b')::uuid,0),
   'lines',jsonb_build_array(jsonb_build_object('item_id',pg_temp.v('item'),'qty',2)),'payments','[{"tender":"cash","amount":23000}]'::jsonb)) is not null;
 select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'client_id','e0000000-0000-0000-0000-000000000002',
   'customer_id',pg_temp.v('cust'),'lines',jsonb_build_array(jsonb_build_object('item_id',pg_temp.v('item'),'qty',1)),'payments','[{"tender":"on_account","amount":11500}]'::jsonb)) is not null;

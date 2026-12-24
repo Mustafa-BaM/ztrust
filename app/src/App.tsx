@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
 import { useT } from './lib/i18n'
+import { probeCloud } from './lib/net'
 import { useSession } from './lib/session'
 import Accounting from './pages/Accounting'
 import Customers from './pages/Customers'
@@ -22,6 +23,9 @@ function Guarded() {
   const { t } = useT()
   if (s.loading) return <div className="splash">{t('Loading…')}</div>
   if (!s.session) return <Login />
+  if (!s.tenant && s.unavailable) return (
+    <div className="splash stack"><p>{t('No internet, and this device has not loaded your business yet. Connect once to start.')}</p>
+      <button className="primary" onClick={() => void probeCloud().then(() => s.reload())}>{t('Try again')}</button></div>)
   if (!s.tenant) return <Onboarding />
   return (
     <Routes>

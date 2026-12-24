@@ -15,7 +15,8 @@ create or replace function pg_temp.as_user(k text) returns void language sql as
 $$ select set_config('request.jwt.claim.sub', (select v from fx where fx.k = $1), false) $$;
 -- a sale by the current user; p adds or overrides fields
 create or replace function pg_temp.sell(p jsonb) returns jsonb language sql as
-$$ select public.complete_sale(jsonb_build_object('tenant_id', pg_temp.v('t'), 'branch_id', pg_temp.v('b'), 'client_id', gen_random_uuid()) || p) $$;
+$$ select public.complete_sale(jsonb_build_object('tenant_id', pg_temp.v('t'), 'branch_id', pg_temp.v('b'), 'client_id', gen_random_uuid(),
+     'shift_id', public.open_shift(pg_temp.v('b'), 0)) || p) $$;
 create or replace function pg_temp.lines(item text, qty numeric, extra jsonb default '{}') returns jsonb language sql as
 $$ select jsonb_build_array(jsonb_build_object('item_id', pg_temp.v(item), 'qty', qty) || extra) $$;
 create or replace function pg_temp.pay(tender text, amount bigint) returns jsonb language sql as
@@ -157,7 +158,7 @@ end $$;
 -- ================================================================ 5. split refunds (cashier limit 10.000)
 insert into fx select 'big', pg_temp.sell(jsonb_build_object('lines', pg_temp.lines('cake', 15), 'payments', pg_temp.pay('cash', 45000)))->>'id';
 create or replace function pg_temp.back(qty numeric, pin text default null) returns jsonb language sql as
-$$ select public.refund_sale(jsonb_build_object('sale_id', pg_temp.v('big'), 'client_id', gen_random_uuid(), 'tender', 'cash', 'reason', 'x', 'approver_pin', pin,
+$$ select public.refund_sale(jsonb_build_object('sale_id', pg_temp.v('big'), 'client_id', gen_random_uuid(), 'tender', 'cash', 'reason', 'x', 'approver_pin', pin, 'shift_id', public.open_shift(pg_temp.v('b'), 0),
      'lines', jsonb_build_array(jsonb_build_object('line_id', (select id from sale_lines where sale_id = pg_temp.v('big')), 'qty', qty)))) $$;
 do $$ begin
   assert pg_temp.back(3) ? 'number', '9.000 is within the limit';
@@ -212,6 +213,101 @@ end $$;
 reset role;
 do $$ begin
   assert (select status::text from purchase_orders where id = pg_temp.v('po')) = 'approved', 'approved';
+  assert (select coalesce(sum(debit) - sum(credit), 0) from journal_lines where tenant_id = pg_temp.v('t')) = 0, 'books balance';
+end $$;
+
+-- ================================================================ 8. plan and trial
+set role authenticated;
+select pg_temp.as_user('O');
+do $$ begin
+  begin update tenants set plan = 'enterprise';               raise exception 'the owner cannot change the plan';      exception when insufficient_privilege then null; end;
+  begin update tenants set trial_ends_at = '2099-01-01';      raise exception 'the owner cannot extend the trial';     exception when insufficient_privilege then null; end;
+  begin update tenants set currency_decimals = 2;             raise exception 'nobody re-scales existing amounts';     exception when insufficient_privilege then null; end;
+  update tenants set name = 'Trust Cafe 2' where id = pg_temp.v('t');
+  assert (select name from tenants where id = pg_temp.v('t')) = 'Trust Cafe 2', 'business details are still editable';
+end $$;
+reset role;
+update tenants set trial_ends_at = now() - interval '1 hour' where id = pg_temp.v('t');
+set role authenticated;
+select pg_temp.as_user('C');
+do $$ declare s jsonb := jsonb_build_object('lines', pg_temp.lines('latte', 1), 'payments', pg_temp.pay('cash', 1500)); begin
+  begin perform pg_temp.sell(s); raise exception 'selling must stop'; exception when sqlstate 'ZT402' then assert sqlerrm = 'TRIAL_ENDED', sqlerrm; end;
+  assert pg_temp.sell(s || jsonb_build_object('offline', true, 'device_created_at', now() - interval '2 hours')) ? 'number', 'a sale made offline before the end still syncs';
+end $$;
+reset role;
+update tenants set plan = 'pro' where id = pg_temp.v('t');
+set role authenticated;
+do $$ begin
+  assert pg_temp.sell(jsonb_build_object('lines', pg_temp.lines('latte', 1), 'payments', pg_temp.pay('cash', 1500))) ? 'number', 'a paid plan has no end date';
+end $$;
+
+-- ================================================================ 9. unpaid payment links use the credit limit
+select pg_temp.as_user('M');
+insert into customers(tenant_id, name, credit_limit) values (pg_temp.v('t'), 'Link Co', 10000);
+insert into fx select 'lc', id::text from customers where tenant_id = pg_temp.v('t') and name = 'Link Co';
+select pg_temp.as_user('C');
+do $$ begin
+  begin perform pg_temp.sell(jsonb_build_object('customer_id', pg_temp.v('lc'), 'lines', pg_temp.lines('cake', 4), 'payments', pg_temp.pay('payment_link', 12000)));
+    raise exception '12.000 on a link is above the limit'; exception when sqlstate 'ZT401' then assert sqlerrm = 'APPROVAL_REQUIRED:sale.over_credit', sqlerrm; end;
+  insert into fx values ('l1', pg_temp.sell(jsonb_build_object('customer_id', pg_temp.v('lc'), 'lines', pg_temp.lines('cake', 3), 'payments', pg_temp.pay('payment_link', 9000)))->>'id');
+  begin perform pg_temp.sell(jsonb_build_object('customer_id', pg_temp.v('lc'), 'lines', pg_temp.lines('cake', 1), 'payments', pg_temp.pay('payment_link', 3000)));
+    raise exception 'the first unpaid link counts too'; exception when sqlstate 'ZT401' then null; end;
+end $$;
+
+-- ================================================================ 10. links never outlive the debt
+do $$ declare r jsonb; begin
+  r := public.receive_payment(pg_temp.v('l1'), 'card', 1000);
+  assert r->'links'->0->>'status' = 'cancelled', 'part paid another way: the full-amount link is withdrawn';
+  insert into fx values ('tok', public.create_payment_link(pg_temp.v('l1'), 8000)->>'token');
+end $$;
+select pg_temp.as_user('M');
+do $$ begin
+  assert public.refund_sale(jsonb_build_object('sale_id', pg_temp.v('l1'), 'client_id', gen_random_uuid(), 'tender', 'on_account', 'reason', 'changed mind', 'cancel', true)) ? 'number', 'cancelled';
+  assert not exists (select 1 from payment_links where sale_id = pg_temp.v('l1') and status = 'pending'), 'no payable link is left';
+  assert not exists (select 1 from payments where sale_id = pg_temp.v('l1') and status = 'pending'), 'no pending payment is left';
+end $$;
+reset role;
+set role service_role;
+do $$ declare r jsonb; begin
+  r := public.mark_payment_link_paid((select v from fx where k = 'tok'), 'GW-9');
+  assert (r->>'late')::boolean and r->>'status' = 'cancelled', 'late money is reported, not booked: ' || r::text;
+  perform public.mark_payment_link_paid((select v from fx where k = 'tok'), 'GW-9');
+end $$;
+reset role;
+do $$ begin
+  assert (select paid_total from sales where id = pg_temp.v('l1')) = 1000, 'the invoice is untouched';
+  assert (select count(*) from audit_log where action = 'payment_link.late' and amount = 8000 and reason = 'GW-9') = 1, 'one line on the exceptions report';
+end $$;
+
+-- ================================================================ 11. cash needs the cashier's own open shift
+set role authenticated;
+select pg_temp.as_user('C2');
+insert into fx select 'sh2', public.open_shift(pg_temp.v('b'), 0)::text;
+select pg_temp.as_user('C');
+insert into fx select 'sh1', public.open_shift(pg_temp.v('b'), 0)::text;
+do $$ declare cash jsonb := jsonb_build_object('lines', pg_temp.lines('latte', 1), 'payments', pg_temp.pay('cash', 1500)); r jsonb; begin
+  begin perform pg_temp.sell(cash || '{"shift_id":null}'); raise exception 'no shift'; exception when sqlstate 'ZT428' then assert sqlerrm = 'SHIFT_REQUIRED', sqlerrm; end;
+  begin perform pg_temp.sell(cash || jsonb_build_object('shift_id', pg_temp.v('sh2'))); raise exception 'a colleague''s shift'; exception when sqlstate 'ZT428' then null; end;
+  begin perform pg_temp.sell(cash || jsonb_build_object('shift_id', pg_temp.v('sh2'), 'offline', true)); raise exception 'nor by claiming to be offline'; exception when sqlstate 'ZT428' then null; end;
+  begin perform pg_temp.sell(cash || '{"shift_id":null,"offline":true}'); raise exception 'offline still needs a shift'; exception when sqlstate 'ZT428' then null; end;
+  r := pg_temp.sell(jsonb_build_object('shift_id', null, 'lines', pg_temp.lines('latte', 2), 'payments', pg_temp.pay('card', 3000)));
+  assert r ? 'number', 'card sales do not touch the drawer';
+  insert into fx values ('card', r->>'id');
+  begin perform public.refund_sale(jsonb_build_object('sale_id', pg_temp.v('card'), 'client_id', gen_random_uuid(), 'tender', 'cash', 'reason', 'x'));
+    raise exception 'cash refund without a shift'; exception when sqlstate 'ZT428' then null; end;
+  begin perform public.receive_payment(pg_temp.v('debt'), 'cash', 1000, null, pg_temp.v('sh2'));
+    raise exception 'cash collected into a colleague''s shift'; exception when sqlstate 'ZT428' then null; end;
+  perform public.receive_payment(pg_temp.v('debt'), 'cash', 1000, null, pg_temp.v('sh1'));
+  -- shift closed before the device could sync: the sale is kept and reported
+  perform public.close_shift(pg_temp.v('sh1'), 0);
+  begin perform pg_temp.sell(cash || jsonb_build_object('shift_id', pg_temp.v('sh1'))); raise exception 'closed shift'; exception when sqlstate 'ZT428' then null; end;
+  r := pg_temp.sell(cash || jsonb_build_object('shift_id', pg_temp.v('sh1'), 'offline', true));
+  assert r ? 'number' and r->>'shift_id' is null, 'late sale is kept';
+  insert into fx values ('late', r->>'id');
+end $$;
+reset role;
+do $$ begin
+  assert exists (select 1 from audit_log where entity_id = pg_temp.v('late') and action = 'sale.no_shift' and amount = 1500), 'late cash is reported';
   assert (select coalesce(sum(debit) - sum(credit), 0) from journal_lines where tenant_id = pg_temp.v('t')) = 0, 'books balance';
 end $$;
 

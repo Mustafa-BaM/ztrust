@@ -3,10 +3,11 @@ import { PrintReceipt, tenderLabel, type ReceiptData } from '../components/Recei
 import { Empty, Modal, useApproval } from '../components/ui'
 import { useT } from '../lib/i18n'
 import { fmt, num, toMinor } from '../lib/money'
-import { dropOutboxEntry, flushOutbox, listOutbox, useOutboxCount, type OutboxEntry } from '../lib/offline'
+import { useOnline } from '../lib/net'
+import { dropOutboxEntry, flushOutbox, listOutbox, sendEntry, useOutboxCount, type OutboxEntry } from '../lib/offline'
 import { useSession } from '../lib/session'
 import { getShift } from '../lib/shift'
-import { publicAppUrl, rpc, supabase, uuid } from '../lib/supabase'
+import { copyText, publicAppUrl, rpc, supabase, uuid } from '../lib/supabase'
 import type { Sale, Tender } from '../lib/types'
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -43,18 +44,7 @@ export default function Sales() {
   return (
     <div className="page">
       <h1>{t('Sales')}</h1>
-      {outbox.length > 0 && (
-        <section className="card warn">
-          <h2>{t('Waiting to sync')} ({outbox.length})</h2>
-          <ul className="plain">{outbox.map((e) => (
-            <li key={e.client_id} className="row between">
-              <span>{new Date(e.created_at).toLocaleString()} · OFF-{e.client_id.slice(0, 8).toUpperCase()}{e.error && <em className="error"> · {e.error}</em>}</span>
-              {e.error && s.can('sale.cancel') && <button className="ghost small" onClick={() => void dropOutboxEntry(e.client_id)}>{t('Discard')}</button>}
-            </li>))}
-          </ul>
-          <button onClick={() => void flushOutbox().then(load)}>{t('Sync now')}</button>
-        </section>
-      )}
+      {outbox.length > 0 && <Waiting entries={outbox} onChanged={load} />}
       <div className="filters">
         <label className="field"><span>{t('From')}</span><input id="sales-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="field"><span>{t('To')}</span><input id="sales-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
@@ -78,6 +68,59 @@ export default function Sales() {
       )}
       {open && <SaleDetail sale={open} onClose={() => setOpen(null)} onChanged={async (id) => { await load(); await openSale(id) }} />}
     </div>
+  )
+}
+
+/** Sales made on this device without internet that have not reached the cloud. */
+function Waiting({ entries, onChanged }: { entries: OutboxEntry[]; onChanged: () => Promise<void> }) {
+  const { t, lang } = useT()
+  const s = useSession()
+  const online = useOnline()
+  const me = s.session!.user.id
+  const approval = useApproval()
+  const [removing, setRemoving] = useState<OutboxEntry | null>(null)
+  const [reason, setReason] = useState('')
+  const isMine = (e: OutboxEntry) => !e.user_id || e.user_id === me
+  const why = (e: OutboxEntry) => (e.error?.startsWith('approval') || e.error?.startsWith('denied') ? t('Needs a manager PIN') : e.error && t(e.error))
+
+  async function send(e: OutboxEntry) {
+    const note = isMine(e) ? undefined : t('Sold offline by {name}', { name: e.user_name ?? '?' })
+    if (await approval.run((pin) => sendEntry(e, pin, note))) await onChanged()
+  }
+  async function remove(e: OutboxEntry) {
+    const ok = await approval.run(async () => {
+      await rpc('discard_offline_sale', { p_branch: e.payload.branch_id, p_client_id: e.client_id, p_amount: e.total ?? null, p_reason: reason.trim(), p_meta: { payload: e.payload, sold_by: e.user_name, error: e.error } })
+      await dropOutboxEntry(e.client_id); return true
+    })
+    if (ok) { setRemoving(null); setReason('') }
+  }
+  return (
+    <section className="card warn">
+      <h2>{t('Waiting to sync')} ({entries.length})</h2>
+      <ul className="plain">{entries.map((e) => (
+        <li key={e.client_id} className="row between wrap" data-waiting>
+          <span>{new Date(e.created_at).toLocaleString()} · OFF-{e.client_id.slice(0, 8).toUpperCase()}{e.total != null && ` · ${fmt(e.total, s.tenant!, lang)}`}
+            {!isMine(e) && <> · {t('Sold by {name}. It is sent when they sign in on this device.', { name: e.user_name ?? '?' })}</>}
+            {e.error && <em className="error"> · {why(e)}</em>}</span>
+          {online && <span className="row">
+            {(isMine(e) ? e.needs_approval : s.can('sale.cancel')) && <button className="small" onClick={() => void send(e)}>{isMine(e) ? t('Approve and send') : t('Send under my name')}</button>}
+            {(e.error || !isMine(e)) && s.can('sale.cancel') && <button className="ghost small" onClick={() => { setRemoving(e); setReason('') }}>{t('Discard')}</button>}
+          </span>}
+        </li>))}
+      </ul>
+      {approval.error && <p className="error">{approval.error}</p>}
+      <button disabled={!online} onClick={() => void flushOutbox().then(onChanged)}>{t('Sync now')}</button>
+      {approval.dialog}
+      {removing && (
+        <Modal title={t('Remove this sale?')} onClose={() => setRemoving(null)}>
+          <div className="stack">
+            <p>{t('It will never reach your books. The removal, its amount and your reason are kept in the audit log.')}</p>
+            <label className="field"><span>{t('Reason')}</span><input id="discard-reason" autoFocus value={reason} onChange={(x) => setReason(x.target.value)} /></label>
+            <button className="danger" disabled={!reason.trim()} onClick={() => void remove(removing)}>{t('Remove sale')}</button>
+          </div>
+        </Modal>
+      )}
+    </section>
   )
 }
 
@@ -149,7 +192,7 @@ function SaleDetail({ sale, onClose, onChanged }: { sale: Sale; onClose: () => v
           <li key={p.id}>{tenderLabel(p.tender, lang)} · {fmt(p.amount, tenant, lang)} · {t(p.status)}{p.reference ? ` · ${p.reference}` : ''}</li>))}</ul>
         {(sale.links ?? []).filter((k) => k.status === 'pending').map((k) => (
           <div key={k.token} className="linkbox"><code>{publicAppUrl}/pay/{k.token}</code>
-            <button onClick={() => navigator.clipboard?.writeText(`${publicAppUrl}/pay/${k.token}`).catch(() => undefined)}>{t('Copy link')}</button></div>))}
+            <button onClick={() => void copyText(`${publicAppUrl}/pay/${k.token}`)}>{t('Copy link')}</button></div>))}
 
         {mode && mode !== 'link' && mode !== 'collect' && (
           <div className="card stack">
