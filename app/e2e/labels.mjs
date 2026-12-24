@@ -134,6 +134,17 @@ await p.emulateMedia({ media: 'screen' })
 await p.evaluate(() => window.dispatchEvent(new Event('afterprint')))
 log('A4 sheet of 24: 30 labels on 2 sheets, grid ' + JSON.stringify(geo))
 
+// what the labels carry is what the till looks up: the in-store number just given, and the SKU as a scanner sends it
+await p.goto(APP + '/shift'); await p.fill('#shift-float', '0'); await p.getByRole('button', { name: 'Open shift' }).click(); await p.getByText('Current shift').waitFor()
+await p.goto(APP + '/pos'); await p.locator('#pos-search').waitFor()
+for (const [code, name] of [[given, null], ['cbl-usb-c1', 'CBL-USB-C1']]) {
+  await p.fill('#pos-search', code); await p.press('#pos-search', 'Enter')
+  await p.waitForFunction(() => document.querySelector('#pos-search')?.value === '')
+  const want = name ? sql(`select name from items where tenant_id='${T}' and sku='${name}'`) : sql(`select name from items where tenant_id='${T}' and barcode='${given}'`)
+  await p.locator('.cart-lines').getByText(want, { exact: false }).first().waitFor({ timeout: 8000 }).catch(async (e) => { await p.screenshot({ path: `${SHOTS}/labels-pos-debug.png` }); throw e })
+}
+log('the till finds a product by the in-store number and by the SKU printed on its label')
+
 assert(pageErrors.length === 0, 'no page errors: ' + pageErrors.join(' | '))
 await browser.close()
 console.log('LABELS E2E PASSED')
