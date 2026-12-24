@@ -912,8 +912,10 @@ a.tb-chip { text-decoration: none }
 .plan h3 { font-size: 1.15rem } .plan p { margin: 0 }
 .plan.popular { border-color: var(--accent); box-shadow: 0 18px 40px -26px var(--accent) } .plan.current { background: var(--accent-soft) }
 .plan-flag { position: absolute; top: -11px; inset-inline-start: 16px; background: var(--accent); color: var(--accent-ink); font-size: .72rem; font-weight: 700; padding: 2px 10px; border-radius: 99px }
-.plan-price { display: flex; align-items: baseline; gap: 6px } .plan-price b { font-family: var(--display); font-size: 2.3rem; font-weight: 800; font-stretch: 112%; line-height: 1 } .plan-price span { color: var(--muted) }
-.plan-note { font-size: .8rem; color: var(--muted) } .plan-note span { display: block } .plan.too-small > :not(button):not(h3) { opacity: .5 }
+.plan-price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 6px } .plan-price span { white-space: nowrap } .plan-price b { font-family: var(--display); font-size: 1.9rem; font-weight: 800; font-stretch: 112%; line-height: 1 } .plan-price span { color: var(--muted) }
+.plan-note { font-size: .8rem; color: var(--muted) } .plan-note span { display: block } .plan-price s { font-size: 1rem } .plan-note .plan-save { color: var(--good); font-weight: 600 }
+.sub-tip { display: flex; align-items: center; gap: 6px; margin: -4px 0 0; color: var(--good); font-weight: 600; font-size: .92rem } .sub-tip svg { flex: none }
+ .plan.too-small > :not(button):not(h3) { opacity: .5 }
 .plan ul { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 6px; align-content: start } .plan li { display: flex; gap: 8px; align-items: flex-start; font-size: .9rem } .plan li svg { color: var(--good); flex: none; margin-top: 4px }
 .plan button { width: 100% }
 

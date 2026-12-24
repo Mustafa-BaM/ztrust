@@ -1,4 +1,4 @@
-import { Check, Clock, CreditCard, Lock, MessageSquareText, Minus, ShieldCheck, Sparkles } from 'lucide-react'
+import { BadgePercent, Check, Clock, CreditCard, Lock, MessageSquareText, Minus, ShieldCheck, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useConfirm } from '../components/Confirm'
@@ -20,6 +20,8 @@ const EXTRA: Record<string, { label: string; perm: string }> = {
   dashboard: { label: 'Dashboard', perm: 'reports.all' }, reports: { label: 'Reports', perm: 'reports.all' }, inventory: { label: 'Inventory', perm: 'inventory.view' },
   expenses: { label: 'Expenses', perm: 'expenses.create' }, tasks: { label: 'Tasks', perm: 'reports.all' },
   accounting: { label: 'Accounting', perm: 'finance.view' }, payroll: { label: 'HR & payroll', perm: 'hr.manage' }, costs: { label: 'Cost and margin reports', perm: 'reports.costs' },
+  branch_compare: { label: 'Branches side by side: sales, profit and targets', perm: 'reports.branches' }, price_lists: { label: 'Price lists for wholesale customers', perm: 'pricing.lists' },
+  custom_roles: { label: 'Custom roles with their own permissions', perm: 'roles.custom' },
 }
 const LIMIT_LABEL: Record<string, string> = { items: 'More products', users: 'More users', branches: 'More branches' }
 interface Ev { id: string; created_at: string; kind: string; status: string; from_plan: string | null; to_plan: string; cycle: string | null; amount_cents: number; branches?: number | null }
@@ -36,7 +38,7 @@ export default function Subscription() {
   const [plans, setPlans] = useState<Plan[]>([])
   const [st, setSt] = useState<Status | null>(null)
   const [events, setEvents] = useState<Ev[]>([])
-  const [cycle, setCycle] = useState<Cycle>('monthly')
+  const [cycle, setCycle] = useState<Cycle>('annual')
   const [busy, setBusy] = useState<string | null>(null)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const owner = s.role === 'owner'
@@ -56,7 +58,8 @@ export default function Subscription() {
       supabase.from('subscription_events').select('*').eq('tenant_id', tn.id).order('created_at', { ascending: false }).limit(10),
     ])
     setPlans((p.data ?? []) as Plan[]); setSt(status); setEvents((ev.data ?? []) as Ev[])
-    if (status.cycle === 'annual') setCycle('annual')
+    // yearly costs less, so it is what a business sees first; one that pays monthly finds its own renewal
+    if (status.state !== 'trial' && status.plan !== 'free' && status.cycle === 'monthly') setCycle('monthly')
     // what each package opens, and where this business stands against its limits (absent on an older database: the page still works)
     const [m, pc, pp] = await Promise.all([
       supabase.from('feature_modules').select('*').eq('built', true).order('sort'),
@@ -184,14 +187,16 @@ export default function Subscription() {
       <div className="row between sub-head">
         <h2>{t('Plans')}</h2>
         <div className="seg" role="group" aria-label={t('Billing cycle')}>
-          <button className={cycle === 'monthly' ? 'on' : ''} onClick={() => setCycle('monthly')}>{t('Monthly')}</button>
-          <button className={cycle === 'annual' ? 'on' : ''} onClick={() => setCycle('annual')}>{t('Annual')} <span className="save">{t('2 months free')}</span></button>
+          <button className={cycle === 'annual' ? 'on' : ''} aria-pressed={cycle === 'annual'} onClick={() => setCycle('annual')}>{t('Annual')} <span className="save">{t('2 months free')}</span></button>
+          <button className={cycle === 'monthly' ? 'on' : ''} aria-pressed={cycle === 'monthly'} onClick={() => setCycle('monthly')}>{t('Monthly')}</button>
         </div>
       </div>
+      <p className="sub-tip" id="sub-tip"><BadgePercent size={16} aria-hidden="true" /> {t('We recommend paying yearly: 12 months for the price of 10.')}</p>
       <div className="plan-grid">
         {plans.map((p) => {
           const ok = fits(p, n)
           const price = total(p, cycle)
+          const saved = p.monthly_cents * 12 - p.annual_cents
           const same = st.plan === p.code && (price === 0 || (st.cycle ?? 'monthly') === cycle)
           const renew = same && price > 0 && renewable
           const isCur = same && !renew
@@ -202,8 +207,9 @@ export default function Subscription() {
               {wanted ? <span className="plan-flag">{t('Opens {feature}', { feature: wantName ?? '' })}</span> : advise?.code === p.code ? <span className="plan-flag">{t('Fits what you use')}</span> : p.is_popular && ok && <span className="plan-flag">{t('Recommended')}</span>}
               <h3>{nm(p)}</h3>
               <p className="muted">{rn(p.tagline_en, p.tagline_ar)}</p>
-              <p className="plan-price"><b>{usd(cycle === 'annual' ? Math.round(price / 12) : price)}</b><span>/ {t('month')}</span></p>
-              <p className="plan-note"><span>{price === 0 ? t('Free forever') : cycle === 'annual' ? t('{amount} billed yearly', { amount: usd(price) }) : t('Billed monthly, cancel any time')}</span></p>
+              <p className="plan-price">{cycle === 'annual' && saved > 0 && <s aria-label={t('Monthly')}>{usd(p.monthly_cents)}</s>}<b>{usd(cycle === 'annual' ? Math.round(price / 12) : price)}</b><span>/ {t('month')}</span></p>
+              <p className="plan-note"><span>{price === 0 ? t('Free forever') : cycle === 'annual' ? t('{amount} billed yearly', { amount: usd(price) }) : t('Billed monthly, cancel any time')}</span>
+                {saved > 0 && <span className="plan-save">{cycle === 'annual' ? t('You save {amount} a year', { amount: usd(saved) }) : t('{amount} less a year when paid yearly', { amount: usd(saved) })}</span>}</p>
               <ul>{p.highlights.map((h) => <li key={h.en}><Check size={14} aria-hidden="true" /> {rn(h.en, h.ar)}</li>)}</ul>
               {isCur ? <button className="ghost" disabled>{t('Current plan')}</button>
                 : !ok ? <button className="ghost" disabled>{p.max_branches === 1 ? t('For one branch') : t('Up to {n} branches', { n: p.max_branches ?? 1 })}</button>

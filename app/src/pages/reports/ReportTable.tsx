@@ -32,7 +32,7 @@ export function ReportTable({ columns, rows, totals, sort, onSort, fx }: { colum
 export function totalText(c: Col, index: number, totals: Row, fx: Fx, label: string, plain = false): string {
   if (index === 0) return label
   const v = totals[c.key]
-  return v == null ? '' : cellText({ ...c, fmt: undefined }, v, fx, plain)
+  return v == null ? '' : cellText(typeof c.total === 'function' ? c : { ...c, fmt: undefined }, v, fx, plain)
 }
 
 /** The same table on A4 paper, under the business name, with the period and filters it was made for. */

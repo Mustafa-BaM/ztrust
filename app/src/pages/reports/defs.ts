@@ -41,6 +41,8 @@ export interface Ctx {
 export interface ReportDef {
   id: string; label: string; group: GroupId
   show: (s: Gate) => boolean
+  /** part of a higher package: the owner sees it with a lock that leads to Subscription */
+  locked?: { perm: string; want: string }
   filters?: FilterId[]
   /** false: the report shows the position now (or all time), the dates do not apply */
   period?: false
@@ -152,6 +154,34 @@ function expenses(by: 'account' | 'supplier' | 'cost_center') {
 // ---------------------------------------------------------------- the reports
 export const REPORTS: ReportDef[] = [
   // ------------------------------------------------ sales
+  { id: 'branches', label: 'Branch comparison', group: 'sales', show: (s) => s.can('reports.branches'), locked: { perm: 'reports.branches', want: 'branch_compare' }, allBranches: true,
+    load: async (c) => {
+      const prev = R.previousRange(c.range.from, c.range.to)
+      const [now, before] = await Promise.all([R.branchDays(c.range, c.opts), R.branchDays({ ...c.range, from: prev.from, to: prev.to }, c.opts)])
+      const keys: (keyof R.BranchDay)[] = ['invoices', 'gross_sales', 'refunds', 'discounts', 'net_sales', 'net_ex_tax', 'cost']
+      const cur = new Map(R.rollup(now, (x) => x.branch_id, keys).map((x) => [x.branch_id, x])), old = new Map(R.rollup(before, (x) => x.branch_id, keys).map((x) => [x.branch_id, x]))
+      const all = [...cur.values()].reduce((a, x) => a + n(x.net_sales), 0)
+      const signed = (v: Cell) => (v == null ? '—' : `${Number(v) > 0 ? '+' : ''}${v}%`)
+      // every open branch, and one closed since if it sold something in either period
+      const listed = [...c.branches, ...[...old.values(), ...cur.values()].filter((x, i, l) => !c.branches.some((b) => b.id === x.branch_id) && l.findIndex((y) => y.branch_id === x.branch_id) === i)
+        .map((x) => ({ id: x.branch_id, name: x.branch, name_ar: x.branch_ar, monthly_target: null }))]
+      const rows: Row[] = listed.map((b) => {
+        const x = cur.get(b.id), net = n(x?.net_sales), was = n(old.get(b.id)?.net_sales), target = b.monthly_target ? R.targetFor(b.monthly_target, c.range.from, c.range.to) : null
+        return { branch: local(c.lang, b.name, b.name_ar), net, share: pct(net, all), was, change: was > 0 ? pct(net - was, was) : null, invoices: n(x?.invoices), avg: n(x?.invoices) ? Math.round(net / n(x?.invoices)) : null,
+          discounts: n(x?.discounts), refunds: n(x?.refunds), ...(c.costs ? { exTax: n(x?.net_ex_tax), profit: n(x?.net_ex_tax) - n(x?.cost), margin: pct(n(x?.net_ex_tax) - n(x?.cost), n(x?.net_ex_tax)) } : {}),
+          target, toward: target ? net : 0, reached: target ? pct(net, target) : null }
+      })
+      return {
+        columns: [text('branch', c.t('Branch')), money('net', c.t('Net sales')), { key: 'share', label: c.t('Share of sales'), kind: 'pct', total: false }, money('was', c.t('Previous period')),
+          { key: 'change', label: c.t('Growth'), kind: 'pct', fmt: signed, total: (s) => pct((s.net ?? 0) - (s.was ?? 0), s.was ?? 0) },
+          money('target', c.t('Target')), { key: 'reached', label: c.t('Target reached'), kind: 'pct', total: ratio('toward', 'target') },
+          ...(c.costs ? [money('profit', c.t('Gross profit')), { key: 'margin', label: c.t('Margin %'), kind: 'pct', total: ratio('profit', 'exTax') } as Col] : []),
+          int('invoices', c.t('Invoices')), money('avg', c.t('Average per invoice'), { total: (s) => (s.invoices ? Math.round((s.net ?? 0) / s.invoices) : null) }),
+          money('discounts', c.t('Discounts')), money('refunds', c.t('Refunds'))],
+        rows, sort: { key: 'net', dir: 'desc' },
+        notes: [c.t('The previous period is {from} → {to}.', prev), c.t('The target is the share of the monthly target that belongs to these days. Set it for each branch in Settings → Branches.')],
+      }
+    } },
   { id: 'daily', label: 'Sales by day', group: 'sales', show: () => true,
     load: async (c) => {
       const rows: Row[] = (await R.daily(c.range, c.opts)).map((x) => ({ day: x.day, invoices: n(x.invoices), gross: n(x.gross_sales), discounts: n(x.discounts), refunds: n(x.refunds),

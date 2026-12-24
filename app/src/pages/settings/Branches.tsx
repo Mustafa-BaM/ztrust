@@ -1,13 +1,15 @@
 import { Pencil, Plus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useConfirm } from '../../components/Confirm'
+import { PlanLock } from '../../components/PlanLock'
 import { Empty, Modal } from '../../components/ui'
 import { useName, useT } from '../../lib/i18n'
+import { num, toMinor } from '../../lib/money'
 import { useSession } from '../../lib/session'
 import { supabase } from '../../lib/supabase'
 import { Msg, badNote, failNote, okNote, refused, type Note } from './shared'
 
-interface BranchRow { id: string; code: string; name: string; name_ar: string | null; address: string | null; timezone: string; is_active: boolean }
+interface BranchRow { id: string; code: string; name: string; name_ar: string | null; address: string | null; timezone: string; is_active: boolean; monthly_target: number | null }
 
 /** Every zone the browser knows, plus the ones already saved (a saved zone must stay selectable or the form would change it). */
 function zoneList(...keep: (string | null | undefined)[]): string[] {
@@ -33,7 +35,7 @@ export default function Branches() {
   const limited = s.role !== 'owner' && s.member?.branch_ids != null
 
   const load = useCallback(async () => {
-    const { data, error } = await supabase.from('branches').select('id, code, name, name_ar, address, timezone, is_active').eq('tenant_id', tn.id).order('code')
+    const { data, error } = await supabase.from('branches').select('id, code, name, name_ar, address, timezone, is_active, monthly_target').eq('tenant_id', tn.id).order('code')
     if (error) setNote(failNote(t, error)); else setRows((data ?? []) as BranchRow[])
     setLoaded(true)
   }, [tn.id, t])
@@ -110,7 +112,9 @@ function BranchForm({ row, codes, defaultTz, onClose, onSaved }: {
     for (let i = codes.length + 1; i < 1000; i++) { const c = `B${String(i).padStart(2, '0')}`; if (!used.has(c)) return c }
     return ''
   }, [codes])
-  const [f, setF] = useState({ code: row?.code ?? nextCode, name: row?.name ?? '', name_ar: row?.name_ar ?? '', address: row?.address ?? '', timezone: row?.timezone ?? defaultTz })
+  const [f, setF] = useState({ code: row?.code ?? nextCode, name: row?.name ?? '', name_ar: row?.name_ar ?? '', address: row?.address ?? '', timezone: row?.timezone ?? defaultTz,
+    target: row?.monthly_target ? num(row.monthly_target, tn.currency_decimals) : '' })
+  const targets = s.can('reports.branches')
   const [note, setNote] = useState<Note | null>(null)
   const [busy, setBusy] = useState(false)
   const zones = useMemo(() => zoneList(row?.timezone, defaultTz), [row?.timezone, defaultTz])
@@ -123,6 +127,8 @@ function BranchForm({ row, codes, defaultTz, onClose, onSaved }: {
     const codeChanged = code !== row?.code
     if (codeChanged && !/^[A-Z0-9][A-Z0-9-]{0,7}$/.test(code)) { setNote(badNote(t('The code is 1 to 8 letters or digits, for example B02.'))); return }
     if (codeChanged && codes.some((c) => c.id !== row?.id && c.code.toUpperCase() === code)) { setNote(badNote(t('Another branch already uses this code.'))); return }
+    const target = f.target.trim() ? toMinor(f.target, tn.currency_decimals) : null
+    if (target != null && !(target > 0)) { setNote(badNote(t('Enter a valid amount'))); return }
     setBusy(true); setNote(null)
     if (codeChanged) {
       // document numbers start with the branch code and must stay unique: a code that older documents of another branch carry would clash
@@ -133,7 +139,7 @@ function BranchForm({ row, codes, defaultTz, onClose, onSaved }: {
       const [a, b] = await Promise.all([other('sales'), other('purchase_orders')])
       if ((a.count ?? 0) > 0 || (b.count ?? 0) > 0) { setBusy(false); setNote(badNote(t('Older documents already carry this code. Choose another code.'))); return }
     }
-    const values = { code, name, name_ar: f.name_ar.trim() || null, address: f.address.trim() || null, timezone: f.timezone }
+    const values = { code, name, name_ar: f.name_ar.trim() || null, address: f.address.trim() || null, timezone: f.timezone, ...(targets ? { monthly_target: target } : {}) }
     const r = row
       ? await supabase.from('branches').update(values).eq('id', row.id).eq('tenant_id', tn.id).select('id')
       : await supabase.from('branches').insert({ tenant_id: tn.id, ...values }).select('id')
@@ -160,6 +166,9 @@ function BranchForm({ row, codes, defaultTz, onClose, onSaved }: {
             <select id="brf-tz" value={f.timezone} onChange={(e) => setF({ ...f, timezone: e.target.value })}>{zones.map((z) => <option key={z} value={z}>{z}</option>)}</select>
             <small className="muted">{t('“Today” on sales, shifts and reports follows this zone.')}</small></label>
           <label className="field span2"><span>{t('Address')}</span><textarea id="brf-address" rows={2} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} /></label>
+          {targets ? <label className="field span2"><span>{t('Monthly sales target')} ({tn.currency})</span><input id="brf-target" inputMode="decimal" value={f.target} onChange={(e) => setF({ ...f, target: e.target.value })} />
+            <small className="muted">{t('Optional. Reports → Branch comparison shows how much of it was reached.')}</small></label>
+            : s.needsPlan('perm', 'reports.branches') && <div className="span2"><PlanLock want="branch_compare" label="Monthly sales target" /></div>}
         </div>
         <Msg note={note} />
         <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button id="brf-save" className="primary" disabled={busy}>{busy ? t('Please wait…') : t('Save')}</button></div>
