@@ -60,6 +60,7 @@ export default {
   billedY: 'Yıllık {amount} faturalanır',
   saveY: 'Yılda {amount} tasarruf edersiniz',
   tipY: 'Yıllık ödemeyi öneriyoruz: 10 ay fiyatına 12 ay.',
+  taxIncl: 'Tüm fiyatlara vergi dahildir.',
   popular: 'Önerilen',
   choose: 'Ücretsiz denemeyi başlat',
   priceNote: 'Fiyatlar ABD doları cinsindendir ve işletme başınadır. Paketinizi istediğiniz zaman değiştirin: verileriniz korunur, kullanmadığınız ödenmiş süre fiyattan düşülür.',

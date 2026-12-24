@@ -206,7 +206,7 @@ ${LANGS.map((l) => `<link rel="alternate" hreflang="${l.code}" href="${url(l.cod
 <section id="pricing" class="sec"><div class="wrap"><h2>${x(t.priceH)}</h2><p class="sec-p">${x(t.priceP)}</p>
   <div class="pricing"><span class="vh" id="cyl">${x(t.cycleLabel)}</span>
   <input class="cy" type="radio" name="cycle" id="cy-a" aria-describedby="cyl tip" checked><input class="cy" type="radio" name="cycle" id="cy-m" aria-describedby="cyl">
-  <div class="cyc"><div class="cycle"><label for="cy-a">${x(t.annual)} <em>${x(t.save)}</em></label><label for="cy-m">${x(t.monthly)}</label></div><p class="tip" id="tip">${icon('BadgePercent', 18)}${x(t.tipY)}</p></div>
+  <div class="cyc"><div class="cycle"><label for="cy-a">${x(t.annual)} <em>${x(t.save)}</em></label><label for="cy-m">${x(t.monthly)}</label></div><p class="tip" id="tip">${icon('BadgePercent', 18)}${x(t.tipY)}</p><p class="tax">${x(t.taxIncl)}</p></div>
   <div class="plans">
   ${PLANS.map(plan).join('\n  ')}
   </div></div>

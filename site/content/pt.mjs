@@ -60,6 +60,7 @@ export default {
   billedY: '{amount} cobrados por ano',
   saveY: 'Você economiza {amount} por ano',
   tipY: 'Recomendamos o pagamento anual: 12 meses pelo preço de 10.',
+  taxIncl: 'Todos os preços incluem impostos.',
   popular: 'Recomendado',
   choose: 'Começar teste grátis',
   priceNote: 'Preços em dólares americanos, por negócio. Mude de plano quando quiser: os seus dados são mantidos e o tempo pago que você não usou é descontado do preço.',

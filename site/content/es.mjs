@@ -60,6 +60,7 @@ export default {
   billedY: '{amount} facturado al año',
   saveY: 'Ahorras {amount} al año',
   tipY: 'Recomendamos el pago anual: 12 meses por el precio de 10.',
+  taxIncl: 'Todos los precios incluyen impuestos.',
   popular: 'Recomendado',
   choose: 'Empezar prueba gratis',
   priceNote: 'Precios en dólares estadounidenses, por negocio. Sube o baja de plan cuando quieras: tus datos se conservan y el tiempo pagado que no usaste se descuenta del precio.',

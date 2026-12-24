@@ -60,6 +60,7 @@ export default {
   billedY: '{amount} ditagih per tahun',
   saveY: 'Anda hemat {amount} setahun',
   tipY: 'Kami menyarankan bayar tahunan: 12 bulan seharga 10 bulan.',
+  taxIncl: 'Semua harga sudah termasuk pajak.',
   popular: 'Disarankan',
   choose: 'Mulai coba gratis',
   priceNote: 'Harga dalam dolar AS, per usaha. Ganti paket kapan saja: data Anda tetap tersimpan, dan waktu berbayar yang belum dipakai dipotong dari harga.',
