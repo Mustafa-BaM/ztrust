@@ -2,7 +2,8 @@ import { Brands as BrandsDialog } from './products/Brands'
 import { Categories } from './products/Categories'
 import { PriceLists } from './products/PriceLists'
 import { useSearchParams } from 'react-router-dom'
-import { ChefHat, ImagePlus, Layers, ListPlus, Trash2 } from 'lucide-react'
+import { ChefHat, ImagePlus, Layers, ListPlus, Trash2, Barcode } from 'lucide-react'
+import { LabelsDialog } from './products/Labels'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { QuickAdd } from '../components/QuickAdd'
 import { Empty, Modal } from '../components/ui'
@@ -89,6 +90,7 @@ export default function Products() {
   const [loadErr, setLoadErr] = useState<string | null>(null)
   const [variantFor, setVariantFor] = useState<Item | null>(null)
   const [mods, setMods] = useState(false)
+  const [labels, setLabels] = useState(false)
   const types = itemTypes(s.has)
 
   const load = useCallback(async () => {
@@ -173,6 +175,7 @@ export default function Products() {
           {s.has('modifiers') && <button onClick={() => setMods(true)}><ListPlus size={16} />{t('Add-ons')}</button>}
           <button onClick={() => setPriceLists(true)}>{t('Price lists')}</button>
           <button onClick={() => setBrands(true)}>{t('Brands')}</button>
+          <button id="print-labels" onClick={() => setLabels(true)}><Barcode size={16} />{t('Print labels')}</button>
           <label className="button">{t('Import CSV / Excel export')}<input id="import-file" type="file" accept=".csv,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = '' }} /></label>
           <button className="primary" onClick={() => setEdit({ price: 0, cost: 0, track_stock: true, is_active: true, item_type: kind === 'all' ? 'standard' : kind, unit: kind === 'ingredient' ? 'kg' : 'pcs' })}>{t('Add item')}</button>
         </div>}
@@ -213,6 +216,7 @@ export default function Products() {
       {variantFor && <VariantDialog item={variantFor} decimals={d} onClose={() => setVariantFor(null)} onDone={async () => { setVariantFor(null); await load() }} />}
       {priceLists && <PriceLists items={items} onClose={() => setPriceLists(false)} />}
       {brandsOpen && <BrandsDialog onClose={() => setBrands(false)} />}
+      {labels && <LabelsDialog items={shown} stock={stock} onClose={() => setLabels(false)} onChanged={() => void load()} />}
       {mods && <ModifierManager items={items} decimals={d} onClose={() => setMods(false)} onItemAdded={addItem} />}
       {recipeFor && <RecipeEditor item={recipeFor} items={items} decimals={d} onClose={() => setRecipeFor(null)} onItemAdded={addItem} onSaved={async () => { setRecipeFor(null); await load() }} />}
     </div>

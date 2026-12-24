@@ -68,6 +68,11 @@ export function friendly(msg: string): string {
   if (/is not part of your current package/.test(msg)) return 'This is part of a higher package. Upgrade in Subscription to use it.'
   if (/duplicate key value.*customers.*phone/.test(msg)) return 'Another customer already has this phone number.'
   if (/duplicate key value/.test(msg)) return 'This already exists.'
+  if (/^the service charge (must be|is switched off)|^one service charge per invoice/.test(msg)) return 'The service charge on this invoice does not match the setting of the business. Reload the page and try again.'
+  if (msg === 'tips are switched off in Settings') return 'Tips are switched off in Settings.'
+  if (msg === 'open a shift to take a cash tip') return 'Open your shift to take a cash tip.'
+  if (/^this person also belongs to another business/.test(msg)) return 'This person also works in another business, so only they can switch it off, with one of their recovery codes.'
+  if (msg === 'this order is closed') return 'This order is already closed. Reload the tables.'
   return msg
 }
 

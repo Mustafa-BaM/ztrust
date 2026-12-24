@@ -22,6 +22,7 @@ import Dashboard from './pages/Dashboard'
 import Login from './pages/Login'
 import NewPassword from './pages/NewPassword'
 import Onboarding from './pages/Onboarding'
+import SecondStep from './pages/SecondStep'
 import Subscription from './pages/Subscription'
 import PayLink from './pages/PayLink'
 import Quote from './pages/Quote'
@@ -40,6 +41,7 @@ function Guarded() {
   const { t } = useT()
   if (s.loading) return <div className="splash">{t('Loading…')}</div>
   if (!s.session) return <Login />
+  if (s.secondStep) return <SecondStep />
   if (s.settingPassword) return <NewPassword />
   if (!s.tenant && s.unavailable) return (
     <div className="splash stack"><p>{t('No internet, and this device has not loaded your business yet. Connect once to start.')}</p>
