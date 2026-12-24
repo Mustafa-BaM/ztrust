@@ -32,10 +32,27 @@ export const publicAppUrl = (import.meta.env.VITE_PUBLIC_APP_URL as string | und
 
 export type ZtError = { kind: 'approval' | 'denied'; perm: string } | { kind: 'message'; message: string }
 
+/**
+ * Two-step sign-in switched on from another device: this one still holds a password-only session, and the database
+ * now answers it as if the person belonged nowhere. Asked of the server, because the session kept here does not know yet.
+ * An older database without the function answers "not waiting".
+ */
+export async function secondStepPending(): Promise<boolean> {
+  try { const { data, error } = await supabase.rpc('_mfa_ok'); return !error && data === false } catch { return false }
+}
+let refusalChecked = 0
+/** A refusal may be the second step waiting: check (at most every 10 seconds) and let the session show the code screen. */
+function noteRefusal() {
+  if (Date.now() - refusalChecked < 10_000) return
+  refusalChecked = Date.now()
+  void secondStepPending().then((w) => { if (w) window.dispatchEvent(new Event('zt:second-step')) })
+}
+
 /** Turns PostgREST / Postgres errors into something the UI can act on. */
 export function parseError(e: unknown): ZtError {
   const err = e as { code?: string; message?: string }
   const msg = err?.message || String(e)
+  if (err?.code === '42501') noteRefusal()
   if (err?.code === 'ZT401' || msg.startsWith('APPROVAL_REQUIRED:')) return { kind: 'approval', perm: msg.split(':')[1] || '' }
   if (err?.code === 'ZT403' || msg.startsWith('APPROVAL_DENIED:')) return { kind: 'denied', perm: msg.split(':')[1] || '' }
   return { kind: 'message', message: friendly(msg) }
@@ -78,7 +95,7 @@ export function friendly(msg: string): string {
 
 export async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.rpc(fn, args)
-  if (error) throw error
+  if (error) { if (error.code === '42501') noteRefusal(); throw error }
   return data as T
 }
 

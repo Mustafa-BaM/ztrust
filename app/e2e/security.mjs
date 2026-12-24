@@ -68,6 +68,19 @@ await p.getByText(/^Downloaded: [\d,]+ rows from \d+ tables\.$/).waitFor()
 await p.screenshot({ path: `${SHOTS}/security-export.png` })
 log(`data download: ${names.length - 1} files, products ${itemRows}`)
 
+// two more devices signed in with the password, before two-step sign-in exists (the shop computer and a tablet)
+const signIn = async () => {
+  const c = await browser.newContext({ viewport: { width: 1366, height: 900 } }); const q = await c.newPage()
+  q.on('pageerror', (e) => { pageErrors.push(e.message); console.log('PAGE ERROR', e.message) })
+  await q.goto(APP); await q.fill('#login-email', mail); await q.fill('#login-password', PASS); await q.getByRole('button', { name: 'Sign in' }).last().click()
+  await q.locator('aside nav').waitFor()
+  return q
+}
+const pc = await signIn(), tablet = await signIn()
+await tablet.goto(APP + '/settings?tab=device'); await tablet.locator('#my-pin').waitFor()
+const remembered = (q) => q.evaluate((u) => Boolean(localStorage.getItem('zt.ctx.' + u)), U)
+assert(await remembered(pc) && await remembered(tablet), 'both devices remember the business for offline work')
+
 // ---- two-step sign-in: switch on
 await p.click('#two-step-start')
 const secret = (await p.locator('#two-step-secret').innerText()).trim()
@@ -84,6 +97,29 @@ assert(sql(`select count(*) from auth.mfa_factors where user_id='${U}' and statu
 // the app keeps working in the session that switched it on
 await p.goto(APP + '/'); await p.locator('aside nav').waitFor()
 log('two-step sign-in switched on, eight recovery codes shown once')
+
+// ---- the other devices still hold a password-only session: they are asked for the code, and forget nothing
+// the tablet, in the middle of work: the first refused action brings the code screen
+await tablet.fill('#my-pin', '4321'); await tablet.getByRole('button', { name: 'Save PIN' }).click()
+await tablet.locator('#second-code').waitFor()
+assert(await remembered(tablet), 'the tablet did not throw away what it remembers')
+assert(sql(`select count(*) from member_pins where user_id='${U}' and extensions.crypt('4321', pin_hash) = pin_hash`) === '0', 'and the approval PIN was not changed with the password alone')
+// the shop computer, reloaded: the code screen, not "you have no business"
+await pc.reload()
+await pc.locator('#second-code').waitFor()
+assert(await pc.locator('aside nav').count() === 0 && await pc.getByText('Open my business').count() === 0, 'no business screen and no "create a business" on the reloaded device')
+assert(await remembered(pc), 'the shop computer did not throw away what it remembers')
+await nextWindow()
+// the sign-in service ends password-only sessions once two-step sign-in is on: when this device next renews its session
+// it is back at the sign-in screen, and the password then leads to the code
+await Promise.race([pc.locator('#login-email').waitFor(), pc.locator('#second-code').waitFor()])
+const signedOut = await pc.locator('#login-email').isVisible()
+if (signedOut) { await pc.fill('#login-email', mail); await pc.fill('#login-password', PASS); await pc.getByRole('button', { name: 'Sign in' }).last().click() }
+await pc.fill('#second-code', totp(secret)); await pc.getByRole('button', { name: 'Continue' }).click()
+await pc.locator('aside nav').waitFor()
+await pc.goto(APP + '/products'); await pc.locator('table tbody tr').first().waitFor()
+await pc.context().close(); await tablet.context().close()
+log(`devices signed in before it was switched on: asked for the code, nothing forgotten, PIN unchanged${signedOut ? ' (old session ended by the sign-in service)' : ''}`)
 
 // ---- sign out, sign in: the password alone opens nothing
 await p.getByRole('button', { name: 'Sign out' }).click()
