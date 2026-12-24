@@ -163,7 +163,7 @@ await p.locator('#br-row-B02').getByRole('button', { name: 'Edit' }).click(); aw
 assert(sql(`select monthly_target from branches where id='${B2}'`) === '3000000', 'target saved in fils')
 await p.goto(`${APP}/reports`); await p.getByRole('button', { name: 'Branch comparison' }).click()
 await p.getByRole('button', { name: 'Last 7 days' }).click(); await p.locator('table tbody tr', { hasText: 'Airport' }).waitFor()
-const row = async (n) => (await p.locator('table tbody tr', { hasText: n }).locator('td').allTextContents()).map((x) => x.trim())
+const row = async (n) => (await p.locator('table tbody tr', { hasText: n }).locator('td').allTextContents()).map((x) => x.replace(/\u200e/g, '').trim())
 const main = (await p.locator('table tbody tr').allTextContents())[0], air = await row('Airport')
 assert(!main.includes('Airport') && main.includes('60.000') && main.includes('75%') && main.includes('+100%'), 'best branch first, with its share and growth: ' + main)
 assert(air[1] === '20.000' && air[2] === '25%' && air[3] === '40.000' && air[4] === '-50%', 'the other branch fell by half: ' + air)

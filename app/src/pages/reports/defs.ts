@@ -69,7 +69,7 @@ const number = (lang: string, min: number, max: number) => {
 }
 /** plain: for files (no thousands separators, nothing for an empty cell) */
 export function cellText(col: Col, v: Cell, fx: Fx, plain = false): string {
-  if (col.fmt) return col.fmt(v)
+  if (col.fmt) return plain ? col.fmt(v).replace(/\u200e/g, '') : col.fmt(v)
   if (v == null || v === '') return plain ? '' : '—'
   if (typeof v === 'string') return col.kind === 'time' ? stamp(v) : v
   switch (col.kind) {
@@ -161,7 +161,7 @@ export const REPORTS: ReportDef[] = [
       const keys: (keyof R.BranchDay)[] = ['invoices', 'gross_sales', 'refunds', 'discounts', 'net_sales', 'net_ex_tax', 'cost']
       const cur = new Map(R.rollup(now, (x) => x.branch_id, keys).map((x) => [x.branch_id, x])), old = new Map(R.rollup(before, (x) => x.branch_id, keys).map((x) => [x.branch_id, x]))
       const all = [...cur.values()].reduce((a, x) => a + n(x.net_sales), 0)
-      const signed = (v: Cell) => (v == null ? '—' : `${Number(v) > 0 ? '+' : ''}${v}%`)
+      const signed = (v: Cell) => (v == null ? '—' : `\u200e${Number(v) > 0 ? '+' : ''}${v}%`)      // the mark keeps the sign in front in Arabic and Urdu
       // every open branch, and one closed since if it sold something in either period
       const listed = [...c.branches, ...[...old.values(), ...cur.values()].filter((x, i, l) => !c.branches.some((b) => b.id === x.branch_id) && l.findIndex((y) => y.branch_id === x.branch_id) === i)
         .map((x) => ({ id: x.branch_id, name: x.branch, name_ar: x.branch_ar, monthly_target: null }))]
