@@ -199,7 +199,7 @@ function PoDetail({ po, onClose, onEdit, onChanged }: { po: PurchaseOrder; onClo
         )}
         {approval.error && <p className="error">{approval.error}</p>}
         <div className="row end wrap">
-          {po.status === 'draft' && s.can('purchase.create') && <button onClick={onEdit}>{t('Edit')}</button>}
+          {po.status === 'draft' && s.can('purchase.create') && (s.role === 'owner' || po.created_by === s.member?.user_id) && <button onClick={onEdit}>{t('Edit')}</button>}
           {(po.status === 'draft' || po.status === 'approved') && (s.can('purchase.create') || s.can('purchase.approve')) && <button className="danger" onClick={() => setMode('cancel')}>{t('Cancel order')}</button>}
           {po.status === 'draft' && <button className="primary" onClick={() => void approve()}>{t('Approve')}</button>}
           {(po.status === 'approved' || po.status === 'partially_received') && s.can('inventory.receive') && <button className="primary" onClick={() => setMode('receive')}>{t('Receive goods')}</button>}

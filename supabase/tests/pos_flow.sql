@@ -61,13 +61,12 @@ exception when sqlstate 'ZT401' then null; end $$;
 
 -- wrong PIN → ZT403 ; owner PIN → ok and audited with approver
 do $$ begin
-  perform public.complete_sale(jsonb_build_object(
+  assert public.complete_sale(jsonb_build_object(
     'tenant_id',(select v from ctx where k='tenant'),'branch_id',(select v from ctx where k='branch'),
     'client_id','aaaaaaaa-0000-0000-0000-000000000002','approver_pin','0000',
     'lines', jsonb_build_array(jsonb_build_object('item_id',(select v from ctx where k='latte'),'qty',1,'discount',300)),
-    'payments', jsonb_build_array(jsonb_build_object('tender','cash','amount',1200))));
-  raise exception 'expected denial';
-exception when sqlstate 'ZT403' then null; end $$;
+    'payments', jsonb_build_array(jsonb_build_object('tender','cash','amount',1200))))->>'code' = 'ZT403', 'expected denial';
+end $$;
 
 insert into ctx select 'sale2', (public.complete_sale(jsonb_build_object(
   'tenant_id',(select v from ctx where k='tenant'),'branch_id',(select v from ctx where k='branch'),

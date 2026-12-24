@@ -16,7 +16,7 @@ export interface Tenant {
 
 export interface Membership {
   tenant_id: string; user_id: string; role: Role; display_name: string; branch_ids: string[] | null; is_active: boolean
-  pin_hash?: string | null; tenants?: Tenant
+  tenants?: Tenant
 }
 
 export interface Branch { id: string; tenant_id: string; code: string; name: string; name_ar: string | null; timezone: string }

@@ -23,6 +23,7 @@ export function parseError(e: unknown): ZtError {
 /** Server error codes that deserve a plain-language message (translated by the caller through t()). */
 export function friendly(msg: string): string {
   if (msg.startsWith('PERIOD_CLOSED:')) return 'This accounting period is closed. Ask the owner to reopen it, or use a date in an open period.'
+  if (msg === 'PIN_LOCKED') return 'Too many wrong PINs. Approvals are locked for you. Try again in 15 minutes, or ask a manager to do it from their own account.'
   if (/duplicate key value.*items_barcode_uq/.test(msg)) return 'Another product already uses this barcode.'
   if (/duplicate key value.*accounts_tenant_id_code_key/.test(msg)) return 'An account with this code already exists.'
   return msg

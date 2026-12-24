@@ -50,7 +50,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!session) { setMemberships([]); return }
     // only the first load shows the splash; later reloads refresh in place so open screens keep their state
     if (!loadedOnce.current) setLoading(true)
-    const { data: ms, error: msErr } = await supabase.from('memberships').select('*, tenants(*)').eq('user_id', session.user.id).eq('is_active', true)
+    const { data: ms, error: msErr } = await supabase.from('memberships').select('tenant_id,user_id,role,display_name,branch_ids,is_active, tenants(*)').eq('user_id', session.user.id).eq('is_active', true)
     // internet down while the shop Wi-Fi is up: keep working from the last known context
     if (msErr) {
       try {
@@ -59,7 +59,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       } catch { /* no cache */ }
       loadedOnce.current = true; setLoading(false); return
     }
-    const list = (ms ?? []) as Membership[]
+    const list = (ms ?? []) as unknown as Membership[]
     setMemberships(list)
     const tid = list.find((m) => m.tenant_id === tenantId)?.tenant_id ?? list[0]?.tenant_id ?? null
     setTenantId(tid)

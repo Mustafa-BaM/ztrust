@@ -192,24 +192,31 @@ function Staff() {
   const s = useSession()
   const tn = s.tenant!
   const [list, setList] = useState<Membership[]>([])
-  const assignable = s.roles.filter((r) => r.key !== 'owner')
+  // the database decides which roles this person may give; people in other roles are shown but not editable
+  const [allowed, setAllowed] = useState<string[]>([])
+  const assignable = s.roles.filter((r) => allowed.includes(r.key))
+  const canEdit = (m: Membership) => s.role === 'owner' ? m.role !== 'owner' : allowed.includes(m.role) && m.user_id !== s.member?.user_id
   const [inv, setInv] = useState({ email: '', display_name: '', role: 'cashier' })
   const [msg, setMsg] = useState<string | null>(null)
   const load = useCallback(async () => {
     const { data } = await supabase.from('memberships').select('tenant_id,user_id,role,display_name,branch_ids,is_active').eq('tenant_id', tn.id).order('display_name')
     setList((data ?? []) as Membership[])
+    setAllowed(await rpc<string[]>('assignable_roles', { p_tenant: tn.id }).catch(() => []))
   }, [tn.id])
   useEffect(() => { void load() }, [load])
 
   async function invite(e: React.FormEvent) {
     e.preventDefault(); setMsg(null)
     const { data, error } = await supabase.functions.invoke('invite-staff', { body: { tenant_id: tn.id, ...inv } })
-    setMsg(error ? error.message : (data as { message?: string })?.message ?? t('Invitation sent'))
+    // the function explains a refusal in its body; functions.invoke only says "non-2xx"
+    const why = error ? ((await (error as { context?: Response }).context?.json?.().catch(() => null)) as { error?: string } | null)?.error : null
+    setMsg(error ? t(why ?? error.message) : (data as { message?: string })?.message ?? t('Invitation sent'))
     if (!error) { setInv({ email: '', display_name: '', role: 'cashier' }); await load() }
   }
   async function update(m: Membership, patch: Partial<Membership>) {
-    const { error } = await supabase.from('memberships').update(patch).eq('tenant_id', tn.id).eq('user_id', m.user_id)
-    setMsg(error ? error.message : t('Saved')); await load()
+    // a change the database does not allow touches no row and raises no error, so check that one came back
+    const { data, error } = await supabase.from('memberships').update(patch).eq('tenant_id', tn.id).eq('user_id', m.user_id).select('user_id')
+    setMsg(error ? error.message : data.length ? t('Saved') : t('You are not allowed to make this change')); await load()
   }
   const roleOptions = assignable.map((r) => <option key={r.key} value={r.key}>{lang === 'ar' ? r.name_ar : r.name_en}</option>)
 
@@ -219,12 +226,12 @@ function Staff() {
         <thead><tr><th>{t('Name')}</th><th>{t('Role')}</th><th>{t('Branches')}</th><th>{t('Active')}</th></tr></thead>
         <tbody>{list.map((m) => (
           <tr key={m.user_id}><td>{m.display_name}</td>
-            <td>{m.role === 'owner' ? s.roleName('owner', lang) : (
+            <td>{!canEdit(m) ? s.roleName(m.role, lang) : (
               <select id={`role-${m.user_id}`} value={m.role} onChange={(e) => void update(m, { role: e.target.value })}>{roleOptions}</select>)}</td>
-            <td>{m.role === 'owner' ? t('All branches') : (
+            <td>{!canEdit(m) ? (m.branch_ids?.length ? s.branches.filter((b) => m.branch_ids!.includes(b.id)).map((b) => b.name).join(', ') : t('All branches')) : (
               <select id={`br-${m.user_id}`} value={m.branch_ids?.[0] ?? ''} onChange={(e) => void update(m, { branch_ids: e.target.value ? [e.target.value] : null })}>
                 <option value="">{t('All branches')}</option>{s.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>)}</td>
-            <td>{m.role !== 'owner' && <input id={`act-${m.user_id}`} type="checkbox" checked={m.is_active} onChange={(e) => void update(m, { is_active: e.target.checked })} />}</td>
+            <td>{m.role !== 'owner' && <input id={`act-${m.user_id}`} type="checkbox" disabled={!canEdit(m)} checked={m.is_active} onChange={(e) => void update(m, { is_active: e.target.checked })} />}</td>
           </tr>))}</tbody>
       </table></div>
       <form className="card grid2" onSubmit={invite}>

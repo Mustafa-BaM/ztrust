@@ -101,10 +101,8 @@ do $$ begin
   assert (select number from purchase_orders where id=(select v::uuid from kx where k='po1')) = 'B01-PO-000001', 'PO number';
   begin perform public.approve_po((select v::uuid from kx where k='po1'), null); raise exception 'needs approval';
   exception when sqlstate 'ZT401' then null; end;
-  begin perform public.approve_po((select v::uuid from kx where k='po1'), '2222'); raise exception 'creator PIN must be denied';
-  exception when sqlstate 'ZT403' then null; end;
-  begin perform public.approve_po((select v::uuid from kx where k='po1'), '5555'); raise exception 'cashier PIN must be denied';
-  exception when sqlstate 'ZT403' then null; end;
+  assert public.approve_po((select v::uuid from kx where k='po1'), '2222')->>'code' = 'ZT403', 'creator PIN must be denied';
+  assert public.approve_po((select v::uuid from kx where k='po1'), '5555')->>'code' = 'ZT403', 'cashier PIN must be denied';
   perform public.approve_po((select v::uuid from kx where k='po1'), '1111');
   assert (select approved_by from purchase_orders where id=(select v::uuid from kx where k='po1')) = (select v::uuid from kx where k='M'), 'approved by manager';
   begin perform public.receive_po(jsonb_build_object('po_id',(select v from kx where k='po1'),'lines','[]')); raise exception 'purchasing cannot receive';
@@ -118,8 +116,7 @@ insert into kx select 'po2', public.save_po(jsonb_build_object('tenant_id',(sele
 do $$ begin
   begin perform public.approve_po((select v::uuid from kx where k='po2'), null); raise exception 'self-approval must ask for PIN';
   exception when sqlstate 'ZT401' then null; end;
-  begin perform public.approve_po((select v::uuid from kx where k='po2'), '1111'); raise exception 'own PIN must be denied';
-  exception when sqlstate 'ZT403' then null; end;
+  assert public.approve_po((select v::uuid from kx where k='po2'), '1111')->>'code' = 'ZT403', 'own PIN must be denied';
   perform public.approve_po((select v::uuid from kx where k='po2'), '9999');
   -- staff managers cannot touch the owner membership
   update memberships set role = 'cashier' where user_id = (select v::uuid from kx where k='O');
