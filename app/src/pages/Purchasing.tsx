@@ -3,7 +3,7 @@ import { Empty, Modal, useApproval } from '../components/ui'
 import { useName, useT } from '../lib/i18n'
 import { fmt, num, toMinor } from '../lib/money'
 import { useSession } from '../lib/session'
-import { rpc, supabase } from '../lib/supabase'
+import { fetchAll, rpc, supabase } from '../lib/supabase'
 import type { Item, PurchaseOrder, Supplier } from '../lib/types'
 
 const STATUS: Record<string, string> = { draft: 'Draft', approved: 'Approved', partially_received: 'Partially received', received: 'Received', cancelled: 'Cancelled' }
@@ -76,7 +76,7 @@ function useCatalog() {
   const [items, setItems] = useState<Item[]>([])
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   useEffect(() => {
-    void supabase.from('items').select('*').eq('tenant_id', s.tenant!.id).eq('track_stock', true).order('name').then(({ data }) => setItems((data ?? []) as Item[]))
+    void fetchAll<Item>((a, b) => supabase.from('items').select('*').eq('tenant_id', s.tenant!.id).eq('track_stock', true).order('name').order('id').range(a, b)).then(setItems).catch(() => undefined)
     void supabase.from('suppliers').select('*').eq('tenant_id', s.tenant!.id).eq('is_active', true).order('name').then(({ data }) => setSuppliers((data ?? []) as Supplier[]))
   }, [s.tenant])
   return { items, suppliers }

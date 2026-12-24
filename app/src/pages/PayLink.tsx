@@ -27,6 +27,7 @@ export default function PayLink() {
             <p className="muted">{t('Invoice')} {info.number}</p>
             <div className="paylink-amount">{fmt(info.amount, { currency: info.currency, currency_decimals: info.decimals }, lang)}</div>
             {info.status === 'paid' ? <p className="success">{t('Paid. Thank you.')}</p>
+              : info.status === 'cancelled' ? <p className="error">{t('This link was withdrawn. Nothing is due on it.')}</p>
               : expired || info.status !== 'pending' ? <p className="error">{t('This link has expired. Ask the shop for a new one.')}</p>
               : <button className="primary big" disabled title={t('Payment gateway not connected yet')}>{t('Pay now')}</button>}
           </div>

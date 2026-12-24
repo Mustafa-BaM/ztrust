@@ -1,6 +1,7 @@
 import { createStore, del, entries, get, set } from 'idb-keyval'
-import { useEffect, useState, useSyncExternalStore } from 'react'
-import { parseError, supabase } from './supabase'
+import { useEffect, useSyncExternalStore } from 'react'
+import { isCloudUp, isNetworkError, onCloudChange, reportCloud } from './net'
+import { parseError, savedSession, supabase } from './supabase'
 import type { Category, Customer, Item } from './types'
 
 // IndexedDB stores: the catalog snapshot used by the POS, and the outbox of sales made offline.
@@ -21,6 +22,11 @@ export interface OutboxEntry {
   created_at: string
   attempts: number
   error?: string
+  needs_approval?: boolean
+  /** who made the sale; only this person's sign-in sends it, so it is booked under the right name */
+  user_id?: string
+  user_name?: string
+  total?: number
 }
 
 let listeners: Array<() => void> = []
@@ -32,8 +38,8 @@ async function refreshCount() {
   emit()
 }
 
-export async function enqueueSale(payload: Record<string, unknown>) {
-  const e: OutboxEntry = { client_id: String(payload.client_id), payload, created_at: new Date().toISOString(), attempts: 0 }
+export async function enqueueSale(payload: Record<string, unknown>, by: { user_id: string; user_name?: string; total: number }) {
+  const e: OutboxEntry = { client_id: String(payload.client_id), payload: { ...payload, approver_pin: null, offline: true }, created_at: new Date().toISOString(), attempts: 0, ...by }
   await set(e.client_id, e, outboxStore)
   await refreshCount()
 }
@@ -41,45 +47,59 @@ export async function enqueueSale(payload: Record<string, unknown>) {
 export async function listOutbox(): Promise<OutboxEntry[]> {
   return (await entries<string, OutboxEntry>(outboxStore)).map(([, v]) => v).sort((a, b) => a.created_at.localeCompare(b.created_at))
 }
+const mine = (e: OutboxEntry, user?: string) => !e.user_id || e.user_id === user
+/** Sales on this device that still wait for this person's sign-in to be sent. */
+export async function pendingFor(user: string, shift?: string | null) {
+  return (await listOutbox()).filter((e) => mine(e, user) && (!shift || e.payload.shift_id === shift)).length
+}
 
-let flushing = false
-/** Sends queued sales in order. The server's client_id idempotency makes retries safe. */
-export async function flushOutbox(): Promise<{ sent: number; failed: number }> {
-  if (flushing || !navigator.onLine) return { sent: 0, failed: 0 }
-  flushing = true
-  let sent = 0, failed = 0
+let flushing: Promise<void> | null = null
+/** Sends this person's queued sales in order. The server's client_id idempotency makes retries safe. */
+export function flushOutbox(): Promise<void> {
+  flushing ??= flush().finally(() => { flushing = null })
+  return flushing
+}
+async function flush() {
+  const user = savedSession()?.user.id
+  if (!isCloudUp() || !user) return
+  const queue = (await listOutbox()).filter((e) => mine(e, user))
+  if (!queue.length) return
+  // without a valid token every sale would be refused as "not signed in"
+  if (!(await supabase.auth.getSession()).data.session) return
   try {
-    for (const e of await listOutbox()) {
-      const { error } = await supabase.rpc('complete_sale', { p: e.payload })
-      if (!error) { await del(e.client_id, outboxStore); sent++; continue }
+    for (const e of queue) {
+      const { error, status } = await supabase.rpc('complete_sale', { p: { ...e.payload, offline: true } }).abortSignal(AbortSignal.timeout(20_000))
+      if (!error) { await del(e.client_id, outboxStore); continue }
+      if (isNetworkError(error, status)) { reportCloud(false); return }
+      if (status === 401) return
       const pe = parseError(error)
-      const network = /fetch|network|Failed to fetch/i.test(pe.kind === 'message' ? pe.message : '')
-      if (network) break
-      failed++
-      await set(e.client_id, { ...e, attempts: e.attempts + 1, error: pe.kind === 'message' ? pe.message : `${pe.kind}: ${pe.perm}` }, outboxStore)
+      // a stored PIN (older versions kept one) is tried once and never kept
+      await set(e.client_id, { ...e, payload: { ...e.payload, approver_pin: null }, attempts: e.attempts + 1, needs_approval: pe.kind !== 'message',
+        error: pe.kind === 'message' ? pe.message : `${pe.kind}: ${pe.perm}` }, outboxStore)
     }
-  } finally {
-    flushing = false
-    await refreshCount()
-  }
-  return { sent, failed }
+  } finally { await refreshCount() }
+}
+
+/** A manager sends one waiting sale: with a PIN when it needs approval, or on behalf of the colleague who made it. */
+export async function sendEntry(e: OutboxEntry, pin?: string, note?: string) {
+  const payload = { ...e.payload, offline: true, approver_pin: pin ?? null, ...(note ? { note: [e.payload.note, note].filter(Boolean).join(' · ') } : {}) }
+  const { error } = await supabase.rpc('complete_sale', { p: payload }).abortSignal(AbortSignal.timeout(20_000))
+  if (error) throw error
+  await dropOutboxEntry(e.client_id)
+  return true
 }
 
 export async function dropOutboxEntry(clientId: string) { await del(clientId, outboxStore); await refreshCount() }
 
+/** Sends as soon as the cloud is back, and retries every 30 seconds. */
+export function startOutbox() {
+  onCloudChange(() => { if (isCloudUp()) void flushOutbox() })
+  supabase.auth.onAuthStateChange((e) => { if (e === 'SIGNED_IN' || e === 'TOKEN_REFRESHED') setTimeout(() => void flushOutbox(), 0) })
+  window.setInterval(() => void flushOutbox(), 30_000)
+  void flushOutbox()
+}
+
 export function useOutboxCount() {
   useEffect(() => { void refreshCount() }, [])
   return useSyncExternalStore((cb) => { listeners.push(cb); return () => { listeners = listeners.filter((l) => l !== cb) } }, () => outboxCount)
-}
-
-export function useOnline() {
-  const [online, setOnline] = useState(navigator.onLine)
-  useEffect(() => {
-    const up = () => { setOnline(true); void flushOutbox() }
-    const down = () => setOnline(false)
-    window.addEventListener('online', up); window.addEventListener('offline', down)
-    const timer = window.setInterval(() => { if (navigator.onLine) void flushOutbox() }, 30_000)
-    return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); clearInterval(timer) }
-  }, [])
-  return online
 }

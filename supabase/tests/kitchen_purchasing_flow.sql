@@ -39,7 +39,7 @@ insert into items(tenant_id, category_id, name, price, cost) select (select v::u
 set role authenticated;
 select pg_temp.as_user('C');
 insert into kx select 's1', (public.complete_sale(jsonb_build_object(
-  'tenant_id',(select v from kx where k='t'),'branch_id',(select v from kx where k='b'),'client_id','d0000000-0000-0000-0000-000000000001',
+  'tenant_id',(select v from kx where k='t'),'branch_id',(select v from kx where k='b'),'client_id','d0000000-0000-0000-0000-000000000001','shift_id',public.open_shift((select v::uuid from kx where k='b'),0),
   'kitchen', jsonb_build_object('order_type','dine_in','table_no','5'),
   'lines', jsonb_build_array(jsonb_build_object('item_id',(select id from items where name='Latte' and tenant_id=(select v::uuid from kx where k='t')),'qty',2),
                              jsonb_build_object('item_id',(select id from items where name='Burger' and tenant_id=(select v::uuid from kx where k='t')),'qty',1,'note','no onion')),

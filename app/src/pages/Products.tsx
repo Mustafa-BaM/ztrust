@@ -4,7 +4,7 @@ import { useName, useT } from '../lib/i18n'
 import { num, toMinor } from '../lib/money'
 import { useSession } from '../lib/session'
 import { norm } from '../lib/shift'
-import { rpc, supabase } from '../lib/supabase'
+import { fetchAll, rpc, supabase } from '../lib/supabase'
 import type { Category, Item } from '../lib/types'
 
 /** Minimal CSV parser (quoted fields, commas, newlines). */
@@ -40,12 +40,13 @@ export default function Products() {
 
   const load = useCallback(async () => {
     const [i, c, st] = await Promise.all([
-      supabase.from('items').select('*').eq('tenant_id', tenant.id).order('name'),
+      fetchAll<Item>((a, b) => supabase.from('items').select('*').eq('tenant_id', tenant.id).order('name').order('id').range(a, b)).catch(() => null),
       supabase.from('categories').select('*').eq('tenant_id', tenant.id).order('sort'),
-      s.branch ? supabase.from('v_stock_levels').select('item_id, qty').eq('branch_id', s.branch.id) : Promise.resolve({ data: [] }),
+      s.branch ? fetchAll<{ item_id: string; qty: number }>((a, b) => supabase.from('v_stock_levels').select('item_id, qty').eq('branch_id', s.branch!.id).order('item_id').range(a, b)).catch(() => []) : [],
     ])
-    setItems((i.data ?? []) as Item[]); setCats((c.data ?? []) as Category[])
-    const m: Record<string, number> = {}; for (const r of (st.data ?? []) as { item_id: string; qty: number }[]) m[r.item_id] = Number(r.qty)
+    if (i) setItems(i)
+    if (c.data) setCats(c.data as Category[])
+    const m: Record<string, number> = {}; for (const r of st) m[r.item_id] = Number(r.qty)
     setStock(m)
   }, [tenant.id, s.branch])
   useEffect(() => { void load() }, [load])

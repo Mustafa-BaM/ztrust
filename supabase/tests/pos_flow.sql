@@ -42,7 +42,7 @@ insert into ctx select 'sale1', (public.complete_sale(jsonb_build_object(
 do $$ declare r jsonb; begin
   r := public.complete_sale(jsonb_build_object(
     'tenant_id',(select v from ctx where k='tenant'),'branch_id',(select v from ctx where k='branch'),
-    'client_id','aaaaaaaa-0000-0000-0000-000000000001',
+    'shift_id',(select v from ctx where k='shift'),'client_id','aaaaaaaa-0000-0000-0000-000000000001',
     'lines', jsonb_build_array(jsonb_build_object('item_id',(select v from ctx where k='latte'),'qty',2)),
     'payments', jsonb_build_array(jsonb_build_object('tender','cash','amount',3000))));
   assert r->>'id' = (select v from ctx where k='sale1'), 'replay should return original sale';
@@ -53,7 +53,7 @@ end $$;
 do $$ begin
   perform public.complete_sale(jsonb_build_object(
     'tenant_id',(select v from ctx where k='tenant'),'branch_id',(select v from ctx where k='branch'),
-    'client_id','aaaaaaaa-0000-0000-0000-000000000002',
+    'shift_id',(select v from ctx where k='shift'),'client_id','aaaaaaaa-0000-0000-0000-000000000002',
     'lines', jsonb_build_array(jsonb_build_object('item_id',(select v from ctx where k='latte'),'qty',1,'discount',300)),
     'payments', jsonb_build_array(jsonb_build_object('tender','cash','amount',1200))));
   raise exception 'expected approval error';
@@ -63,7 +63,7 @@ exception when sqlstate 'ZT401' then null; end $$;
 do $$ begin
   assert public.complete_sale(jsonb_build_object(
     'tenant_id',(select v from ctx where k='tenant'),'branch_id',(select v from ctx where k='branch'),
-    'client_id','aaaaaaaa-0000-0000-0000-000000000002','approver_pin','0000',
+    'shift_id',(select v from ctx where k='shift'),'client_id','aaaaaaaa-0000-0000-0000-000000000002','approver_pin','0000',
     'lines', jsonb_build_array(jsonb_build_object('item_id',(select v from ctx where k='latte'),'qty',1,'discount',300)),
     'payments', jsonb_build_array(jsonb_build_object('tender','cash','amount',1200))))->>'code' = 'ZT403', 'expected denial';
 end $$;
@@ -78,7 +78,7 @@ insert into ctx select 'sale2', (public.complete_sale(jsonb_build_object(
 do $$ begin
   perform public.complete_sale(jsonb_build_object(
     'tenant_id',(select v from ctx where k='tenant'),'branch_id',(select v from ctx where k='branch'),
-    'client_id','aaaaaaaa-0000-0000-0000-000000000003',
+    'shift_id',(select v from ctx where k='shift'),'client_id','aaaaaaaa-0000-0000-0000-000000000003',
     'lines', jsonb_build_array(jsonb_build_object('item_id',(select v from ctx where k='latte'),'qty',1)),
     'payments', jsonb_build_array(jsonb_build_object('tender','cash','amount',1000))));
   raise exception 'expected mismatch';
@@ -107,7 +107,7 @@ insert into ctx select 'cn1', (public.refund_sale(jsonb_build_object(
 -- cancel needs sale.cancel which cashiers lack → approval required
 do $$ begin
   perform public.refund_sale(jsonb_build_object('sale_id',(select v from ctx where k='sale2'),
-    'client_id','bbbbbbbb-0000-0000-0000-000000000002','tender','cash','reason','Wrong order','cancel',true));
+    'client_id','bbbbbbbb-0000-0000-0000-000000000002','tender','cash','reason','Wrong order','cancel',true,'shift_id',(select v from ctx where k='shift')));
   raise exception 'expected approval';
 exception when sqlstate 'ZT401' then null; end $$;
 select public.refund_sale(jsonb_build_object('sale_id',(select v from ctx where k='sale2'),
@@ -117,7 +117,7 @@ select public.refund_sale(jsonb_build_object('sale_id',(select v from ctx where 
 -- unpaid on-account sale cannot be refunded in cash
 do $$ begin
   perform public.refund_sale(jsonb_build_object('sale_id',(select v from ctx where k='sale3'),
-    'client_id','bbbbbbbb-0000-0000-0000-000000000003','tender','cash','reason','x','approver_pin','9999'));
+    'client_id','bbbbbbbb-0000-0000-0000-000000000003','tender','cash','reason','x','approver_pin','9999','shift_id',(select v from ctx where k='shift')));
   raise exception 'expected block';
 exception when sqlstate 'ZT422' then null; end $$;
 

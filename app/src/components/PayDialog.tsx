@@ -20,8 +20,10 @@ function quickCash(due: number, decimals: number): number[] {
  * Split payment: any number of tenders until the remaining amount is zero.
  * Cash may be over-tendered; the difference is change. On account, payment link and store credit need a customer.
  */
-export function PayDialog({ total, tenant, customer, online, onClose, onConfirm, onPickCustomer }: {
+export function PayDialog({ total, tenant, customer, online, creditOffline, onClose, onConfirm, onPickCustomer }: {
   total: number; tenant: Tenant; customer: Customer | null; online: boolean
+  /** may sell above credit limits, so the balance does not have to be checked with the server */
+  creditOffline: boolean
   onClose: () => void; onConfirm: (t: TenderEntry[], change: number) => void; onPickCustomer: () => void
 }) {
   const { t, lang } = useT()
@@ -43,7 +45,9 @@ export function PayDialog({ total, tenant, customer, online, onClose, onConfirm,
   }, [remaining, entries, change, onConfirm])
 
   const needsCustomer = (x: Tender) => x === 'on_account' || x === 'payment_link' || x === 'store_credit'
-  const disabled = (x: Tender) => (needsCustomer(x) && !customer) || (x === 'payment_link' && !online)
+  // the server knows what the customer owes and what credit is left; without it these cannot be promised
+  const needsNet = (x: Tender) => !online && (x === 'payment_link' || x === 'store_credit' || (x === 'on_account' && !creditOffline))
+  const disabled = (x: Tender) => (needsCustomer(x) && !customer) || needsNet(x)
   const suggestions = useMemo(() => quickCash(Math.max(remaining, 0), d), [remaining, d])
 
   function add(value?: number) {
@@ -70,7 +74,7 @@ export function PayDialog({ total, tenant, customer, online, onClose, onConfirm,
         <div className="tender-row" role="radiogroup" aria-label={t('Payment method')}>
           {TENDERS.map((x) => (
             <button key={x} role="radio" aria-checked={tender === x} className={`tender ${tender === x ? 'on' : ''}`}
-                    disabled={disabled(x)} onClick={() => setTender(x)} title={disabled(x) ? (x === 'payment_link' && !online ? t('Needs internet') : t('Choose a customer first')) : ''}>
+                    disabled={disabled(x)} onClick={() => setTender(x)} title={disabled(x) ? (needsNet(x) ? t('Needs internet') : t('Choose a customer first')) : ''}>
               {tenderLabel(x, lang)}
             </button>
           ))}

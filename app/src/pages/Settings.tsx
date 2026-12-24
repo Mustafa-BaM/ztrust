@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Modal } from '../components/ui'
 import { useName, useT } from '../lib/i18n'
 import { useSession } from '../lib/session'
-import { rpc, supabase } from '../lib/supabase'
+import { copyText, rpc, supabase } from '../lib/supabase'
 import type { Category, Membership, PermDef, RolePkg, RoleTemplate, Station } from '../lib/types'
 import { WIDGETS, layoutFor } from './Dashboard'
 import { configureHub, detectHub, hubSettings, useHub } from '../lib/hub'
@@ -358,7 +358,12 @@ function BranchHub() {
   }, [s.branch])
   useEffect(() => { void load() }, [load])
   const online = (h: { last_seen_at: string | null }) => h.last_seen_at && Date.now() - Date.parse(h.last_seen_at) < 3 * 60_000
-  const cmd = token ? `SUPABASE_URL=${import.meta.env.VITE_SUPABASE_URL} SUPABASE_ANON_KEY=<publishable key> HUB_TOKEN=${token} npx z-trust-hub` : ''
+  function downloadConfig() {
+    const cfg = { SUPABASE_URL: import.meta.env.VITE_SUPABASE_URL, SUPABASE_ANON_KEY: import.meta.env.VITE_SUPABASE_ANON_KEY, HUB_TOKEN: token }
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' }))
+    a.download = 'hub.config.json'; a.click(); URL.revokeObjectURL(a.href)
+  }
   return (
     <div className="card">
       <h2>{t('Branch hub (works without internet)')}</h2>
@@ -368,11 +373,13 @@ function BranchHub() {
           <span className={`pill ${online(h) ? '' : 'warn'}`}>{online(h) ? t('Online') : h.last_seen_at ? `${t('Last seen')} ${new Date(h.last_seen_at).toLocaleString()}` : t('Not started yet')}</span></li>))}</ul>}
       {token ? (
         <div className="amber-note stack">
-          <b>{t('Copy this token now. It is shown only once.')}</b>
-          <code className="token">{token}</code>
-          <span className="small">{t('Start the hub with:')}</span><code className="token">{cmd}</code>
+          <b>{t('Download this file now. The token in it is shown only once.')}</b>
+          <button type="button" className="primary" id="hub-config" onClick={downloadConfig}>{t('Download hub.config.json')}</button>
+          <span className="small">{t('On the hub device, put the file in hub/data inside the Z Trust folder, then run:')}</span>
+          <code className="token">npm --prefix app ci && npm --prefix app run build{'\n'}npm --prefix hub ci{'\n'}cd hub && node src/hub.mjs</code>
+          <code className="token" id="hub-token">{token}</code>
           <span className="small">{t('Then open the address it prints on every POS and kitchen tablet, and enter the pairing code it shows once on each device.')}</span>
-          <button onClick={() => { navigator.clipboard?.writeText(token).catch(() => undefined) }}>{t('Copy token')}</button>
+          <button onClick={() => { void copyText(token) }}>{t('Copy token')}</button>
         </div>
       ) : (
         <form className="row" onSubmit={async (e) => { e.preventDefault(); setErr(null); try { setToken(await rpc<string>('create_hub', { p_branch: s.branch!.id, p_name: name })); await load() } catch (x) { setErr((x as Error).message) } }}>
@@ -444,7 +451,7 @@ function HubPairing() {
         <label className="field"><span>{t('Pairing code')}</span><input id="hub-code" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} /></label>
       </div>
       <div className="row between wrap">
-        <span className={`hub-badge ${hub.status}`}>{hub.status === 'connected' ? t('Connected to the hub') : hub.status === 'error' && hub.error === 'pairing_code' ? t('Wrong or missing pairing code') : hub.status === 'connecting' ? t('Connecting…') : t('Not using a hub')}</span>
+        <span className={`hub-badge ${hub.status}`}>{hub.status === 'connected' ? t('Connected to the hub') : hub.status === 'error' ? t(hub.error === 'insecure' ? 'Open the hub address on this device' : hub.error === 'pairing_blocked' ? 'Too many wrong pairing codes. Wait 5 minutes.' : 'Wrong or missing pairing code') : hub.status === 'connecting' ? t('Connecting…') : t('Not using a hub')}</span>
         <div className="row"><button type="button" className="ghost" onClick={() => { setUrl(''); setCode(''); configureHub(null, null) }}>{t('Stop using hub')}</button><button className="primary">{t('Connect')}</button></div>
       </div>
     </form>

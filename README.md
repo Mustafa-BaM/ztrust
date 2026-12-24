@@ -36,11 +36,27 @@ Like Loyverse, devices on the same shop Wi-Fi keep working together when the int
                        internet (when available) → Supabase cloud
 ```
 
-1. Settings → Kitchen stations: set each station's printer IP, then **Create hub token**.
-2. On an always-on device in the branch: `SUPABASE_URL=… SUPABASE_ANON_KEY=… HUB_TOKEN=… APP_DIR=./app/dist node hub/src/hub.mjs`
+1. Settings → Kitchen stations: set each station's printer IP, then **Create hub token** and download `hub.config.json`.
+2. On an always-on device in the branch (Node 20+), put that file in `hub/data/`, then: `npm --prefix app ci && npm --prefix app run build`, `npm --prefix hub ci`, `cd hub && node src/hub.mjs`. It is not published on npm; run it only from this repository.
 3. Open the address it prints (e.g. `http://192.168.1.20:8787`) on every POS and kitchen tablet and enter the pairing code once.
 
 With the internet down, sales are queued on the POS, tickets go POS → hub → kitchen screens instantly, and kitchen chits print as images (Arabic shaped correctly) on network printers. When the internet returns, the POS sends the sales and the hub sends the kitchen tickets with their timings, linked to the sales, without duplicates.
+
+The hub writes every ticket to disk before it answers, and a till keeps an order until the hub confirms it, so a restart or a Wi-Fi drop loses nothing. An app opened from the cloud address over https can reach the hub in recent Chrome (it asks for permission once); Safari and older browsers cannot, so open the hub address there. `TLS_CERT` / `TLS_KEY` serve the hub over https if you have a certificate for it.
+
+### What a till may do without internet
+
+| Works | Waits for the connection |
+|---|---|
+| Selling for cash, card, bank transfer; discounts within the cashier's own limit | Anything that needs a manager PIN |
+| Reopening the app, even after the sign-in expired | Payment links, store credit, and on account (unless the role may exceed credit limits) |
+| Kitchen tickets and printing through the hub | Opening or closing a shift, refunds, signing in |
+
+A sale keeps the time and price at which it was made. If the price changed meanwhile, or its shift was already closed, it is accepted and listed on the exceptions report. It is sent only under the sign-in of the person who made it; a manager can send it, approve it or remove it (with a reason, audited) in Sales.
+
+## Plan and trial
+
+Selling stops when `trial_ends_at` passes while `plan = 'trial'`; reports, refunds and settings stay open. The owner cannot change either. There is no billing yet, so activate a customer from the SQL editor: `update tenants set plan = 'pro' where id = '…';`
 
 ## Run it
 
@@ -57,15 +73,17 @@ Deploy the database to a cloud project with `npx supabase db push` **after revie
 
 Edge functions: `supabase functions deploy invite-staff` and `supabase functions deploy payment-webhook --no-verify-jwt` (set `PAYMENT_WEBHOOK_SECRET`).
 
+Upgrading past `20261224000002_offline_and_sale_rules.sql`: **first set `plan` for every business whose trial date has passed, or it stops selling at once.** Cash sales, cash refunds and cash collections now need the user's own open shift. Release the migration, the app and the hub together.
+
 Upgrading past `20261224000001_fraud_hardening.sql`: release the migration, the `invite-staff` function and the app together. The older app reads `memberships` in a way the database now refuses, and the older function still skips the new staff checks. Functions that take a PIN answer a wrong PIN with HTTP 403 and an error body instead of raising, so that the failed attempt is recorded; server-side SQL callers must check the returned `code`.
 
 ## Tests
 
 ```bash
-supabase/tests/run.sh   # throwaway Postgres 16 · pos_flow + kitchen_purchasing_flow + accounting_flow (incl. tamper detection) + hub_flow + fraud_flow (replays seven fraud attacks): applies migrations, runs the money-flow test (split tender, approvals, refunds, AR, payment link, shift variance, ledger balance, hash chain, tenant isolation, VAT-inclusive maths)
+supabase/tests/run.sh   # throwaway Postgres 16 · pos_flow + kitchen_purchasing_flow + accounting_flow (incl. tamper detection) + hub_flow + fraud_flow (replays seven fraud attacks, trial end, credit limit on links, withdrawn links, cash without a shift) + offline_flow: applies migrations, runs the money-flow test (split tender, approvals, refunds, AR, payment link, shift variance, ledger balance, hash chain, tenant isolation, VAT-inclusive maths)
 ```
 
-Browser tests (need `supabase start` + `npm run dev`; the hub test also needs `npm run build`) — `app/e2e/hub_offline.mjs` cuts the internet for the whole shop including the hub: `node app/e2e/smoke.mjs` and `SERVICE_KEY=… node app/e2e/roles_kds.mjs` and `SERVICE_KEY=… node app/e2e/accounting.mjs`.
+Browser tests (need `supabase start` + `npm run dev`; the hub test also needs `npm run build` and `npm ci` in `hub/`) — `ANON_KEY=… SERVICE_KEY=… node app/e2e/hub_offline.mjs` cuts the internet for the whole shop, kills the hub and sends it junk; `SERVICE_KEY=… node app/e2e/offline.mjs` covers a till without internet; and `node app/e2e/smoke.mjs` and `SERVICE_KEY=… node app/e2e/roles_kds.mjs` and `SERVICE_KEY=… node app/e2e/accounting.mjs`.
 
 ## Not in this slice yet
 
