@@ -13,7 +13,8 @@ import { fmt, num, toMinor } from '../lib/money'
 import { PRIORITIES, PRIORITY_LABEL, type Priority } from '../lib/priority'
 import { useSession } from '../lib/session'
 import { getShift, norm } from '../lib/shift'
-import { allRows, friendly, parseError, rpc, supabase } from '../lib/supabase'
+import { openDrawer } from '../lib/hub'
+import { allRows, friendly, parseError, rpc, supabase, uuid } from '../lib/supabase'
 import { partsIn, shopTz, zoned } from '../lib/tz'
 import type { CartLine, Customer, Item, Tender, WorkOrder as BaseOrder } from '../lib/types'
 import type { CheckoutContext } from './Pos'
@@ -211,11 +212,11 @@ function OrderDetail({ w, customer, onClose, onChanged, onCustomer, onEdit, onCh
   async function takeDeposit() {
     const m = toMinor(dep, tn.currency_decimals)
     if (!Number.isFinite(m) || m <= 0) { setMsg(t('Enter a valid amount')); return }
-    if (await run(() => rpc('take_deposit', { p_order: w.id, p_tender: tender, p_amount: m, p_shift: shift }))) setDep('')
+    if (await run(async () => { await rpc('take_deposit', { p_order: w.id, p_tender: tender, p_amount: m, p_shift: shift }); if (tender === 'cash') void openDrawer(uuid()) })) setDep('')
   }
   async function refundDeposit() {
     if (!(await confirm({ title: t('Refund the deposit?'), body: t('{v} goes back to the customer in cash.', { v: fmt(held, tn, lang) }), confirmLabel: t('Refund deposit'), danger: true }))) return
-    await run(() => approval.run((pin) => rpc('refund_deposit', { p_order: w.id, p_tender: 'cash', p_reason: t('Order cancelled'), p_shift: shift, p_approver_pin: pin ?? null })))
+    await run(() => approval.run(async (pin) => { await rpc('refund_deposit', { p_order: w.id, p_tender: 'cash', p_reason: t('Order cancelled'), p_shift: shift, p_approver_pin: pin ?? null }); void openDrawer(uuid()); return true }))
   }
   async function cancel() {
     if (!(await confirm({ title: t('Cancel this order?'), body: `${w.number} · ${customer?.name ?? t('Walk-in')}`, confirmLabel: t('Cancel order'), danger: true }))) return

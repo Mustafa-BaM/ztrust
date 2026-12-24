@@ -1,4 +1,4 @@
-import { dateLocale, printLangs, tx, type PrintLangs } from '../lib/i18n'
+import { ARABIC_COUNTRIES, dateLocale, printLangs, tx, type PrintLangs } from '../lib/i18n'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -61,11 +61,17 @@ const heading = (langs: PrintLangs, en: string, ar: string) => {
   if (langs === 'both') return `${up(en)} · ${ar}`
   return langs === 'ui' || tx(en) === en ? up(tx(en)) : `${up(tx(en))} · ${up(en)}`
 }
-/** The shop's own name follows the receipt's languages like every label: the Arabic name, the other name, or both. */
-const paperNames = (langs: PrintLangs, name: string, nameAr: string | null | undefined): [string, string | null] => {
-  const arabic = langs === 'ar' || ((langs === 'ui' || langs === 'ui_en') && document.documentElement.lang === 'ar')
-  if (langs === 'both' || (arabic && langs === 'ui_en')) return [nameAr || name, nameAr ? name : null]
-  return [arabic ? nameAr || name : name, null]
+/** Does the receipt print Arabic? Its own languages say so. */
+const printsArabic = (langs: PrintLangs) => langs === 'both' || langs === 'ar' || ((langs === 'ui' || langs === 'ui_en') && document.documentElement.lang === 'ar')
+/**
+ * The shop's two names on paper. A receipt that prints Arabic leads with the Arabic name, as always.
+ * One printed in other languages leads with the other name; the Arabic name stays under it for a business in an
+ * Arabic-speaking country (a tax invoice there carries Arabic), and is left out elsewhere.
+ */
+const paperNames = (langs: PrintLangs, tenant: Tenant): [string, string | null] => {
+  if (!tenant.name_ar) return [tenant.name, null]
+  if (printsArabic(langs)) return [tenant.name_ar, tenant.name]
+  return [tenant.name, ARABIC_COUNTRIES.has(tenant.country_code) ? tenant.name_ar : null]
 }
 const thanks = (langs: PrintLangs) => {
   if (langs === 'en') return 'Thank you'
@@ -83,23 +89,26 @@ export function Receipt({ data, tenant, branch }: { data: ReceiptData; tenant: T
   const L = labeler(langs)
   const TX = taxNames(tenant)
   const [qr, setQr] = useState<string | null>(null)
+  /** false while the code picture is still being drawn: a printer must not get the receipt without it */
+  const [ready, setReady] = useState(false)
   useEffect(() => {
-    if (tenant.country_code !== 'SA' || !tenant.tax_number || data.offline) { setQr(null); return }
+    if (tenant.country_code !== 'SA' || !tenant.tax_number || data.offline) { setQr(null); setReady(true); return }
+    setReady(false)
     const payload = zatcaTlv(tenant.name_ar || tenant.name, tenant.tax_number, new Date(data.created_at).toISOString(), num(data.total, d), num(data.tax_total, d))
-    QRCode.toDataURL(payload, { margin: 0, width: 160 }).then(setQr).catch(() => setQr(null))
+    QRCode.toDataURL(payload, { margin: 0, width: 160 }).then(setQr).catch(() => setQr(null)).finally(() => setReady(true))
   }, [tenant, data, d])
   const isCn = data.doc_type === 'credit_note'
-  const shop = paperNames(langs, tenant.name, tenant.name_ar)
+  const shop = paperNames(langs, tenant)
   if (data.paper === 'a4') return <A4Invoice data={data} tenant={tenant} branch={branch} qr={qr} />
   return (
-    <div className={`receipt rf-${st.receipt_font_size ?? 'm'}`} style={{ fontFamily: fontStack(st.receipt_font) }}>
+    <div className={`receipt rf-${st.receipt_font_size ?? 'm'}`} data-pending={ready ? undefined : ''} style={{ fontFamily: fontStack(st.receipt_font) }}>
       <div className="r-center">
         {st.logo_show !== false && (st.logo_mono_url || tenant.logo_url) && (
           <img className={`r-logo r-logo-${st.logo_size ?? 'm'}`} src={st.logo_mono_url || tenant.logo_url!} alt="" />
         )}
         <strong className="r-big">{shop[0]}</strong>
         {shop[1] && <div>{shop[1]}</div>}
-        {branch && <div>{paperNames(langs, branch.name, branch.name_ar)[0]}</div>}
+        {branch && <div>{(printsArabic(langs) && branch.name_ar) || branch.name}</div>}
         {st.receipt_address && <div className="r-pre">{st.receipt_address}</div>}
         {st.receipt_phones && <div>☎ {st.receipt_phones}</div>}
         {st.receipt_cr && <div>{L('CR', 'س.ت')}: {st.receipt_cr}</div>}
@@ -153,9 +162,10 @@ export function PrintReceipt({ data, tenant, branch, onDone }: { data: ReceiptDa
   useEffect(() => {
     if (dialog || !printer) return
     let live = true
-    // the same short wait as the dialog: the code picture of the receipt is ready by then
     const id = window.setTimeout(async () => {
-      const paper = root.current?.querySelector<HTMLElement>('.receipt')
+      // wait for the code picture of the receipt; without it after 4 seconds, the dialog shows what would print
+      for (let i = 0; i < 40 && live && root.current?.querySelector('.receipt[data-pending]'); i++) await new Promise((r) => setTimeout(r, 100))
+      const paper = root.current?.querySelector<HTMLElement>('.receipt:not([data-pending])')
       const picture = paper ? await receiptBitmap(paper, printer.width).catch(() => null) : null
       const answer = picture ? await askHub({ type: 'receipt.print', job: job.current, printer: printer.id, ...picture }) : { ok: false }
       if (!live) return
@@ -199,14 +209,13 @@ function A4Invoice({ data, tenant, branch, qr }: { data: ReceiptData; tenant: Te
   const L = labeler(langs)
   const TX = taxNames(tenant)
   const isCn = data.doc_type === 'credit_note'
-  const shop = paperNames(langs, tenant.name, tenant.name_ar)
   return (
     <div className="a4" style={{ fontFamily: fontStack(!st.receipt_font || st.receipt_font === 'plex-mono' || st.receipt_font === 'courier' ? 'plex-arabic' : st.receipt_font) }}>
       <header className="a4-head">
         <div className="a4-from">
           {st.logo_show !== false && tenant.logo_url && <img className="a4-logo" src={tenant.logo_url} alt="" />}
-          <div><strong>{shop[0]}</strong>{shop[1] && <div dir="auto">{shop[1]}</div>}
-            {branch && <div>{paperNames(langs, branch.name, branch.name_ar)[0]}</div>}{st.receipt_address && <div className="r-pre">{st.receipt_address}</div>}
+          <div><strong>{tenant.name}</strong>{tenant.name_ar && (printsArabic(langs) || ARABIC_COUNTRIES.has(tenant.country_code)) && <div dir="rtl">{tenant.name_ar}</div>}
+            {branch && <div>{branch.name}</div>}{st.receipt_address && <div className="r-pre">{st.receipt_address}</div>}
             {st.receipt_phones && <div>☎ {st.receipt_phones}</div>}{st.receipt_cr && <div>{L('CR', 'س.ت')}: {st.receipt_cr}</div>}
             {tenant.tax_number && <div>{L('Tax no.', 'الرقم الضريبي')}: {tenant.tax_number}</div>}</div>
         </div>
