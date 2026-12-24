@@ -3,6 +3,16 @@
 -- Safe to run twice. Functions other work also changes (complete_sale, cash_move, the kitchen ticket maker, the membership
 -- checks) are patched in place, whatever version is installed, and the migration stops if a patch does not fit.
 
+-- Two-step sign-in asks the sign-in service's list of second steps on every request. Without the right to read it every
+-- screen of every business would answer "not allowed", so this stops before anything is changed.
+do $$ begin
+  if to_regclass('auth.mfa_factors') is null
+     or not has_table_privilege(current_user, 'auth.mfa_factors', 'select')
+     or not has_table_privilege(current_user, 'auth.mfa_factors', 'delete') then
+    raise exception 'cannot apply: % needs to read and delete auth.mfa_factors', current_user;
+  end if;
+end $$;
+
 -- ============================== 1. all the data of a business, in one download
 -- The owner asks for the list of tables; the app then reads each one through the normal row rules and zips them.
 create or replace function public.data_export_plan(p_tenant uuid) returns jsonb

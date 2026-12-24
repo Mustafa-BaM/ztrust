@@ -2,7 +2,7 @@ import type { Session } from '@supabase/supabase-js'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { tx } from './i18n'
 import { isCloudUp, useOnline } from './net'
-import { forgetSession, linkType, savedSession, secondStepPending, supabase } from './supabase'
+import { forgetSession, linkType, savedSession, secondStepPending, secondStepState, supabase } from './supabase'
 import { setShopTz } from './tz'
 import type { Branch, Membership, Role, RolePkg, Tenant } from './types'
 
@@ -86,7 +86,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // (remembered on the device, so going offline between the password and the code does not open what is saved here)
     if (!isCloudUp() && store.get('zt.step2') === session.user.id) { setSecondStep(true); setLoading(false); return }
     const aal = isCloudUp() ? await supabase.auth.mfa.getAuthenticatorAssuranceLevel().catch(() => null) : null
-    if (aal?.data && aal.data.nextLevel === 'aal2' && aal.data.currentLevel !== 'aal2') { store.set('zt.step2', session.user.id); setSecondStep(true); setLoading(false); return }
+    // the session kept on this device can be behind (a manager switched two-step sign-in off for this person): the server decides
+    if (aal?.data && aal.data.nextLevel === 'aal2' && aal.data.currentLevel !== 'aal2' && (await secondStepState()) !== false) {
+      store.set('zt.step2', session.user.id); setSecondStep(true); setLoading(false); return
+    }
     if (aal?.data) store.remove('zt.step2')
     setSecondStep(false)
     // only the first load shows the splash; later reloads refresh in place so open screens keep their state

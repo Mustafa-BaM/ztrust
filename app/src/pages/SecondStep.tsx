@@ -3,7 +3,7 @@ import AuthHero from '../components/AuthHero'
 import { Logo } from '../components/ui'
 import { useT } from '../lib/i18n'
 import { useSession } from '../lib/session'
-import { rpc, supabase } from '../lib/supabase'
+import { rpc, secondStepState, supabase } from '../lib/supabase'
 
 /** After the password, for someone with two-step sign-in: the code from the authenticator app, or a recovery code for a lost phone. */
 export default function SecondStep() {
@@ -15,13 +15,22 @@ export default function SecondStep() {
   const [recovery, setRecovery] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  useEffect(() => { void supabase.auth.mfa.listFactors().then(({ data }) => setFactor(data?.totp.find((f) => f.status === 'verified')?.id ?? null)) }, [])
+  // no second step registered any more (a manager switched it off meanwhile): nothing to ask for, open the app
+  const gone = async () => { if ((await secondStepState()) === false) { await s.reload(); return true } return false }
+  useEffect(() => {
+    void supabase.auth.mfa.listFactors().then(({ data }) => {
+      const id = data?.totp.find((f) => f.status === 'verified')?.id ?? null
+      setFactor(id)
+      if (data && !id) void gone()
+    })
+  }, [])   // eslint-disable-line react-hooks/exhaustive-deps
 
   async function verify(e: React.FormEvent) {
     e.preventDefault()
-    if (busy || code.length !== 6 || !factor) return
+    if (busy || code.length !== 6) return
     setBusy(true); setErr(null)
-    const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor, code })
+    const { error } = factor ? await supabase.auth.mfa.challengeAndVerify({ factorId: factor, code }) : { error: true }
+    if (error && await gone()) return
     setBusy(false)
     if (error) { setCode(''); setErr(t('That code is not right. Check the time on your phone and type the newest code.')); return }
     void s.reload()
@@ -48,7 +57,7 @@ export default function SecondStep() {
             <label className="field"><span>{t('Code from your authenticator app')}</span>
               <input id="second-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} dir="ltr" autoFocus value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} /></label>
             {err && <p className="error" role="alert">{err}</p>}
-            <button className="primary big" disabled={busy || code.length !== 6 || !factor}>{busy ? t('Please wait…') : t('Continue')}</button>
+            <button className="primary big" disabled={busy || code.length !== 6}>{busy ? t('Please wait…') : t('Continue')}</button>
             <button type="button" className="link" id="second-lost" onClick={() => { setLost(true); setErr(null) }}>{t('I lost my phone')}</button>
           </form>
         ) : (

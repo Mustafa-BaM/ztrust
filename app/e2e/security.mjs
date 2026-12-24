@@ -80,6 +80,22 @@ const pc = await signIn(), tablet = await signIn()
 await tablet.goto(APP + '/settings?tab=device'); await tablet.locator('#my-pin').waitFor()
 const remembered = (q) => q.evaluate((u) => Boolean(localStorage.getItem('zt.ctx.' + u)), U)
 assert(await remembered(pc) && await remembered(tablet), 'both devices remember the business for offline work')
+// the shop computer loses the internet and takes a cash sale: it waits on the device to be sent
+const scanCode = sql(`select barcode from items where tenant_id='${T}' and name='Laban 1L'`)
+await pc.goto(APP + '/shift'); await pc.fill('#shift-float', '0'); await pc.getByRole('button', { name: 'Open shift' }).click(); await pc.getByText('Current shift').waitFor()
+await pc.goto(APP + '/pos'); await pc.locator('#pos-search').waitFor()
+await pc.context().setOffline(true)
+await pc.fill('#pos-search', scanCode); await pc.press('#pos-search', 'Enter')
+await pc.locator('.cart-lines').getByText('Laban 1L').waitFor()
+await pc.getByRole('button', { name: /^Exact\s*cash/ }).click()
+await pc.getByText('Saved offline').waitFor()
+await pc.getByRole('button', { name: 'New sale' }).click()
+await pc.getByText('1 waiting to sync').waitFor()
+const waiting = (q) => q.evaluate(() => new Promise((ok, no) => {
+  const o = indexedDB.open('zt-outbox'); o.onerror = () => no(o.error)
+  o.onsuccess = () => { const r = o.result.transaction('sales').objectStore('sales').getAll(); r.onsuccess = () => ok(r.result.map((e) => ({ attempts: e.attempts, error: e.error ?? null }))); r.onerror = () => no(r.error) }
+}))
+assert(JSON.stringify(await waiting(pc)) === '[{"attempts":0,"error":null}]', 'one sale waits on the shop computer: ' + JSON.stringify(await waiting(pc)))
 
 // ---- two-step sign-in: switch on
 await p.click('#two-step-start')
@@ -101,25 +117,33 @@ log('two-step sign-in switched on, eight recovery codes shown once')
 // ---- the other devices still hold a password-only session: they are asked for the code, and forget nothing
 // the tablet, in the middle of work: the first refused action brings the code screen
 await tablet.fill('#my-pin', '4321'); await tablet.getByRole('button', { name: 'Save PIN' }).click()
-await tablet.locator('#second-code').waitFor()
+await Promise.race([tablet.locator('#second-code').waitFor(), tablet.locator('#login-email').waitFor()])
 assert(await remembered(tablet), 'the tablet did not throw away what it remembers')
 assert(sql(`select count(*) from member_pins where user_id='${U}' and extensions.crypt('4321', pin_hash) = pin_hash`) === '0', 'and the approval PIN was not changed with the password alone')
-// the shop computer, reloaded: the code screen, not "you have no business"
-await pc.reload()
-await pc.locator('#second-code').waitFor()
+// the shop computer gets its internet back: the waiting sale is refused for now, and that is not held against the sale.
+// (The sign-in service ends password-only sessions once two-step sign-in is on, so the device shows the code screen
+// or, a moment later, the sign-in screen; never the business, and never "you have no business".)
+const gate = (q) => Promise.race([q.locator('#second-code').waitFor(), q.locator('#login-email').waitFor()])
+await pc.context().setOffline(false); await pc.evaluate(() => window.dispatchEvent(new Event('online')))
+await gate(pc)
+assert(JSON.stringify(await waiting(pc)) === '[{"attempts":0,"error":null}]', 'the waiting sale is untouched, not marked as refused: ' + JSON.stringify(await waiting(pc)))
+assert(sql(`select count(*) from sales where tenant_id='${T}'`) === '0', 'and nothing was sold with the password alone')
+await pc.reload(); await gate(pc)
 assert(await pc.locator('aside nav').count() === 0 && await pc.getByText('Open my business').count() === 0, 'no business screen and no "create a business" on the reloaded device')
 assert(await remembered(pc), 'the shop computer did not throw away what it remembers')
 await nextWindow()
-// the sign-in service ends password-only sessions once two-step sign-in is on: when this device next renews its session
-// it is back at the sign-in screen, and the password then leads to the code
-await Promise.race([pc.locator('#login-email').waitFor(), pc.locator('#second-code').waitFor()])
+await gate(pc)
 const signedOut = await pc.locator('#login-email').isVisible()
 if (signedOut) { await pc.fill('#login-email', mail); await pc.fill('#login-password', PASS); await pc.getByRole('button', { name: 'Sign in' }).last().click() }
 await pc.fill('#second-code', totp(secret)); await pc.getByRole('button', { name: 'Continue' }).click()
 await pc.locator('aside nav').waitFor()
-await pc.goto(APP + '/products'); await pc.locator('table tbody tr').first().waitFor()
+// with the code entered the waiting sale goes out by itself, once
+for (let i = 0; i < 50 && sql(`select count(*) from sales where tenant_id='${T}'`) === '0'; i++) await new Promise((r) => setTimeout(r, 1000))
+assert(sql(`select count(*) from sales where tenant_id='${T}'`) === '1', 'the sale made without internet arrived after the second step')
+await pc.waitForFunction(() => !document.body.innerText.includes('waiting to sync'))
+assert(JSON.stringify(await waiting(pc)) === '[]', 'nothing is left waiting')
 await pc.context().close(); await tablet.context().close()
-log(`devices signed in before it was switched on: asked for the code, nothing forgotten, PIN unchanged${signedOut ? ' (old session ended by the sign-in service)' : ''}`)
+log(`devices signed in before it was switched on: asked for the code${signedOut ? ' (after signing in again: the sign-in service ended the old session)' : ''}, nothing forgotten, PIN unchanged, the offline sale sent once`)
 
 // ---- sign out, sign in: the password alone opens nothing
 await p.getByRole('button', { name: 'Sign out' }).click()
@@ -156,6 +180,23 @@ assert(sql(`select count(*) from auth.mfa_factors where user_id='${U}'`) === '0'
 assert(sql(`select count(*) from audit_log where tenant_id='${T}' and action='staff.mfa_off' and reason='recovery code used'`) === '1', 'and it is in the audit log')
 await p.goto(APP + '/settings?tab=security'); await p.locator('#two-step-start').waitFor()
 log('lost phone: a recovery code signs in, two-step sign-in is off, on record')
+
+// ---- a manager switches it off for someone who is waiting at the code screen (lost phone, no recovery codes)
+await p.click('#two-step-start')
+const secret2 = (await p.locator('#two-step-secret').innerText()).trim()
+await p.fill('#two-step-code', totp(secret2)); await p.getByRole('button', { name: 'Switch on', exact: true }).click()
+await p.locator('#recovery-codes pre').waitFor(); await p.click('#codes-kept'); await p.locator('#two-step-on').waitFor()
+await p.getByRole('button', { name: 'Sign out' }).click()
+if (await p.locator('#confirm-yes').isVisible().catch(() => false)) await p.click('#confirm-yes')
+await p.locator('#login-email').waitFor()
+await p.fill('#login-email', mail); await p.fill('#login-password', PASS); await p.getByRole('button', { name: 'Sign in' }).last().click()
+await p.locator('#second-code').waitFor()
+sql(`delete from auth.mfa_factors where user_id='${U}'; delete from mfa_recovery_codes where user_id='${U}'`)   // what reset_member_mfa does
+await p.fill('#second-code', '123456'); await p.getByRole('button', { name: 'Continue' }).click()
+await p.locator('aside nav').waitFor()
+await p.reload(); await p.locator('aside nav').waitFor()
+assert(await p.locator('#second-code').count() === 0, 'no code is asked once a manager switched it off')
+log('switched off by a manager while the person waits at the code screen: the app opens')
 
 assert(pageErrors.length === 0, 'no page errors: ' + pageErrors.join(' | '))
 await browser.close()

@@ -108,7 +108,7 @@ export async function dropOutboxEntry(clientId: string) { await del(clientId, ou
 /** Sends as soon as the cloud is back, and retries every 30 seconds. */
 export function startOutbox() {
   onCloudChange(() => { if (isCloudUp()) void flushOutbox() })
-  supabase.auth.onAuthStateChange((e) => { if (e === 'SIGNED_IN' || e === 'TOKEN_REFRESHED') setTimeout(() => void flushOutbox(), 0) })
+  supabase.auth.onAuthStateChange((e) => { if (e === 'SIGNED_IN' || e === 'TOKEN_REFRESHED' || e === 'MFA_CHALLENGE_VERIFIED') setTimeout(() => void flushOutbox(), 0) })
   window.setInterval(() => void flushOutbox(), 30_000)
   void flushOutbox()
 }
