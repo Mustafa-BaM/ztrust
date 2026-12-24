@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { execFileSync, spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -206,6 +207,40 @@ for (const lang of ['ar', 'zh']) {
 }
 await p.evaluate(() => localStorage.setItem('zt.lang', 'en'))
 sql(`update tenants set settings = settings - 'receipt_langs' where id='${T}'`)
+
+// ---------- the shop logo: printed when this device can read it, left out (never waited for) when it cannot
+const logoPng = Buffer.from((await p.evaluate(() => {
+  const c = document.createElement('canvas'); c.width = 240; c.height = 120; const g = c.getContext('2d')
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 240, 120); g.fillStyle = '#000'; g.beginPath(); g.arc(60, 60, 50, 0, 7); g.fill(); g.fillRect(130, 20, 90, 80)
+  return c.toDataURL('image/png')
+})).split(',')[1], 'base64')
+const hanging = []
+const pictures = http.createServer((req, res) => {
+  if (req.url.startsWith('/shared')) { res.writeHead(200, { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' }); res.end(logoPng) }
+  else if (req.url.startsWith('/closed')) { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(logoPng) }
+  else hanging.push(res) // a link that never answers, like a logo in the cloud while the internet is down
+}).listen(9913, '127.0.0.1')
+const withLogo = async (url, name) => {
+  sql(`update tenants set settings = coalesce(settings, '{}'::jsonb) || jsonb_build_object('logo_mono_url', ${url ? `'${url}'` : 'null'}::text) where id='${T}'`)
+  await p.goto(`${APP}/sales`); await p.locator('tbody tr[tabindex="0"]').first().click()
+  const n = jobs.length, t0 = Date.now()
+  await p.getByRole('button', { name: 'Reprint (COPY)' }).click()
+  const r = receipt(await next(n + 1, `receipt, logo ${name}`), 576, `hub-print-logo-${name}`)
+  await p.keyboard.press('Escape')
+  return { rows: r.height, ms: Date.now() - t0 }
+}
+const none = await withLogo(null, 'none')
+const inline = await withLogo(`data:image/png;base64,${logoPng.toString('base64')}`, 'inline')
+const shared = await withLogo('http://127.0.0.1:9913/shared.png', 'shared')
+const closed = await withLogo('http://127.0.0.1:9913/closed.png', 'closed')
+const stuck = await withLogo('http://127.0.0.1:9913/never.png', 'stuck')
+assert(inline.rows > none.rows + 80 && shared.rows === inline.rows, `a logo this device can read is printed: ${none.rows} rows without, ${inline.rows} with, ${shared.rows} from a link`)
+assert(closed.rows === none.rows, 'a logo the other site does not share is left out, and the receipt still prints')
+assert(stuck.rows === none.rows && stuck.ms < 9000, `a logo that never arrives is left out after a short wait (${stuck.ms} ms), and the receipt still prints`)
+assert(await dialogs() === 0, 'none of these opened the print dialog')
+hanging.forEach((r) => r.destroy()); pictures.close()
+sql(`update tenants set settings = settings - 'logo_mono_url' where id='${T}'`)
+log(`logo: printed from the receipt settings (${inline.rows - none.rows} rows); left out when it cannot be read or does not arrive (${stuck.ms} ms), never held back`)
 
 // ---------- cash out, a cash refund and an opening without a sale: each is on record, and each opens the drawer
 await p.goto(APP + '/shift'); await p.getByText('Current shift').waitFor()

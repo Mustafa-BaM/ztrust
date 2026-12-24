@@ -31,8 +31,10 @@ function readable(src: string): Promise<HTMLImageElement | null> {
   return new Promise((done) => {
     const img = new Image()
     if (!src.startsWith('data:')) img.crossOrigin = 'anonymous'
-    img.onload = () => done(img.naturalWidth ? img : null)
-    img.onerror = () => done(null)
+    // no internet or a slow link: the receipt prints without the picture instead of waiting for it
+    const late = setTimeout(() => done(null), 2500)
+    img.onload = () => { clearTimeout(late); done(img.naturalWidth ? img : null) }
+    img.onerror = () => { clearTimeout(late); done(null) }
     img.src = src
   })
 }

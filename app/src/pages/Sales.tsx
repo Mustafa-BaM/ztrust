@@ -334,6 +334,7 @@ function SaleDetail({ sale, tz, onClose, onChanged }: { sale: Sale; tz: string; 
     setBusy(true)
     try {
       const r = await approval.run(() => rpc<Sale>('receive_payment', { p_sale: sale.id, p_tender: tender, p_amount: v, p_reference: null, p_shift: shift }))
+      if (r && tender === 'cash') void openDrawer(uuid())
       if (r) { setModeRaw(null); await onChanged(sale.id) }
     } finally { setBusy(false) }
   }

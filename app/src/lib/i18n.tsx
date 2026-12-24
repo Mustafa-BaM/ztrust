@@ -36,7 +36,7 @@ export const dateLocale = (): string | undefined => { const l = read(); return l
 
 /** What a business prints its documents in: English with Arabic, one of them, the language of the app, or that language with English beside it. */
 export type PrintLangs = 'both' | 'en' | 'ar' | 'ui' | 'ui_en'
-const ARABIC_COUNTRIES = new Set(['KW', 'SA', 'AE', 'QA', 'BH', 'OM', 'EG', 'JO', 'LB', 'IQ', 'YE', 'SY', 'LY', 'TN', 'DZ', 'MA', 'SD', 'PS', 'MR'])
+export const ARABIC_COUNTRIES = new Set(['KW', 'SA', 'AE', 'QA', 'BH', 'OM', 'EG', 'JO', 'LB', 'IQ', 'YE', 'SY', 'LY', 'TN', 'DZ', 'MA', 'SD', 'PS', 'MR'])
 /** The printing languages of a business. Until it chooses: English with Arabic where Arabic is the language of the country, elsewhere the app's language with English as the second one. */
 export const printLangs = (tn: { settings?: { receipt_langs?: PrintLangs } | null; default_language?: string; country_code?: string } | null | undefined): PrintLangs =>
   tn?.settings?.receipt_langs ?? (tn?.default_language === 'ar' || ARABIC_COUNTRIES.has(tn?.country_code ?? '') ? 'both' : 'ui_en')
