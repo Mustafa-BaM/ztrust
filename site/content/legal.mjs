@@ -26,12 +26,12 @@ export default {
           'We do not sell your information, and we do not use it for advertising.',
         ]],
         ['Technical information', [
-          'When the app meets a fault, it sends us a short report: the fault message, the screen it happened on, the app version, the language and the type of browser. E-mail addresses, long numbers and sign-in tokens are blanked on your device before the report is sent. Reports are deleted after 60 days.',
+          'When the app meets a fault, it sends us a short report: the fault message, the screen it happened on, the app version, the language, the type of browser and, when you are signed in, the identifiers of your account and your business. E-mail addresses, long numbers and sign-in tokens are blanked on your device before the report is sent. Reports are deleted after 60 days.',
           'The companies that host the service keep ordinary server logs, which include internet addresses (IP), for security and fault-finding.',
         ]],
         ['What is kept on your device', [
           'The app keeps on your device what it needs to work: that you are signed in, your language and display choices, a copy of your catalogue, and sales made while offline until they are sent. We use no advertising cookies and no visitor tracking on the app or on this website.',
-          'This website loads its fonts from Google Fonts, so your browser contacts Google when it opens a page.',
+          'The app and this website load their fonts from Google Fonts, so your browser contacts Google when it opens them.',
         ]],
         ['Who else handles the information', [
           'We use service providers to run Z Trust: Supabase (database, sign-in and file storage) and Cloudflare (delivery of the app and this website). They act on our instructions. Backup copies, when taken, are encrypted.',
@@ -117,12 +117,12 @@ export default {
           'لا نبيع معلوماتك، ولا نستخدمها في الإعلانات.',
         ]],
         ['المعلومات التقنية', [
-          'عند حدوث عطل في التطبيق، يرسل إلينا تقريراً قصيراً: رسالة العطل، والشاشة التي حدث فيها، وإصدار التطبيق، واللغة، ونوع المتصفح. تُحجب عناوين البريد والأرقام الطويلة ورموز الدخول على جهازك قبل إرسال التقرير. تُحذف التقارير بعد 60 يوماً.',
+          'عند حدوث عطل في التطبيق، يرسل إلينا تقريراً قصيراً: رسالة العطل، والشاشة التي حدث فيها، وإصدار التطبيق، واللغة، ونوع المتصفح، ومعرّف حسابك ومعرّف نشاطك إذا كنت مسجّل الدخول. تُحجب عناوين البريد والأرقام الطويلة ورموز الدخول على جهازك قبل إرسال التقرير. تُحذف التقارير بعد 60 يوماً.',
           'الشركات التي تستضيف الخدمة تحتفظ بسجلات الخوادم المعتادة، وفيها عناوين الإنترنت (IP)، لأغراض الأمان وتتبّع الأعطال.',
         ]],
         ['ما يُحفظ على جهازك', [
           'يحفظ التطبيق على جهازك ما يحتاجه ليعمل: أنك مسجّل الدخول، واختياراتك للغة والعرض، ونسخة من قائمة أصنافك، والمبيعات التي تمت بلا إنترنت إلى أن تُرسَل. لا نستخدم ملفات ارتباط إعلانية ولا تتبّعاً للزوار، لا في التطبيق ولا في هذا الموقع.',
-          'يحمّل هذا الموقع خطوطه من Google Fonts، فيتصل متصفحك بـGoogle عند فتح الصفحة.',
+          'يحمّل التطبيق وهذا الموقع خطوطهما من Google Fonts، فيتصل متصفحك بـGoogle عند فتحهما.',
         ]],
         ['من يعالج المعلومات غيرنا', [
           'نستعين بمزوّدي خدمات لتشغيل «زد ترست»: Supabase (قاعدة البيانات وتسجيل الدخول وتخزين الملفات) وCloudflare (إيصال التطبيق وهذا الموقع). يعملون وفق تعليماتنا. النسخ الاحتياطية، عند أخذها، تكون مشفّرة.',

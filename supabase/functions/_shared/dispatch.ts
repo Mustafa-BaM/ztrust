@@ -30,7 +30,8 @@ export function privateAddress(ip: string): boolean {
   const v6 = ip.toLowerCase()
   return v6 === '::' || v6 === '::1' || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || v6.startsWith('ff') || v6.startsWith('64:ff9b:')
 }
-export type Resolve = (host: string) => Promise<string[]>
+/** The addresses a name points to; null when names cannot be looked up in this runtime (the address is then judged by its text alone). */
+export type Resolve = (host: string) => Promise<string[] | null>
 /** Why this address may not be called, or null when it may. `resolve` looks the name up (Deno.resolveDns in the Edge Function). */
 export async function refusedUrl(raw: string, resolve?: Resolve): Promise<string | null> {
   let u: URL
@@ -39,9 +40,9 @@ export async function refusedUrl(raw: string, resolve?: Resolve): Promise<string
   const host = u.hostname.replace(/^\[|\]$/g, '')
   if (/^[\d.]+$/.test(host) || host.includes(':') || !host.includes('.') || /\.(local|localhost|internal|intranet|lan|home|corp)$/i.test(host)) return 'not a public address'
   if (resolve) {
-    let ips: string[]
+    let ips: string[] | null
     try { ips = await resolve(host) } catch { return 'the name could not be looked up' }
-    if (!ips.length || ips.some(privateAddress)) return 'the name points to a private address'
+    if (ips && (!ips.length || ips.some(privateAddress))) return ips.length ? 'the name points to a private address' : 'the name does not exist'
   }
   return null
 }

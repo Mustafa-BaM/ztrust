@@ -1,7 +1,7 @@
 -- Z Trust: deploy part 50 = migration 20261118000050_monitoring_hardening.sql
 -- (numbered 50 on purpose: it does not depend on the package migrations numbered 39 to 41 and does not get in their way)
 -- Errors from people's browsers kept for the operator; approval PINs moved out of reach of staff; nobody raises their own
--- access; credit limits; two helpers that answered for any business; webhook addresses; fixed search path on every function.
+-- access; a limit on wrong PIN tries; credit limits; three helpers that answered for any business; webhook addresses; fixed search path on every function.
 -- Run it once, as one statement batch, on a database that has parts 1 to 9. It is safe to run again.
 -- Errors seen in people's browsers are kept for the operator, and trigger functions get a fixed search path.
 
@@ -34,15 +34,17 @@ create or replace function public.log_client_error(p jsonb) returns void
 language plpgsql security definer set search_path = public as $$
 declare v_msg text := left(btrim(coalesce(p->>'message', '')), 500); v_route text := left(coalesce(p->>'route', ''), 120);
         v_kind text := case when p->>'kind' in ('error', 'promise', 'render') then p->>'kind' else 'error' end;
-        v_fp text; v_tenant uuid;
+        v_fp text; v_tenant uuid; v_today integer;
 begin
   if v_msg = '' then return; end if;
   v_fp := md5(v_kind || '|' || v_msg || '|' || split_part(coalesce(p->>'stack', ''), E'\n', 2) || '|' || v_route);
   -- a known error today: count it and stop
   update client_errors set hits = hits + 1, last_seen = now() where day = current_date and fingerprint = v_fp;
   if found then return; end if;
-  -- a flood (a broken release, or somebody calling this in a loop) cannot fill the database: 300 distinct errors a day
-  if (select count(*) from client_errors where day = current_date) >= 300 then return; end if;
+  -- a flood (a broken release, or somebody calling this in a loop) cannot fill the database: in a day, 100 distinct errors
+  -- from signed-out callers and 300 from signed-in ones, counted apart so one cannot crowd out the other
+  select count(*) into v_today from client_errors where day = current_date and (user_id is null) = (auth.uid() is null);
+  if (auth.uid() is null and v_today >= 100) or v_today >= 300 then return; end if;
   -- the business is recorded only when the caller really belongs to it
   begin v_tenant := nullif(p->>'tenant', '')::uuid; exception when others then v_tenant := null; end;
   if v_tenant is not null and not is_member(v_tenant) then v_tenant := null; end if;
@@ -105,16 +107,79 @@ insert into public.member_pins(tenant_id, user_id, pin_hash)
 select tenant_id, user_id, pin_hash from public.memberships where pin_hash like '$2%' on conflict (tenant_id, user_id) do nothing;
 update public.memberships set pin_hash = 'set' where pin_hash like '$2%';
 
--- the three places that check a PIN read the hash from its new home (patched in place, whatever version is installed)
-do $$ declare f regprocedure; d text; n text;
+-- Wrong tries are limited: 8 in 10 minutes for whoever is asking, then a 10-minute stop. A refused call is rolled back, so the
+-- count cannot be kept in a table; sequences are the one thing a rolled-back call still leaves behind. 256 pairs of them
+-- (window start, wrong tries), picked by business and caller.
+create schema if not exists zt_guard;
+revoke all on schema zt_guard from public, anon, authenticated;
+do $$ begin
+  for i in 0..255 loop
+    execute format('create sequence if not exists zt_guard.t_%s minvalue 0 start 0', lpad(i::text, 3, '0'));
+    execute format('create sequence if not exists zt_guard.c_%s minvalue 1 start 1', lpad(i::text, 3, '0'));
+  end loop;
+end $$;
+
+-- who, among the people allowed to approve this, has this PIN (p_not: someone who may not approve their own work)
+create or replace function public._pin_match(p_tenant uuid, p_pin text, p_perm text, p_value numeric, p_not uuid default null) returns uuid
+language plpgsql security definer set search_path = public, extensions as $$
+declare v uuid; b text := lpad((hashtext(p_tenant::text || coalesce(auth.uid()::text, ''))::bigint & 255)::text, 3, '0');
+        v_now bigint := extract(epoch from clock_timestamp())::bigint; v_start bigint; v_n bigint; v_called boolean;
 begin
-  foreach f in array array['public._require(uuid,text,numeric,text)', 'public.approve_po(uuid,text)', 'public.post_journal_draft(uuid,text)']::regprocedure[] loop
-    d := pg_get_functiondef(f);
-    n := regexp_replace(d, 'm\.pin_hash is not null\s+and m\.pin_hash = crypt\(p_pin, m\.pin_hash\)',
-           'exists (select 1 from member_pins mp where mp.tenant_id = m.tenant_id and mp.user_id = m.user_id and mp.pin_hash = crypt(p_pin, mp.pin_hash))', 'g');
+  execute format('select last_value from zt_guard.t_%s', b) into v_start;
+  if v_now - v_start >= 600 then
+    perform setval(format('zt_guard.t_%s', b)::regclass, v_now);
+    perform setval(format('zt_guard.c_%s', b)::regclass, 1, false);
+  else
+    execute format('select last_value, is_called from zt_guard.c_%s', b) into v_n, v_called;
+    if v_called and v_n >= 8 then
+      raise log 'approval PIN stopped after wrong tries: business % caller %', p_tenant, auth.uid();
+      raise exception 'too many wrong PINs. Wait 10 minutes and try again.' using errcode = 'ZT429';
+    end if;
+  end if;
+  select m.user_id into v from memberships m
+   where m.tenant_id = p_tenant and m.is_active and (p_not is null or m.user_id <> p_not)
+     and exists (select 1 from member_pins mp where mp.tenant_id = m.tenant_id and mp.user_id = m.user_id and mp.pin_hash = crypt(p_pin, mp.pin_hash))
+     and role_has(p_tenant, m.role, p_perm)
+     and (role_limit(p_tenant, m.role, p_perm) is null or p_value is null or p_value <= role_limit(p_tenant, m.role, p_perm))
+   limit 1;
+  if v is null then perform nextval(format('zt_guard.c_%s', b)::regclass); end if;
+  return v;
+end $$;
+revoke execute on function public._pin_match(uuid, text, text, numeric, uuid) from public, anon, authenticated;
+
+create or replace function public._require(p_tenant uuid, p_perm text, p_value numeric, p_pin text) returns uuid
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_role text := my_role(p_tenant);
+  v_lim numeric;
+  v_approver uuid;
+begin
+  if v_role is null then raise exception 'not a member of this business' using errcode = '42501'; end if;
+  if role_has(p_tenant, v_role, p_perm) then
+    v_lim := role_limit(p_tenant, v_role, p_perm);
+    if v_lim is null or p_value is null or p_value <= v_lim then return null; end if;
+  end if;
+  if p_pin is null or length(p_pin) < 4 then
+    raise exception 'APPROVAL_REQUIRED:%', p_perm using errcode = 'ZT401';
+  end if;
+  v_approver := _pin_match(p_tenant, p_pin, p_perm, p_value);
+  if v_approver is null then
+    raise exception 'APPROVAL_DENIED:%', p_perm using errcode = 'ZT403';
+  end if;
+  return v_approver;
+end $$;
+
+-- the two "someone else must approve" checks use the same PIN check (patched in place, whatever version is installed)
+do $$ declare r record; d text; n text;
+begin
+  for r in select * from (values
+      ('public.approve_po(uuid,text)'::regprocedure,         $q$v_appr := _pin_match(o.tenant_id, p_pin, 'purchase.approve', o.total, o.created_by);$q$),
+      ('public.post_journal_draft(uuid,text)'::regprocedure, $q$v_appr := _pin_match(d.tenant_id, p_pin, 'finance.post', d.total, d.created_by);$q$)) x(f, call) loop
+    d := pg_get_functiondef(r.f);
+    n := regexp_replace(d, 'select m\.user_id into v_appr from memberships m.*?limit 1;', r.call);
     if n = d then
-      if d like '%from member_pins mp%' then continue; end if;   -- already done
-      raise exception 'could not move the PIN check of %', f;
+      if d like '%_pin_match(%' then continue; end if;   -- already done
+      raise exception 'could not move the PIN check of %', r.f;
     end if;
     execute n;
   end loop;
@@ -157,27 +222,27 @@ begin
   -- the server's own functions and the dashboard are trusted; these rules are for what arrives straight from the app
   if current_setting('zt.trusted', true) = 'on' or current_user in ('postgres', 'service_role', 'supabase_admin') then return new; end if;
   if tg_op = 'INSERT' then
-    if new.pin_hash is not null then raise exception 'a PIN is set only by its owner' using errcode = 'ZT403'; end if;
+    if new.pin_hash is not null then raise exception 'a PIN is set only by its owner' using errcode = '42501'; end if;
     if not can_grant_role(new.tenant_id, new.role) then
-      raise exception 'only the owner, or someone who holds the same authority, can give this role' using errcode = 'ZT403';
+      raise exception 'only the owner, or someone who holds the same authority, can give this role' using errcode = '42501';
     end if;
     return new;
   end if;
-  if new.tenant_id <> old.tenant_id or new.user_id <> old.user_id then raise exception 'a staff record cannot be moved' using errcode = 'ZT403'; end if;
+  if new.tenant_id <> old.tenant_id or new.user_id <> old.user_id then raise exception 'a staff record cannot be moved' using errcode = '42501'; end if;
   if new.pin_hash is distinct from old.pin_hash and new.pin_hash is not null then
-    raise exception 'a PIN is set only by its owner' using errcode = 'ZT403';
+    raise exception 'a PIN is set only by its owner' using errcode = '42501';
   end if;
   if old.user_id = auth.uid() and (new.role <> old.role or new.branch_ids is distinct from old.branch_ids or new.is_active <> old.is_active) then
-    raise exception 'you cannot change your own role or access' using errcode = 'ZT403';
+    raise exception 'you cannot change your own role or access' using errcode = '42501';
   end if;
   if new.role <> old.role and not (can_grant_role(new.tenant_id, new.role) and can_grant_role(new.tenant_id, old.role)) then
-    raise exception 'only the owner, or someone who holds the same authority, can give this role' using errcode = 'ZT403';
+    raise exception 'only the owner, or someone who holds the same authority, can give this role' using errcode = '42501';
   end if;
   -- stopping someone's access is always open to whoever manages staff (and is written to the audit log); giving access back,
   -- changing branches or clearing the PIN of someone who holds more authority is not
   if (new.pin_hash is distinct from old.pin_hash or new.branch_ids is distinct from old.branch_ids or (new.is_active and not old.is_active))
      and not can_grant_role(new.tenant_id, old.role) then
-    raise exception 'only the owner, or someone who holds the same authority, can change this person''s access' using errcode = 'ZT403';
+    raise exception 'only the owner, or someone who holds the same authority, can change this person''s access' using errcode = '42501';
   end if;
   return new;
 end $$;
@@ -189,30 +254,39 @@ language plpgsql set search_path = public as $$
 begin
   if current_setting('zt.trusted', true) = 'on' or current_user in ('postgres', 'service_role', 'supabase_admin') then return old; end if;
   if not can_grant_role(old.tenant_id, old.role) then
-    raise exception 'only the owner, or someone who holds the same authority, can change this person''s access' using errcode = 'ZT403';
+    raise exception 'only the owner, or someone who holds the same authority, can change this person''s access' using errcode = '42501';
   end if;
   return old;
 end $$;
 drop trigger if exists guard_membership_delete on public.memberships;
 create trigger guard_membership_delete before delete on public.memberships for each row execute function public.guard_membership_delete();
 
--- every change of role or access is written to the audit log, so the owner sees who changed whom
+-- every member added or removed and every change of role or access is written to the audit log: the owner sees who did what to whom
 create or replace function public.audit_membership() returns trigger
 language plpgsql security definer set search_path = public as $$
+declare m memberships%rowtype; v_what text;
 begin
-  if new.role <> old.role or new.is_active <> old.is_active or new.branch_ids is distinct from old.branch_ids
-     or (old.pin_hash is not null and new.pin_hash is null) then
-    perform _audit(new.tenant_id, null, 'staff.access', 'membership', new.user_id, null,
-                   case when new.role <> old.role then old.role || ' → ' || new.role
-                        when new.is_active <> old.is_active then case when new.is_active then 'access restored' else 'access stopped' end
-                        when old.pin_hash is not null and new.pin_hash is null then 'PIN cleared' else 'branches changed' end,
-                   null, jsonb_build_object('name', new.display_name, 'role', new.role, 'was', old.role, 'active', new.is_active));
+  if tg_op = 'DELETE' then m := old; v_what := 'removed (' || old.role || ')';
+  elsif tg_op = 'INSERT' then
+    if new.role = 'owner' then return null; end if;   -- a new business: nothing to tell
+    m := new; v_what := 'added as ' || new.role;
+  else
+    m := new;
+    v_what := case when new.role <> old.role then old.role || ' → ' || new.role
+                   when new.is_active <> old.is_active then case when new.is_active then 'access restored' else 'access stopped' end
+                   when old.pin_hash is not null and new.pin_hash is null then 'PIN cleared'
+                   when new.branch_ids is distinct from old.branch_ids then 'branches changed' end;
+    if v_what is null then return null; end if;
   end if;
+  if not exists (select 1 from tenants where id = m.tenant_id) then return null; end if;   -- the whole business is being removed
+  perform _audit(m.tenant_id, null, 'staff.access', 'membership', m.user_id, null, v_what, null,
+                 jsonb_build_object('name', m.display_name, 'role', m.role, 'active', m.is_active)
+                 || case when tg_op = 'UPDATE' then jsonb_build_object('was', old.role) else '{}'::jsonb end);
   return null;
 end $$;
 revoke execute on function public.audit_membership() from public, anon, authenticated;
 drop trigger if exists audit_membership on public.memberships;
-create trigger audit_membership after update on public.memberships for each row execute function public.audit_membership();
+create trigger audit_membership after insert or update or delete on public.memberships for each row execute function public.audit_membership();
 
 -- ============================== customers: a credit limit or a price list is set only by someone who manages customers
 -- Anyone who sells may add a customer; they could add one with any credit limit and then sell on account with no approval.
@@ -221,18 +295,19 @@ language plpgsql set search_path = public as $$
 begin
   if current_setting('zt.trusted', true) = 'on' or current_user in ('postgres', 'service_role', 'supabase_admin') then return new; end if;
   if (coalesce(new.credit_limit, 0) <> 0 or new.price_list_id is not null) and not has_perm(new.tenant_id, 'customers.manage') then
-    raise exception 'only someone who manages customers can set a credit limit or a price list' using errcode = 'ZT403';
+    raise exception 'only someone who manages customers can set a credit limit or a price list' using errcode = '42501';
   end if;
   return new;
 end $$;
 drop trigger if exists guard_customer_insert on public.customers;
 create trigger guard_customer_insert before insert on public.customers for each row execute function public.guard_customer_insert();
 
--- ============================== two helpers answered for any business
--- customer_points and recipe_cost took an id and answered whoever asked. They now run with the caller's own access, so the
+-- ============================== three helpers answered for any business
+-- customer_points, recipe_cost and package_session_value took an id and answered whoever asked. They now run with the caller's own access, so the
 -- row rules decide; called from inside a sale they behave as before.
 alter function public.customer_points(uuid) security invoker;
 alter function public.recipe_cost(uuid) security invoker;
+alter function public.package_session_value(uuid, integer) security invoker;
 
 -- ============================== webhooks go to public https addresses only
 -- The address was accepted as long as it started with http: a server-side request could be pointed at an internal address.

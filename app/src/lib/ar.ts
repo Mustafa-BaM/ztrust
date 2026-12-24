@@ -2721,4 +2721,5 @@ export const ar: Record<string, string> = {
   'This person is already in the business. Change their role in Settings.': 'هذا الشخص موجود في النشاط من قبل. غيّر دوره من الإعدادات.',
   'enter a full URL starting with https://': 'أدخل العنوان كاملاً، يبدأ بـ https://',
   'Staff role or access changed': 'تغيير دور موظف أو وصوله',
+  'too many wrong PINs. Wait 10 minutes and try again.': 'محاولات كثيرة برمز سري خاطئ. انتظر 10 دقائق ثم حاول مرة أخرى.',
 }
