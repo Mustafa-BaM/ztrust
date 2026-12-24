@@ -1,6 +1,6 @@
 {
   "name": "z-trust-hub",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Z Trust Branch Hub: local-network kitchen, printing and sync that keeps working without internet",
   "type": "module",
   "bin": {

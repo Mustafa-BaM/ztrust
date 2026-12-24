@@ -357,10 +357,10 @@ export const REPORTS: ReportDef[] = [
     } },
   { id: 'tax_rates', label: 'Tax by rate', group: 'finance', show: () => true,
     load: async (c) => {
-      const data = R.rollup(await R.taxByRate(c.range, c.opts), (x) => `${x.tax_rate}|${x.kind}`, ['taxable', 'tax', 'total'])
+      const data = R.rollup(await R.taxByRate(c.range, c.opts), (x) => `${x.tax_rate}|${x.kind}|${x.tax_exempt}`, ['taxable', 'tax', 'total'])
       const what = (k: R.TaxRow['kind']) => (k === 'prepaid' ? ` · ${c.t('packages sold')}` : k === 'redeemed' ? ` · ${c.t('package sessions used')}` : '')
       return { columns: [text('rate', c.t('Rate')), money('taxable', c.t('Before {tax}', { tax: c.tax })), money('tax', c.tax), money('total', c.t('With {tax}', { tax: c.tax }))],
-        rows: data.sort((a, b) => n(a.tax_rate) - n(b.tax_rate) || a.kind.localeCompare(b.kind)).map((x) => ({ rate: `${n(x.tax_rate)}%${what(x.kind)}`, taxable: n(x.taxable), tax: n(x.tax), total: n(x.total) })),
+        rows: data.sort((a, b) => n(a.tax_rate) - n(b.tax_rate) || a.kind.localeCompare(b.kind)).map((x) => ({ rate: `${n(x.tax_rate)}%${n(x.tax_rate) === 0 && c.tenant.vat_rate > 0 ? ` · ${x.tax_exempt ? c.t('exempt') : c.t('zero-rated')}` : ''}${what(x.kind)}`, taxable: n(x.taxable), tax: n(x.tax), total: n(x.total) })),
         notes: [c.t('Refunds are taken off. Tax on a package is charged when it is sold; the sessions used later carry none. Gift cards carry no tax and are left out.')] }
     } },
   { id: 'exp_account', label: 'Expenses by account', group: 'finance', show: (s) => s.can('finance.view'), load: expenses('account') },

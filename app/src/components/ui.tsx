@@ -44,6 +44,7 @@ const PERM_LABEL: Record<string, string> = {
   'sale.cancel': 'Cancel a paid invoice',
   'sale.over_credit': 'Sale above the customer credit limit',
   'drawer.no_sale': 'Open the drawer without a sale',
+  'sale.open_item': 'Sell an item that is not in the catalogue',
 }
 
 /** Asks a supervisor or manager for their PIN, then retries the action with it. */

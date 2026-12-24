@@ -5,11 +5,13 @@ import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { configureHub, hubSettings, useHub } from '../lib/hub'
 import { useT } from '../lib/i18n'
 import { LockIcon, NAV_GROUPS, useNav } from '../lib/nav'
-import { flushOutbox, useOnline, useOutboxCount } from '../lib/offline'
+import { isCloudUp, probeCloud, useOnline } from '../lib/net'
+import { flushOutbox, pendingFor, useOutboxCount } from '../lib/offline'
 import { usePrefs } from '../lib/prefs'
 import { useSession } from '../lib/session'
 import { rpc } from '../lib/supabase'
 import { CommandPalette } from './CommandPalette'
+import { useConfirm } from './Confirm'
 import { Help } from './Help'
 import { ThemePicker } from './ThemePicker'
 import { Logo } from './ui'
@@ -26,11 +28,9 @@ export default function Layout() {
   const loc = useLocation()
   const nav = useNav()
   const { prefs, set } = usePrefs()
-  const browserOnline = useOnline()
-  const hubState = useHub()
-  // behind a hub, "online" means the cloud is reachable, not just the shop Wi-Fi
-  const online = hubState.status === 'connected' ? Boolean(hubState.cloudOnline) && browserOnline : browserOnline
+  const online = useOnline()
   const queued = useOutboxCount()
+  const confirm = useConfirm()
   const [palette, setPalette] = useState(false)
   const [wide, setWide] = useState(() => matchMedia('(min-width: 1180px)').matches)
   useEffect(() => { const m = matchMedia('(min-width: 1180px)'); const f = () => setWide(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f) }, [])
@@ -49,6 +49,12 @@ export default function Layout() {
   }, [tid, plan, loc.pathname === '/subscription', loc.pathname === '/pos'])   // eslint-disable-line react-hooks/exhaustive-deps
   const renews = s.tenant?.plan_renews_at
   const lapsed = Boolean(plan && plan !== 'trial' && plan !== 'free' && renews && new Date(renews).getTime() < Date.now())
+  async function signOut() {
+    const n = s.session ? await pendingFor(s.session.user.id) : 0
+    if (n > 0 && !(await confirm({ title: t('Sign out'), body: t('{n} sales on this device have not been sent yet. They stay here and are sent only when you sign in on this device again. Sign out?', { n }), confirmLabel: t('Sign out'), danger: true }))) return
+    if (!isCloudUp() && !(await confirm({ title: t('Sign out'), body: t('There is no internet. You cannot sign in again until it is back. Sign out?'), confirmLabel: t('Sign out'), danger: true }))) return
+    await s.signOut()
+  }
   const initials = (s.member?.display_name || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
 
   useEffect(() => {
@@ -88,7 +94,7 @@ export default function Layout() {
             {open ? <PanelLeftClose size={19} className="flip-rtl" aria-hidden="true" /> : <PanelLeftOpen size={19} className="flip-rtl" aria-hidden="true" />}<span>{t(open ? 'Collapse' : 'Expand')}</span>
           </button>
           <LangPicker className="rail-btn" iconSize={19} />
-          <button className="rail-btn" onClick={() => void s.signOut()} title={t('Sign out')}><LogOut size={19} strokeWidth={1.8} className="flip-rtl" aria-hidden="true" /><span>{t('Sign out')}</span></button>
+          <button className="rail-btn" onClick={() => void signOut()} title={t('Sign out')}><LogOut size={19} strokeWidth={1.8} className="flip-rtl" aria-hidden="true" /><span>{t('Sign out')}</span></button>
           <div className="me"><div className="avatar" title={`${s.member?.display_name} · ${s.roleName(s.role, lang)}`}>{initials}</div>
             {open && <span className="me-txt"><b>{s.member?.display_name}</b><small>{s.roleName(s.role, lang)}</small></span>}</div>
         </div>
@@ -116,7 +122,7 @@ export default function Layout() {
             {s.tenant?.plan === 'trial' && (s.role === 'owner'
               ? <Link to="/subscription" className="tb-chip amber">{trialDays >= 0 ? t('Trial: {n} days left', { n: trialDays }) : t('Trial ended — choose a plan')}</Link>
               : trialDays >= 0 && <span className="tb-chip amber">{t('Trial: {n} days left', { n: trialDays })}</span>)}
-            <button className={`status ${online ? 'ok' : 'off'}`} onClick={() => void flushOutbox()} title={t('Sync now')}>
+            <button className={`status ${online ? 'ok' : 'off'}`} onClick={() => void probeCloud().then(flushOutbox)} title={t('Sync now')}>
               <i />{online ? t('Online') : t('Offline')}{queued > 0 && <em>{t('{n} waiting to sync', { n: queued })}</em>}
             </button>
             <Help />
@@ -126,6 +132,7 @@ export default function Layout() {
         <HubPairPrompt />
         <main className="content"><Outlet /></main>
       </div>
+      {confirm.element}
       {palette && <CommandPalette nav={nav} onClose={() => setPalette(false)} />}
     </div>
   )
@@ -136,7 +143,15 @@ function HubPairPrompt() {
   const { t } = useT()
   const hub = useHub()
   const [code, setCode] = useState('')
-  if (!(hub.status === 'error' && hub.error === 'pairing_code')) return null
+  if (hub.status !== 'error') return null
+  if (hub.error === 'insecure') return (
+    <div className="pair-bar"><span>{t('This browser does not let the app reach the branch hub from here. Open the hub address on this device instead:')}</span>
+      <a href={hub.url ?? ''}>{hub.url}</a></div>
+  )
+  if (hub.error === 'pairing_blocked') return (
+    <div className="pair-bar"><span>{t('Too many wrong pairing codes. Wait 5 minutes.')}</span>
+      <button className="small" onClick={() => configureHub(hubSettings().url, null)}>{t('Try again')}</button></div>
+  )
   return (
     <form className="pair-bar" onSubmit={(e) => { e.preventDefault(); configureHub(hubSettings().url, code) }}>
       <span>{t('This device is on the branch hub network. Enter the pairing code shown by the hub:')}</span>

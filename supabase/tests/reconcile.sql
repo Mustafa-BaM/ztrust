@@ -9,7 +9,7 @@ select s.number, s.total, coalesce(sum(p.amount) filter (where p.delivery_id is 
   from sales s left join payments p on p.sale_id = s.id where s.doc_type = 'invoice' group by s.id
  having s.total <> coalesce(sum(p.amount) filter (where p.delivery_id is null), 0) limit 10;
 \echo '--- 4. VAT in the ledger <> VAT on documents'
-with doc as (select tenant_id, sum(case when doc_type = 'invoice' then tax_total else -tax_total end) v from sales group by 1),
+with doc as (select tenant_id, sum(v) v from (select tenant_id, case when doc_type = 'invoice' then tax_total else -tax_total end v from sales union all select tenant_id, vat from debit_notes) x group by 1),
      gl as (select jl.tenant_id, sum(jl.credit - jl.debit) v from journal_lines jl join accounts a on a.id = jl.account_id where a.system_key = 'vat_payable' group by 1)
 select doc.tenant_id, doc.v as documents, gl.v as ledger from doc left join gl using (tenant_id) where doc.v <> coalesce(gl.v, 0) limit 10;
 \echo '--- 5. revenue in the ledger <> net of sold lines (vouchers and prepaid packages are liabilities, released packages are revenue)'

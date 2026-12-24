@@ -22,6 +22,11 @@ that goes with it; the app from before keeps working on it. To read the errors: 
 client_errors order by last_seen desc limit 50;` in the SQL editor. The Edge Functions `invite-staff` and `dispatch-events` changed with it
 (`supabase functions deploy invite-staff dispatch-events`).
 
+`part51.sql` (migration 0051: cash moves only inside the person's own open shift; store credit, exchanges, refunds and payment links cannot create money;
+an item outside the catalogue needs approval; expenses and supplier payments can come from the safe; sales made without internet keep their time and price)
+and `part52.sql` (migration 0052: the tax return by rate, zero-rated and exempt apart) need every part up to 50, in this order, and go in before the app that goes with them.
+What staff will notice: a cash sale, refund or collection asks for an open shift, and an expense paid from the drawer lowers the cash expected at closing.
+
 After part 50, and after every part applied later, this must return no rows. A row means a later change brought back a function
 that checks approval PINs against the staff table, where the hash no longer is, and approvals by PIN would be refused:
 `select proname from pg_proc where pronamespace = 'public'::regnamespace and prosrc ~ 'crypt\(p_pin, m\.pin_hash\)';`

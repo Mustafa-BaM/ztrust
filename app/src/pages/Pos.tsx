@@ -13,12 +13,13 @@ import { PrintReceipt, Receipt, type ReceiptData } from '../components/Receipt'
 import { ApprovalDialog, Empty, Modal, modalOpen, useApproval } from '../components/ui'
 import { loc, useName, useT } from '../lib/i18n'
 import { calcCart, calcLine, fmt, num, pgRound, toMinor } from '../lib/money'
-import { hubConnected, hubSend, useHub } from '../lib/hub'
-import { enqueueSale, loadCatalog, saveCatalog, useOnline, type Catalog } from '../lib/offline'
+import { hubConnected, hubPaired, sendTickets, useHub } from '../lib/hub'
+import { isCloudUp, isNetworkError, reportCloud, useOnline } from '../lib/net'
+import { enqueueSale, loadCatalog, saveCatalog, type Catalog } from '../lib/offline'
 import { applyPromotions } from '../lib/promotions'
 import { useSession } from '../lib/session'
 import { getShift, norm } from '../lib/shift'
-import { friendly, parseError, publicAppUrl, rpc, supabase, uuid } from '../lib/supabase'
+import { copyText, fetchAll, friendly, parseError, publicAppUrl, rpc, supabase, uuid } from '../lib/supabase'
 import { taxLabel } from '../lib/tax'
 import { shopTz } from '../lib/tz'
 import type { CartLine, Customer, CustomerPackage, DiningTable, Item, ModifierOption, OnlineOrder, OpenOrder, Sale, TenderEntry } from '../lib/types'
@@ -170,7 +171,8 @@ export default function Pos() {
   const held = heldSt.key === heldKey ? heldSt.list : []
   const saveHeld = (list: Held[]) => { ls.set(heldKey, list); setHeldSt({ key: heldKey, list }) }
 
-  // ---- catalog: cached copy first, then refresh when online
+  // ---- catalog: cached copy first, then refresh when online and every 10 minutes, so price changes reach open tills
+  useEffect(() => { const id = window.setInterval(() => setReloadKey((n) => n + 1), 600_000); return () => clearInterval(id) }, [])
   const wantsDelivery = s.has('delivery'), wantsMods = s.has('modifiers'), wantsPromos = s.has('promotions')
   const branchId = s.branch?.id
   useEffect(() => {
@@ -243,7 +245,7 @@ export default function Pos() {
     const listId = customer?.price_list_id
     if (!listId || !online) { apply(null); return () => { live = false } }
     void Promise.all([supabase.from('price_lists').select('discount_pct, is_active').eq('id', listId).maybeSingle(),
-                      supabase.from('price_list_items').select('item_id, price').eq('list_id', listId)])
+                      fetchAll<{ item_id: string; price: number }>((a, b) => supabase.from('price_list_items').select('item_id, price').eq('list_id', listId).order('item_id').range(a, b)).then((data) => ({ data, error: null }), (error: unknown) => ({ data: null, error }))])
       .then(([pl, pi]) => {
         // a price list that could not be read must not pass silently as "no price list"
         if ((pl.error || pi.error) && live) setWarn(t('This customer’s price list could not be loaded. The usual prices are used.'))
@@ -421,6 +423,7 @@ export default function Pos() {
 
   /** back to an empty till, without asking (after a sale, a park, or once the cashier has confirmed) */
   const reset = () => {
+    attempt.current = { sig: '', id: '', refund: '' }
     setLines([]); setCustomer(null); setSaleNote(''); setSel(0); setTable(''); setCtx(null); setCoupon(null); setSplitKeys(null); setMsg(null); setDelivery(null)
     setKept(null); setPlanErr(null); setWarn(null); setSavedSig(sigOf([])); approval.setError(null)
   }
@@ -585,10 +588,14 @@ export default function Pos() {
   }
 
   // ---- completing the sale
-  function buildPayload(tenders: TenderEntry[], pin?: string) {
+  // the same cart paid the same way keeps its id, so trying again after a lost answer cannot create a second sale
+  const attempt = useRef({ sig: '', id: '', refund: '' })
+  function buildPayload(tenders: TenderEntry[]) {
+    const sig = JSON.stringify([payLines, customer?.id, tenders, delivery, ctx, coupon])
+    if (attempt.current.sig !== sig) attempt.current = { sig, id: uuid(), refund: uuid() }
     return {
-      tenant_id: tenant.id, branch_id: s.branch!.id, shift_id: shiftId, client_id: uuid(), customer_id: customer?.id ?? null,
-      device_created_at: new Date().toISOString(), approver_pin: pin ?? null, coupon, note: saleNote.trim() || null,
+      tenant_id: tenant.id, branch_id: s.branch!.id, shift_id: shiftId, client_id: attempt.current.id, customer_id: customer?.id ?? null,
+      device_created_at: new Date().toISOString(), catalog_at: catalog?.savedAt ?? null, coupon, note: saleNote.trim() || null,
       lines: payLines.map((l) => ({ item_id: l.item_id, name: l.item_id ? null : l.name, qty: l.qty, unit_price: l.unit_price, discount: l.discount, note: l.note ?? null,
         modifiers: (l.modifiers ?? []).map((m) => m.id), staff_id: l.staff_id ?? null, promo_discount: l.promo_discount ?? 0, customer_package_id: l.customer_package_id ?? null, gift_code: l.gift_code ?? null, serials: l.serials ?? undefined, punch_program_id: l.punch_program_id ?? undefined })),
       kitchen: hasKitchen && !ctx?.open_order_id ? { order_type: tenders.some((x) => x.tender === 'platform') ? 'delivery' : orderType, table_no: orderType === 'dine_in' ? table : null, hub: hubConnected() } : null,
@@ -616,7 +623,7 @@ export default function Pos() {
 
   /** Builds one kitchen ticket per station from the cart (same routing as the cloud) and sends it to the branch hub. */
   function sendToHub(clientId: string, ref: string) {
-    if (!hasKitchen || !hubConnected() || !catalog || ctx?.open_order_id) return
+    if (!hasKitchen || !hubPaired() || !catalog || ctx?.open_order_id) return
     const stations = catalog.stationList ?? []
     const fallback = [...stations].sort((a, b) => Number(b.is_default) - Number(a.is_default) || a.sort - b.sort)[0]
     if (!fallback) return
@@ -631,61 +638,75 @@ export default function Pos() {
       customer_name: customer?.name ?? null, created_at: new Date().toISOString(),
       items: gl.map((l) => ({ id: uuid(), name: lineName(l), name_ar: l.name_ar, qty: l.qty, note: l.note ?? null })),
     }))
-    hubSend({ type: 'ticket.new', tickets })
+    sendTickets(tickets)
   }
 
   /** viaDialog: the payments were keyed in the pay dialog; they are kept until the sale goes through */
   async function finish(tenders: TenderEntry[], change: number, pin?: string, viaDialog = false) {
     setDialog(null); setPickOver(false); setCashBack(0); setPlanErr(null)
+    approval.setError(null)
     setKept(viaDialog && tenders.length ? { tenders, change, due, customerId: customer?.id ?? null } : null)
-    // discount above my own limit: ask for a PIN before sending (works offline too; the server re-checks it)
+    // discount above my own limit: ask for a PIN before sending
     const lim = s.limit('sale.discount')
-    if (!pin && totals.discount > 0 && s.role !== 'owner' && (!s.can('sale.discount') || (lim !== null && totals.discountPct > lim))) {
+    const needsPin = totals.discount > 0 && s.role !== 'owner' && (!s.can('sale.discount') || (lim !== null && totals.discountPct > lim))
+    let usedPin = Boolean(pin)
+    const needsServer = Boolean(payLines.some((l) => l.punch_program_id || l.serials?.length || items.find((i) => i.id === l.item_id)?.item_type === 'gift_card') || ctx?.exchange || ctx?.sales_doc_id || ctx?.appointment_id || ctx?.work_order_id || ctx?.open_order_id || ctx?.online_order_id
+      || delivery || totals.packages || tenders.some((x) => ['loyalty', 'gift_card', 'cod'].includes(x.tender)))
+    /** Why this sale cannot be taken without internet. Only the server can check a PIN or a balance, and a sale that
+     *  it would refuse later must not be paid for now. */
+    const blocked = () =>
+      needsPin || usedPin ? 'No internet: a manager PIN cannot be checked. Lower the discount to your limit, or wait for the connection.'
+        : tenders.some((x) => x.tender === 'payment_link') ? 'Payment links need internet.'
+        : needsServer ? 'This checkout needs internet (package, deposit, points or table).'
+        : tenders.some((x) => x.tender === 'store_credit') || (tenders.some((x) => x.tender === 'on_account') && !s.can('sale.over_credit'))
+          ? 'No internet: the customer balance cannot be checked. Take cash or card.' : null
+    if (needsPin && !pin && isCloudUp()) {
       setPreApproval(() => (p: string) => { setPreApproval(null); void finish(tenders, change, p, viaDialog) })
       return
     }
     setBusy(true)
-    const payload = buildPayload(tenders, pin)
-    const needsServer = Boolean(payLines.some((l) => l.punch_program_id) || ctx?.exchange || ctx?.sales_doc_id || payLines.some((l) => l.serials?.length) || ctx?.appointment_id || ctx?.work_order_id || ctx?.open_order_id || ctx?.online_order_id || delivery || totals.packages || tenders.some((x) => ['loyalty', 'gift_card', 'cod'].includes(x.tender)) || payLines.some((l) => items.find((i) => i.id === l.item_id)?.item_type === 'gift_card'))
+    const payload = buildPayload(tenders)
     const offlineSale = async () => {
-      if (tenders.some((x) => x.tender === 'payment_link')) { approval.setError(t('Payment links need internet.')); return }
-      if (needsServer) { approval.setError(t('This checkout needs internet (package, deposit, points or table).')); return }
+      const why = blocked()
+      if (why) { approval.setError(t(why)); return }
+      // paired with a hub: the kitchen gets the order from it, now or as soon as it answers
+      const kitchen = payload.kitchen && { ...payload.kitchen, hub: hubPaired() }
       // if the device cannot store it, the sale did not happen: say so before the goods leave
-      try { await enqueueSale(payload) } catch { approval.setError(t('This sale could not be saved on this device. Nothing was recorded: try again before handing over the goods.')); return }
-      const ref = `OFF-${String(payload.client_id).slice(0, 8).toUpperCase()}`
-      sendToHub(String(payload.client_id), ref)
+      try { await enqueueSale({ ...payload, kitchen }, { user_id: s.session!.user.id, user_name: s.member?.display_name, total: totals.total }) }
+      catch { approval.setError(t('This sale could not be saved on this device. Nothing was recorded: try again before handing over the goods.')); return }
+      const ref = `OFF-${payload.client_id.slice(0, 8).toUpperCase()}`
+      sendToHub(payload.client_id, ref)
       setDone({ receipt: receiptFromCart(tenders, change, ref, true), links: [] })
       afterSale()
     }
     try {
-      if (!navigator.onLine) { await offlineSale(); return }
-      // Wi-Fi up but internet down looks "online" to the browser: a failed request falls back to the offline queue
+      if (!isCloudUp()) { await offlineSale(); return }
+      // the connection can also drop right here: a request without an answer falls back to the offline queue
       let networkDown = false
       const sale = await approval.run(async (p) => {
-        try {
-          if (ctx?.exchange) {
-            const ex = ctx.exchange
-            const sp = { ...payload, approver_pin: p ?? payload.approver_pin, payments: [...(exchangeUse > 0 ? [{ tender: 'exchange', amount: exchangeUse }] : []), ...payload.payments] }
-            const r = await rpc<{ sale: Sale; cash_back: number }>('exchange_sale', { p: { sale: sp,
-              refund: { sale_id: ex.sale_id, client_id: uuid(), reason: ex.reason, lines: ex.lines, shift_id: shiftId, approver_pin: p ?? null } } })
-            setCashBack(r.cash_back)
-            return r.sale
-          }
-          return await rpc<Sale>('complete_sale', { p: { ...payload, approver_pin: p ?? payload.approver_pin } })
+        if (p) usedPin = true
+        const approver_pin = p ?? pin ?? null
+        const ex = ctx?.exchange
+        const { data, error, status } = await (ex
+          ? supabase.rpc('exchange_sale', { p: {
+            sale: { ...payload, approver_pin, payments: [...(exchangeUse > 0 ? [{ tender: 'exchange', amount: exchangeUse }] : []), ...payload.payments] },
+            refund: { sale_id: ex.sale_id, client_id: attempt.current.refund, reason: ex.reason, lines: ex.lines, shift_id: shiftId, approver_pin } } })
+          : supabase.rpc('complete_sale', { p: { ...payload, approver_pin } })).abortSignal(AbortSignal.timeout(12_000))
+        if (error) {
+          if (isNetworkError(error, status)) { networkDown = true; return null }
+          if (planRefusal(error)) return null
+          throw error
         }
-        catch (e) {
-          if (/Failed to fetch|NetworkError|fetch failed|Load failed|network/i.test((e as Error).message ?? '')) { networkDown = true; return null }
-          if (planRefusal(e)) return null
-          throw e
-        }
+        if (!ex) return data as Sale
+        const r = data as { sale: Sale; cash_back: number }
+        setCashBack(r.cash_back)
+        return r.sale
       }).catch((e: unknown) => { approval.setError(t(posError(e))); return null })
-      if (networkDown) { await offlineSale(); return }
+      if (networkDown) { reportCloud(false); await offlineSale(); return }
       if (sale) {
-        sendToHub(String(payload.client_id), sale.number)
+        if (payload.kitchen?.hub) sendToHub(payload.client_id, sale.number)
         setDone({ receipt: { ...receiptFromCart(tenders, change, sale.number, false), created_at: sale.created_at, subtotal: sale.subtotal, tax_total: sale.tax_total, total: sale.total }, links: sale.links ?? [], token: (sale as Sale & { public_token?: string }).public_token })
         afterSale()
-      } else if (!navigator.onLine) {
-        await offlineSale()
       }
     } finally { setBusy(false) }
   }
@@ -697,7 +718,7 @@ export default function Pos() {
     }
     reset()
   }
-  const copy = (url: string) => { void (navigator.clipboard?.writeText(url) ?? Promise.reject(new Error('no clipboard'))).then(() => setCopied(url), () => setCopied(`!${url}`)) }
+  const copy = (url: string) => { void copyText(url).then((ok) => setCopied(ok ? url : `!${url}`)) }
 
   if (!s.branch) return <div className="page"><p>{t('No branch available.')}</p></div>
   if (!shiftId) {
@@ -829,7 +850,7 @@ export default function Pos() {
                   <button key={x} className={orderType === x ? 'on' : ''} onClick={() => setOrderType(x)}>{t({ takeaway: 'Takeaway', dine_in: 'Dine-in', delivery: 'Delivery' }[x])}</button>))}
               </div>)}
             {hasKitchen && !isTable && orderType === 'dine_in' && !s.has('tables') && <input id="pos-table" className="table-in" placeholder={t('Table')} value={table} onChange={(e) => setTable(e.target.value)} />}
-            {hub.status !== 'off' && <span className={`hub-badge ${hub.status}`} title={t('Branch hub')}>{hub.status === 'connected' ? t('Kitchen via hub') : t('Hub reconnecting…')}</span>}
+            {hub.status !== 'off' && <span className={`hub-badge ${hub.status}`} title={t('Branch hub')}>{hub.status === 'connected' ? t('Kitchen via hub') : t('Hub reconnecting…')}{hub.unsent > 0 && ` · ${t('{n} waiting', { n: hub.unsent })}`}</span>}
           </div>
         )}
         {ctx && !isTable && (ctx.appointment_id || ctx.work_order_id || ctx.online_order_id || ctx.exchange || ctx.sales_doc_id) && (
@@ -941,7 +962,7 @@ export default function Pos() {
       </section>
 
       {dialog === 'pay' && (
-        <PayDialog total={due} tenant={tenant} customer={customer} online={online} channels={catalog?.channels ?? []} cod={Boolean(delivery)} giftCards={s.has('gift_cards')}
+        <PayDialog total={due} tenant={tenant} customer={customer} online={online} creditOffline={s.can('sale.over_credit')} channels={catalog?.channels ?? []} cod={Boolean(delivery)} giftCards={s.has('gift_cards')}
                    points={wantsLoyalty ? points : null} initial={keptFor} covered={pickOver}
                    onClose={() => setDialog(null)} onConfirm={(tn, ch) => void finish(tn, ch, undefined, true)} onPickCustomer={() => setPickOver(true)} />
       )}
@@ -1206,7 +1227,7 @@ export function ReceiptShare({ token, phone }: { token: string; phone: string })
   const text = encodeURIComponent(`${s.tenant!.name}: ${t('Your receipt')} ${url}`)
   return (
     <div className="linkbox"><span className="muted small">{t('Digital receipt')}</span><code>{url}</code>
-      <div className="row"><button onClick={() => { void (navigator.clipboard?.writeText(url) ?? Promise.reject(new Error('no clipboard'))).then(() => setCopied('yes'), () => setCopied('no')) }}>{t('Copy link')}</button>
+      <div className="row"><button onClick={() => { void copyText(url).then((ok) => setCopied(ok ? 'yes' : 'no')) }}>{t('Copy link')}</button>
         <a className="button" href={`https://wa.me/${phone.replace(/\D/g, '')}?text=${text}`} target="_blank" rel="noreferrer">{t('Send by WhatsApp')}</a>
         <a className="button" href={`mailto:?subject=${encodeURIComponent(s.tenant!.name)}&body=${text}`}>{t('Email')}</a></div>
       {copied === 'yes' && <span className="success small" role="status">{t('Copied')}</span>}

@@ -38,7 +38,7 @@ begin
 
   -- ---------------------------------------------------------------- void an expense
   select id into v_acc from accounts where tenant_id = v_t and section = 'operating_expense' and is_active limit 1;
-  v_x := public.record_expense(jsonb_build_object('tenant_id', v_t, 'branch_id', v_b, 'account_id', v_acc, 'description', 'Cleaning', 'amount', 50000, 'vat', 5500, 'paid_from', 'cash'));
+  v_x := public.record_expense(jsonb_build_object('tenant_id', v_t, 'branch_id', v_b, 'account_id', v_acc, 'description', 'Cleaning', 'amount', 50000, 'vat', 5500, 'paid_from', 'cash_safe'));
   begin perform public.void_expense(v_x, ' '); assert false, 'a reason is required';
   exception when sqlstate 'ZT422' then null; end;
   v_e := public.void_expense(v_x, 'entered twice');

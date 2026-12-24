@@ -11,7 +11,7 @@ import * as R from '../lib/reports'
 import { useSession } from '../lib/session'
 import { getShift } from '../lib/shift'
 import { usePrefs } from '../lib/prefs'
-import { rpc, supabase } from '../lib/supabase'
+import { allRows, rpc, supabase } from '../lib/supabase'
 import { daysAgo, shopTz, today, today as shopDay } from '../lib/tz'
 
 export const WIDGETS: { id: string; label: string; perm?: string; feature?: string }[] = [
@@ -390,8 +390,8 @@ function Alerts() {
 
 async function outOfStock(tenantId: string, branchId: string) {
   const [{ data: items, error: e1 }, { data: lv, error: e2 }] = await Promise.all([
-    supabase.from('items').select('id, name, name_ar').eq('tenant_id', tenantId).eq('track_stock', true).eq('is_active', true),
-    supabase.from('v_stock_levels').select('item_id, qty').eq('branch_id', branchId),
+    allRows<{ id: string; name: string }>((a, b) => supabase.from('items').select('id, name, name_ar').eq('tenant_id', tenantId).eq('track_stock', true).eq('is_active', true).order('id').range(a, b)),
+    allRows<{ item_id: string; qty: number }>((a, b) => supabase.from('v_stock_levels').select('item_id, qty').eq('branch_id', branchId).order('item_id').range(a, b)),
   ])
   if (e1 || e2) throw e1 ?? e2
   const q = new Map((lv ?? []).map((r) => [r.item_id as string, Number(r.qty)]))

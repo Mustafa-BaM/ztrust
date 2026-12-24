@@ -7,10 +7,11 @@ import { PrintReceipt, tenderLabel, type ReceiptData } from '../components/Recei
 import { Empty, Modal, useApproval } from '../components/ui'
 import { dateLocale, useT } from '../lib/i18n'
 import { fmt, num, toMinor } from '../lib/money'
-import { dropOutboxEntry, flushOutbox, listOutbox, useOutboxCount, type OutboxEntry } from '../lib/offline'
+import { useOnline } from '../lib/net'
+import { dropOutboxEntry, flushOutbox, sendEntry, useOutbox, type OutboxEntry } from '../lib/offline'
 import { useSession } from '../lib/session'
 import { getShift } from '../lib/shift'
-import { friendly, parseError, publicAppUrl, rpc, supabase, uuid } from '../lib/supabase'
+import { copyText, friendly, parseError, publicAppUrl, rpc, supabase, uuid } from '../lib/supabase'
 import { taxLabel } from '../lib/tax'
 import { shopTz, today, zoned } from '../lib/tz'
 import type { Sale, Tender } from '../lib/types'
@@ -51,10 +52,7 @@ export default function Sales() {
   const [open, setOpen] = useState<Sale | null>(null)
   const [opening, setOpening] = useState<string | null>(null)
   const [openErr, setOpenErr] = useState<string | null>(null)
-  const [outbox, setOutbox] = useState<OutboxEntry[]>([])
-  const [syncMsg, setSyncMsg] = useState<{ ok: boolean; text: string } | null>(null)
-  const [syncing, setSyncing] = useState(false)
-  const queued = useOutboxCount()
+  const outbox = useOutbox()
   const branchId = s.branch?.id
   const allBranches = s.can('reports.all')
   const seq = useRef(0)
@@ -99,7 +97,6 @@ export default function Sales() {
     setRows(r.rows); setTotal(r.count); setState('ready')
   }, [fetchPage])
   useEffect(() => { void load() }, [load])
-  useEffect(() => { void listOutbox().then(setOutbox) }, [queued])
 
   async function loadMore() {
     if (more) return
@@ -120,41 +117,12 @@ export default function Sales() {
     finally { setOpening(null) }
   }
 
-  async function discard(e: OutboxEntry) {
-    const ref = `OFF-${e.client_id.slice(0, 8).toUpperCase()}`
-    if (!(await confirm({ title: t('Discard offline sale {ref}?', { ref }), body: t('This sale was taken at the till but never reached the server. Discarding it removes it for good: it will not appear in sales, stock or the shift. Do this only if it was entered again.'), confirmLabel: t('Discard the sale'), danger: true }))) return
-    try { await dropOutboxEntry(e.client_id) } catch { setSyncMsg({ ok: false, text: t('The sale could not be discarded. Try again.') }) }
-  }
-  async function sync() {
-    if (syncing) return
-    setSyncing(true); setSyncMsg(null)
-    try {
-      if (!navigator.onLine) { setSyncMsg({ ok: false, text: t('No internet yet. The sales stay on this device and sync when it is back.') }); return }
-      const r = await flushOutbox()
-      setSyncMsg(r.failed ? { ok: false, text: t('{n} could not be sent. The reason is shown beside each one.', { n: r.failed }) } : { ok: true, text: t('{n} sent', { n: r.sent }) })
-      await load()
-    } catch { setSyncMsg({ ok: false, text: t('Sync failed. Try again.') }) }
-    finally { setSyncing(false) }
-  }
-
   const when = (iso: string) => new Date(iso).toLocaleString(dateLocale(), { timeZone: tz })
 
   return (
     <div className="page">
       <h1>{t('Sales')}</h1>
-      {outbox.length > 0 && (
-        <section className="card warn">
-          <h2>{t('Waiting to sync')} ({outbox.length})</h2>
-          <ul className="plain">{outbox.map((e) => (
-            <li key={e.client_id} className="row between">
-              <span>{when(e.created_at)} · OFF-{e.client_id.slice(0, 8).toUpperCase()}{e.error && <em className="error"> · {t(e.error)}</em>}</span>
-              {e.error && s.can('sale.cancel') && <button className="ghost small" onClick={() => void discard(e)}>{t('Discard')}</button>}
-            </li>))}
-          </ul>
-          <div className="row wrap"><button disabled={syncing} onClick={() => void sync()}>{syncing ? t('Please wait…') : t('Sync now')}</button>
-            {syncMsg && <span className={syncMsg.ok ? 'success' : 'error'} role="status">{syncMsg.text}</span>}</div>
-        </section>
-      )}
+      {outbox.length > 0 && <Waiting entries={outbox} tz={tz} onChanged={load} />}
       <div className="filters">
         <label className="field"><span>{t('From')}</span><input id="sales-from" type="date" value={from} max={to} disabled={allDates} onChange={(e) => { const v = e.target.value || today(); setFrom(v); if (v > to) setTo(v) }} /></label>
         <label className="field"><span>{t('To')}</span><input id="sales-to" type="date" value={to} disabled={allDates} onChange={(e) => { const v = e.target.value || today(); setTo(v); if (v < from) setFrom(v) }} /></label>
@@ -210,6 +178,72 @@ export default function Sales() {
       {open && <SaleDetail sale={open} tz={tz} onClose={() => setOpen(null)} onChanged={async (id) => { await load(); await openSale(id) }} />}
       {confirm.element}
     </div>
+  )
+}
+
+/** Sales made on this device without internet that have not reached the cloud. */
+function Waiting({ entries, tz, onChanged }: { entries: OutboxEntry[]; tz: string; onChanged: () => Promise<void> }) {
+  const { t, lang } = useT()
+  const s = useSession()
+  const online = useOnline()
+  const me = s.session!.user.id
+  const approval = useApproval()
+  const [removing, setRemoving] = useState<OutboxEntry | null>(null)
+  const [reason, setReason] = useState('')
+  const [syncing, setSyncing] = useState(false)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const isMine = (e: OutboxEntry) => !e.user_id || e.user_id === me
+  const why = (e: OutboxEntry) => (e.error?.startsWith('approval') || e.error?.startsWith('denied') ? t('Needs a manager PIN') : e.error && t(e.error))
+
+  async function sync() {
+    if (syncing) return
+    setSyncing(true); setMsg(null)
+    try {
+      const r = await flushOutbox()
+      setMsg(r.failed ? { ok: false, text: t('{n} could not be sent. The reason is shown beside each one.', { n: r.failed }) } : { ok: true, text: t('{n} sent', { n: r.sent }) })
+      await onChanged()
+    } catch { setMsg({ ok: false, text: t('Sync failed. Try again.') }) }
+    finally { setSyncing(false) }
+  }
+  async function send(e: OutboxEntry) {
+    const note = isMine(e) ? undefined : t('Sold offline by {name}', { name: e.user_name ?? '?' })
+    if (await approval.run((pin) => sendEntry(e, pin, note))) await onChanged()
+  }
+  async function remove(e: OutboxEntry) {
+    const ok = await approval.run(async () => {
+      await rpc('discard_offline_sale', { p_branch: e.payload.branch_id, p_client_id: e.client_id, p_amount: e.total ?? null, p_reason: reason.trim(), p_meta: { payload: e.payload, sold_by: e.user_name, error: e.error } })
+      await dropOutboxEntry(e.client_id); return true
+    })
+    if (ok) { setRemoving(null); setReason('') }
+  }
+  return (
+    <section className="card warn">
+      <h2>{t('Waiting to sync')} ({entries.length})</h2>
+      <ul className="plain">{entries.map((e) => (
+        <li key={e.client_id} className="row between wrap" data-waiting>
+          <span>{new Date(e.created_at).toLocaleString(dateLocale(), { timeZone: tz })} · OFF-{e.client_id.slice(0, 8).toUpperCase()}{e.total != null && ` · ${fmt(e.total, s.tenant!, lang)}`}
+            {!isMine(e) && <> · {t('Sold by {name}. It is sent when they sign in on this device.', { name: e.user_name ?? '?' })}</>}
+            {e.error && <em className="error"> · {why(e)}</em>}</span>
+          {online && <span className="row">
+            {(isMine(e) ? e.needs_approval : s.can('sale.cancel')) && <button className="small" onClick={() => void send(e)}>{isMine(e) ? t('Approve and send') : t('Send under my name')}</button>}
+            {(e.error || !isMine(e)) && s.can('sale.cancel') && <button className="ghost small" onClick={() => { setRemoving(e); setReason('') }}>{t('Discard')}</button>}
+          </span>}
+        </li>))}
+      </ul>
+      {approval.error && <p className="error">{approval.error}</p>}
+      <div className="row wrap"><button disabled={!online || syncing} onClick={() => void sync()}>{syncing ? t('Please wait…') : t('Sync now')}</button>
+        {!online ? <span>{t('No internet yet. The sales stay on this device and sync when it is back.')}</span> : msg && <span className={msg.ok ? 'success' : 'error'} role="status">{msg.text}</span>}</div>
+      {approval.dialog}
+      {removing && (
+        <Modal title={t('Remove this sale?')} onClose={() => setRemoving(null)}>
+          <div className="stack">
+            <p>{t('It will never reach your books. The removal, its amount and your reason are kept in the audit log.')}</p>
+            <label className="field"><span>{t('Reason')}</span><input id="discard-reason" autoFocus value={reason} onChange={(x) => setReason(x.target.value)} /></label>
+            <button className="danger" disabled={!reason.trim()} onClick={() => void remove(removing)}>{t('Remove sale')}</button>
+          </div>
+        </Modal>
+      )}
+    </section>
   )
 }
 
@@ -301,7 +335,7 @@ function SaleDetail({ sale, tz, onClose, onChanged }: { sale: Sale; tz: string; 
       if (r) { setModeRaw(null); await onChanged(sale.id) }
     } finally { setBusy(false) }
   }
-  const copy = (url: string) => { void (navigator.clipboard?.writeText(url) ?? Promise.reject(new Error('no clipboard'))).then(() => setCopied(url), () => setCopied(`!${url}`)) }
+  const copy = (url: string) => { void copyText(url).then((ok) => setCopied(ok ? url : `!${url}`)) }
 
   const receipt: ReceiptData = {
     number: sale.number, doc_type: sale.doc_type, created_at: sale.created_at, copy: true,

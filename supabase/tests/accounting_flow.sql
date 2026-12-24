@@ -38,9 +38,9 @@ end $$;
 do $$ declare f record; begin for f in select p.oid::regprocedure s from pg_proc p where p.pronamespace = pg_my_temp_schema() loop execute format('grant execute on function %s to public', f.s); end loop; end $$;
 set role authenticated;
 select pg_temp.as_user('C');
-select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'client_id','e0000000-0000-0000-0000-000000000001',
+select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id','e0000000-0000-0000-0000-000000000001',
   'lines',jsonb_build_array(jsonb_build_object('item_id',pg_temp.v('item'),'qty',2)),'payments','[{"tender":"cash","amount":23000}]'::jsonb)) is not null;
-select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'client_id','e0000000-0000-0000-0000-000000000002',
+select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id','e0000000-0000-0000-0000-000000000002',
   'customer_id',pg_temp.v('cust'),'lines',jsonb_build_array(jsonb_build_object('item_id',pg_temp.v('item'),'qty',1)),'payments','[{"tender":"on_account","amount":11500}]'::jsonb)) is not null;
 do $$ begin
   begin perform * from public.fin_trial_balance(pg_temp.v('t')::uuid, current_date, current_date); raise exception 'cashier must not read statements';
@@ -126,7 +126,7 @@ end $$;
 select pg_temp.as_user('O');
 select public.reopen_period(pg_temp.v('t')::uuid, extract(year from (current_date - interval '1 month'))::int, extract(month from (current_date - interval '1 month'))::int, 'Late supplier invoice');
 select pg_temp.as_user('C');
-select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'client_id','e0000000-0000-0000-0000-000000000003',
+select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id','e0000000-0000-0000-0000-000000000003',
   'lines',jsonb_build_array(jsonb_build_object('item_id',pg_temp.v('item'),'qty',1)),'payments','[{"tender":"card","amount":11500}]'::jsonb)) is not null;
 
 -- ---------- statements (accountant)

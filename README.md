@@ -156,6 +156,13 @@ supabase/tests/run.sh   # throwaway Postgres 16 · pos_flow + kitchen_purchasing
 
 Browser tests (need `supabase start` + `npm run dev`; the hub test also needs `npm run build`) — `app/e2e/hub_offline.mjs` cuts the internet for the whole shop including the hub: `node app/e2e/smoke.mjs` and `SERVICE_KEY=… node app/e2e/roles_kds.mjs` and `SERVICE_KEY=… node app/e2e/accounting.mjs` and `SERVICE_ROLE_KEY=… ANON_KEY=… node --experimental-strip-types app/e2e/profiles_integrations.mjs` (runs a local signed-webhook receiver and the real dispatcher).
 
+## Cash, offline sales and the tax return
+
+- Cash moves only inside the person's own open shift (`ZT428 SHIFT_REQUIRED`); expenses and supplier payments name the drawer, the safe, petty cash or the bank.
+- A till without internet sells for cash or card at the prices it knows, up to 7 days back; each sale keeps its own time, price and seller, and is sent under the seller's sign-in. What the server refuses waits under Sales for a manager: approve, or remove with a reason that stays in the audit log.
+- The tax return lists sales by rate with zero-rated and exempt apart (`items.tax_exempt`), purchases on the date of the supplier bill, and manual journals on their own line; its totals are the ledger's.
+- Tests: `supabase/tests/sale_cash_rules_flow.sql`, `supabase/tests/tax_return_flow.sql`, `app/e2e/offline.mjs`, `app/e2e/hub_offline.mjs`, `app/e2e/accounting.mjs`.
+
 ## Not in this slice yet
 
 Payment gateway checkout (the link page and webhook are ready), ZATCA Phase 2 signing/reporting, direct ESC/POS printing (Print Bridge), serial/IMEI & warranty, quotations & B2B prices, consignment, gold-rate pricing, WhatsApp and the AI assistant add-ons, platform-specific webhook adapters (need each platform's partner API documentation), bank reconciliation, fixed-asset register and depreciation runs, year-end closing entry, consignment, biometric/geofence attendance, payroll, subscription billing, and on-premise packaging. These follow the roadmap phases.

@@ -10,7 +10,7 @@ import { useName, useT } from '../lib/i18n'
 import { num, toMinor } from '../lib/money'
 import { useSession } from '../lib/session'
 import { norm } from '../lib/shift'
-import { supabase, uuid } from '../lib/supabase'
+import { allRows, supabase, uuid } from '../lib/supabase'
 import { taxLabel } from '../lib/tax'
 import type { Category, Item, ModifierGroup } from '../lib/types'
 import { ModifierManager, VariantDialog } from './products/Extras'
@@ -92,23 +92,24 @@ export default function Products() {
   const types = itemTypes(s.has)
 
   const load = useCallback(async () => {
+    // lists are read in pages: one answer never holds more than 1,000 rows
     const [i, c, st, rl] = await Promise.all([
-      supabase.from('items').select('*').eq('tenant_id', tenant.id).order('name'),
+      allRows<Item>((a, b) => supabase.from('items').select('*').eq('tenant_id', tenant.id).order('name').order('id').range(a, b)),
       supabase.from('categories').select('*').eq('tenant_id', tenant.id).order('sort').order('name'),
-      s.branch ? supabase.from('v_stock_levels').select('item_id, qty').eq('branch_id', s.branch.id) : Promise.resolve({ data: [], error: null }),
-      supabase.from('recipe_lines').select('item_id, qty, ingredient_id').eq('tenant_id', tenant.id),
+      s.branch ? allRows<{ item_id: string; qty: number }>((a, b) => supabase.from('v_stock_levels').select('item_id, qty').eq('branch_id', s.branch!.id).order('item_id').range(a, b)) : Promise.resolve({ data: [], error: null }),
+      allRows<{ item_id: string; qty: number; ingredient_id: string }>((a, b) => supabase.from('recipe_lines').select('item_id, qty, ingredient_id').eq('tenant_id', tenant.id).order('item_id').order('ingredient_id').range(a, b)),
     ])
     const bad = i.error ?? c.error ?? st.error ?? rl.error
     setLoadErr(bad ? dbText(bad) : null)
     // a list that failed to load keeps what is on screen instead of going blank
-    if (i.error || c.error) { if (!i.error) setItems((i.data ?? []) as Item[]); if (!c.error) setCats((c.data ?? []) as Category[]); return }
-    const list = (i.data ?? []) as Item[]
+    if (i.error || c.error) { if (!i.error) setItems(i.data ?? []); if (!c.error) setCats((c.data ?? []) as Category[]); return }
+    const list = i.data ?? []
     setItems(list); setCats((c.data ?? []) as Category[])
-    const m: Record<string, number> = {}; for (const r of (st.data ?? []) as { item_id: string; qty: number }[]) m[r.item_id] = Number(r.qty)
+    const m: Record<string, number> = {}; for (const r of st.data ?? []) m[r.item_id] = Number(r.qty)
     if (!st.error) setStock(m)
     const costOf = new Map(list.map((x) => [x.id, x.cost]))
     const rc: Record<string, number> = {}
-    for (const r of (rl.data ?? []) as { item_id: string; qty: number; ingredient_id: string }[]) rc[r.item_id] = (rc[r.item_id] ?? 0) + Math.round(Number(r.qty) * (costOf.get(r.ingredient_id) ?? 0))
+    for (const r of rl.data ?? []) rc[r.item_id] = (rc[r.item_id] ?? 0) + Math.round(Number(r.qty) * (costOf.get(r.ingredient_id) ?? 0))
     if (!rl.error) setRcost(rc)
   }, [tenant.id, s.branch])
   useEffect(() => { void load() }, [load])
@@ -241,7 +242,7 @@ function ItemForm({ item, items, cats, decimals, canCost, onClose, onSaved, onCa
   const [f, setF] = useState({
     name: item.name ?? '', name_ar: item.name_ar ?? '', barcode: item.barcode ?? '', sku: item.sku ?? '',
     price: num(item.price ?? 0, decimals), cost: num(item.cost ?? 0, decimals), category_id: item.category_id ?? '',
-    tax_rate: item.tax_rate == null ? '' : String(item.tax_rate), track_stock: item.track_stock ?? true, is_active: item.is_active ?? true,
+    tax_rate: item.tax_rate == null ? '' : String(item.tax_rate), tax_exempt: item.tax_exempt ?? false, track_stock: item.track_stock ?? true, is_active: item.is_active ?? true,
     item_type: item.item_type ?? 'standard', unit: item.unit ?? 'pcs', reorder_point: item.reorder_point == null ? '' : String(item.reorder_point),
     image_url: item.image_url ?? null as string | null,
     sold_by_weight: item.sold_by_weight ?? false, plu: item.plu ?? '', track_expiry: item.track_expiry ?? false,
@@ -329,7 +330,7 @@ function ItemForm({ item, items, cats, decimals, canCost, onClose, onSaved, onCa
       || (pkgShown && ((pkg.kind === 'sessions' && !(Number.isInteger(sessions) && sessions >= 1 && sessions <= 1000)) || !(Number.isInteger(days) && days >= 1 && days <= 3660)))) return setErr(t('Enter a valid number'))
     const row = { tenant_id: tn.id, name: f.name.trim(), name_ar: f.name_ar.trim() || null, barcode: f.barcode.trim() || null, sku: f.sku.trim() || null,
       price, ...(withCost ? { cost } : {}), category_id: f.category_id || null,
-      tax_rate: tax, track_stock: noStock ? false : isIng ? true : f.track_stock, is_active: f.is_active,
+      tax_rate: tax, tax_exempt: f.tax_exempt && (tax ?? tn.vat_rate) === 0, track_stock: noStock ? false : isIng ? true : f.track_stock, is_active: f.is_active,
       item_type: f.item_type, unit: f.unit, reorder_point: reorder, image_url: f.image_url,
       sold_by_weight: f.sold_by_weight, plu: f.plu.trim() || null, track_expiry: f.track_expiry,
       track_serial: f.track_serial, warranty_months: warranty,
@@ -391,6 +392,7 @@ function ItemForm({ item, items, cats, decimals, canCost, onClose, onSaved, onCa
             <QuickAdd<Category> kind="category" preset={{ sort: nextSort }} onCreated={(c) => { onCatAdded(c); setF((cur) => ({ ...cur, category_id: c.id })) }} />
           </div></div>
         {!isIng && <label className="field"><span>{t('{tax} % (blank = business default)', { tax: taxLabel(tn) })}</span><input id="item-tax" inputMode="decimal" value={f.tax_rate} onChange={(e) => set('tax_rate', e.target.value)} /></label>}
+        {!isIng && tn.vat_rate > 0 && f.tax_rate.trim() !== '' && toNum(f.tax_rate) === 0 && <label className="check"><input id="item-exempt" type="checkbox" checked={f.tax_exempt} onChange={(e) => set('tax_exempt', e.target.checked)} />{t('Exempt from {tax}, not zero-rated (the {tax} return shows them apart)', { tax: taxLabel(tn) })}</label>}
         <div className="stack">
           {f.item_type === 'standard' && <label className="check"><input id="item-track" type="checkbox" checked={f.track_stock} onChange={(e) => set('track_stock', e.target.checked)} />{t('Track stock')}</label>}
           {s.has('kitchen') && ['standard', 'recipe'].includes(f.item_type) && <label className="field"><span>{t('Course')}</span><select id="item-course" value={f.course} onChange={(e) => set('course', e.target.value)}>

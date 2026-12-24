@@ -10,7 +10,8 @@ import { Empty, Modal, useApproval } from '../components/ui'
 import { useName, useT } from '../lib/i18n'
 import { fmt, num, toMinor } from '../lib/money'
 import { useSession } from '../lib/session'
-import { parseError, rpc, supabase, uuid } from '../lib/supabase'
+import { isCloudUp } from '../lib/net'
+import { allRows, parseError, rpc, supabase, uuid } from '../lib/supabase'
 import { taxLabel } from '../lib/tax'
 import { partsIn, shopTz } from '../lib/tz'
 import type { CartLine, Customer, Item } from '../lib/types'
@@ -39,7 +40,7 @@ export default function SalesDocs() {
   const load = useCallback(async () => {
     const [d, c] = await Promise.all([
       supabase.from('sales_docs').select('*').eq('tenant_id', tn.id).eq('kind', kind).order('created_at', { ascending: false }).limit(300),
-      supabase.from('customers').select('*').eq('tenant_id', tn.id).order('name')])
+      allRows<Customer>((a, b) => supabase.from('customers').select('*').eq('tenant_id', tn.id).order('name').order('id').range(a, b))])
     const bad = d.error ?? c.error
     if (bad) { const p = parseError(bad); setErr(t(p.kind === 'message' ? p.message : 'Not allowed')) } else setErr(null)
     if (!d.error) setRows((d.data ?? []) as Doc[])
@@ -148,7 +149,7 @@ function DocEditor({ doc, customers, onCustomer, onClose, onSaved }: { doc: Part
       </form>
       {approval.dialog}
       {finding && createPortal(
-        <CustomerPicker tenantId={tn.id} customers={customers} online={navigator.onLine} onClose={() => setFinding(false)}
+        <CustomerPicker tenantId={tn.id} customers={customers} online={isCloudUp()} onClose={() => setFinding(false)}
           onPick={(c) => { setF((cur) => ({ ...cur, customer_id: c?.id ?? '' })); setFinding(false) }} onCreated={onCustomer} />, document.body)}
     </Modal>
   )

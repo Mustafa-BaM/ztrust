@@ -64,7 +64,7 @@ end $$;
 do $$ declare f record; begin for f in select p.oid::regprocedure s from pg_proc p where p.pronamespace = pg_my_temp_schema() loop execute format('grant execute on function %s to public', f.s); end loop; end $$;
 set role authenticated;
 select pg_temp.as_user('C');
-select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'client_id','f1000000-0000-0000-0000-000000000001',
+select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id','f1000000-0000-0000-0000-000000000001',
   'kitchen', jsonb_build_object('order_type','dine_in','table_no','4','hub',true),
   'lines', jsonb_build_array(jsonb_build_object('item_id',(select id from items where name='Burger' and tenant_id = pg_temp.v('t')::uuid),'qty',1,'note','بدون بصل')),
   'payments','[{"tender":"cash","amount":3000}]'::jsonb)) is not null;
@@ -81,7 +81,7 @@ end $$;
 do $$ declare f record; begin for f in select p.oid::regprocedure s from pg_proc p where p.pronamespace = pg_my_temp_schema() loop execute format('grant execute on function %s to public', f.s); end loop; end $$;
 set role authenticated;
 select pg_temp.as_user('C');
-select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'client_id','f1000000-0000-0000-0000-000000000003',
+select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id','f1000000-0000-0000-0000-000000000003',
   'kitchen', jsonb_build_object('order_type','takeaway','hub',true),
   'lines', jsonb_build_array(jsonb_build_object('item_id',(select id from items where name='Burger' and tenant_id = pg_temp.v('t')::uuid),'qty',1)),
   'payments','[{"tender":"cash","amount":3000}]'::jsonb)) is not null;
@@ -100,7 +100,7 @@ end $$;
 do $$ declare f record; begin for f in select p.oid::regprocedure s from pg_proc p where p.pronamespace = pg_my_temp_schema() loop execute format('grant execute on function %s to public', f.s); end loop; end $$;
 set role authenticated;
 select pg_temp.as_user('C');
-select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'client_id','f1000000-0000-0000-0000-000000000002',
+select public.complete_sale(jsonb_build_object('tenant_id',pg_temp.v('t'),'branch_id',pg_temp.v('b'),'shift_id',public.open_shift(pg_temp.v('b')::uuid,0),'client_id','f1000000-0000-0000-0000-000000000002',
   'kitchen', jsonb_build_object('order_type','takeaway'),
   'lines', jsonb_build_array(jsonb_build_object('item_id',(select id from items where name='Burger' and tenant_id = pg_temp.v('t')::uuid),'qty',2)),
   'payments','[{"tender":"cash","amount":6000}]'::jsonb)) is not null;

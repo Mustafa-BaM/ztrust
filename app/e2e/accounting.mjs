@@ -90,6 +90,9 @@ await acc.screenshot({ path: `${SHOTS}/a4-balance-sheet.png` })
 await acc.locator('.filters .seg').getByRole('button', { name: 'VAT return' }).click()
 await acc.getByText('VAT refundable').or(acc.getByText('VAT payable')).first().waitFor()
 const vatText = await acc.locator('.st-total.strong').innerText()
+const salesRow = (await acc.locator('#vat-return tr', { hasText: 'Sales at 15%' }).innerText()).replace(/\s+/g, ' ')
+if (!/800\.00 120\.00/.test(salesRow)) throw new Error('VAT return, sales at 15%: ' + salesRow)
+await acc.screenshot({ path: `${SHOTS}/acc-vat-return.png` })
 log('P&L, balanced balance sheet, VAT return:', vatText.replace(/\s+/g, ' '))
 
 // periods: the running month cannot be closed; a closed month refuses journals; owner reopens with reason
@@ -127,6 +130,20 @@ const zipPath = `${SHOTS}/audit-pack.zip`; await dl.saveAs(zipPath)
 const listing = execFileSync('unzip', ['-l', zipPath]).toString()
 for (const f of ['journal_lines.csv', 'trial_balance.csv', 'chart_of_accounts.csv', 'audit_log.csv', 'verification.json', 'README.txt']) if (!listing.includes(f)) throw new Error('missing ' + f)
 log('audit pack downloaded with journal, trial balance, chart, audit log, verification')
+
+// more rows than one answer of the API holds (1,000): the total and the audit pack must still have them all
+sql(`select set_config('request.jwt.claim.sub', (select user_id::text from memberships where tenant_id='${tenant}' and role='owner'), false);
+     select count(record_expense(jsonb_build_object('tenant_id','${tenant}','branch_id',(select id from branches where tenant_id='${tenant}' limit 1),'account_id','${genId}','description','Bulk '||i,'amount',100,'paid_from','bank'))) from generate_series(1,1100) i`)
+await acc.getByRole('button', { name: 'Expenses', exact: true }).click(); await acc.getByText('Showing the newest 200 of 1101').waitFor()
+const foot = (await acc.locator('tfoot tr').innerText()).replace(/\s+/g, ' ')
+if (!/2,100\.00 150\.00 2,250\.00/.test(foot)) throw new Error('expenses total: ' + foot)
+await acc.getByRole('button', { name: 'Overview' }).click()
+const [dl2] = await Promise.all([acc.waitForEvent('download'), acc.getByRole('button', { name: 'Download audit pack' }).click()])
+await dl2.saveAs(`${SHOTS}/audit-pack-big.zip`)
+const packed = new Set(execFileSync('unzip', ['-p', `${SHOTS}/audit-pack-big.zip`, 'journal_lines.csv']).toString().trim().split('\n').slice(1).map((l) => l.split(',')[0]))
+const booked = Number(sql(`select count(*) from journal_entries where tenant_id='${tenant}'`))
+if (booked < 1100 || packed.size !== booked) throw new Error(`audit pack holds ${packed.size} of ${booked} entries`)
+log(`1,101 expenses totalled; audit pack holds all ${booked} journal entries`)
 
 const v = sql(`select (select count(*) from journal_entries where tenant_id='${tenant}') || ' entries, ' || (select count(*) from audit_log where tenant_id='${tenant}' and action like 'period.%') || ' period actions'`)
 log(v)

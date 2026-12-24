@@ -6,7 +6,7 @@ import { Empty, Modal, useApproval } from '../components/ui'
 import { useName, useT } from '../lib/i18n'
 import { fmt, num, toMinor } from '../lib/money'
 import { useSession } from '../lib/session'
-import { parseError, rpc, supabase } from '../lib/supabase'
+import { fetchAll, parseError, rpc, supabase } from '../lib/supabase'
 import { taxLabel } from '../lib/tax'
 import { today } from '../lib/tz'
 import type { Item, PurchaseOrder, Supplier } from '../lib/types'
@@ -103,11 +103,11 @@ function useCatalog() {
   useEffect(() => {
     let live = true
     void Promise.all([
-      supabase.from('items').select('*').eq('tenant_id', tid).eq('track_stock', true).order('name'),
+      fetchAll<Item>((a, b) => supabase.from('items').select('*').eq('tenant_id', tid).eq('track_stock', true).order('name').order('id').range(a, b)).then((data) => ({ data, error: null }), (error: unknown) => ({ data: null, error })),
       supabase.from('suppliers').select('*').eq('tenant_id', tid).eq('is_active', true).order('name'),
     ]).then(([i, sup]) => {
       if (!live) return
-      setItems((i.data ?? []) as Item[]); setSuppliers((sup.data ?? []) as Supplier[])
+      setItems(i.data ?? []); setSuppliers((sup.data ?? []) as Supplier[])
       const bad = i.error ?? sup.error
       setError(bad ? t(keyOf(bad)) : null); setReady(true)
     })
@@ -341,7 +341,7 @@ function PoDetail({ po, onClose, onEdit, onChanged }: { po: PurchaseOrder; onClo
         )}
         {approval.error && <p className="error" role="alert">{approval.error}</p>}
         <div className="row end wrap">
-          {po.status === 'draft' && s.can('purchase.create') && <button onClick={onEdit}>{t('Edit')}</button>}
+          {po.status === 'draft' && s.can('purchase.create') && (s.role === 'owner' || po.created_by === s.member?.user_id) && <button onClick={onEdit}>{t('Edit')}</button>}
           {mode !== 'cancel' && (po.status === 'draft' || po.status === 'approved') && (s.can('purchase.create') || s.can('purchase.approve')) && <button className="danger" onClick={() => show('cancel')}>{t('Cancel order')}</button>}
           {/* approvers approve directly; the person who prepared the order asks another manager for their PIN */}
           {po.status === 'draft' && (s.can('purchase.approve') || s.can('purchase.create')) && <button className="primary" disabled={busy} onClick={() => void approve()}>{t('Approve')}</button>}
