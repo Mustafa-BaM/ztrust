@@ -869,7 +869,7 @@ function Business() {
         <label className="field"><span>{t('Added to')}</span>
           <select id="b-svc-on" value={svc.on} onChange={(e) => setSvc({ ...svc, on: e.target.value as 'tables' | 'all' })}>
             <option value="tables">{t('Table and dine-in orders')}</option><option value="all">{t('Every sale')}</option></select></label>
-        <p className="muted small span2">{t('The till adds it to the bill as a line of its own, counted on the items after their discounts{tax}. Someone allowed to give discounts can take it off a bill; each bill without it is listed in the audit log. Use 0 for no service charge.', { tax: tn.vat_rate > 0 ? t(' and taxed like them') : '' })}</p>
+        <p className="muted small span2">{t('The till adds it to the bill as a line of its own, counted on the items after their discounts. Someone allowed to give discounts can take it off a bill; each bill without it is listed in the audit log. Use 0 for no service charge.')}{tn.vat_rate > 0 ? ` ${t('It is taxed like the items.')}` : ''}</p>
         <label className="check span2"><input id="b-tips" type="checkbox" checked={svc.tips} onChange={(e) => setSvc({ ...svc, tips: e.target.checked })} />{t('Record tips for the staff when taking payment')}</label>
         <p className="muted small span2">{t('A tip is not income of the business: it is kept apart as money owed to the staff, shown in the shift report, and handed over from the drawer as "Tips paid to staff".')}</p>
         <div className="row end span2">{svcMsg && <span className={svcMsg.ok ? 'muted' : 'error'} role="status">{svcMsg.text}</span>}<button className="primary" id="b-svc-save" onClick={() => void saveSvc()}>{t('Save')}</button></div>
