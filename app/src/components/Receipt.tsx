@@ -14,6 +14,8 @@ export interface ReceiptData {
   subtotal: number; tax_total: number; total: number; discount_total: number
   payments: { tender: Tender; amount: number; status?: string; method?: string }[]
   change?: number
+  /** what the guest left for the staff: not part of the invoice total */
+  tip?: { amount: number; tender: string } | null
   note?: string | null
   customer?: { name: string; phone?: string | null } | null
   cashier?: string
@@ -105,7 +107,7 @@ export function Receipt({ data, tenant, branch }: { data: ReceiptData; tenant: T
       {data.note && <div className="r-note">{data.note}</div>}
       <hr />
       {data.lines.map((l, i) => (
-        <div key={i} className="r-line"><span>{l.name}{l.promo && <small className="r-promo"> · {l.promo}</small>}</span><span>{Number(l.qty)} ×</span><span>{num(l.line_total, d)}</span></div>
+        <div key={i} className="r-line"><span>{l.name === 'Service charge' ? L('Service charge', 'رسوم الخدمة') : l.name}{l.promo && <small className="r-promo"> · {l.promo}</small>}</span><span>{Number(l.qty)} ×</span><span>{num(l.line_total, d)}</span></div>
       ))}
       <hr />
       {data.discount_total > 0 && <div className="r-row"><span>{L('Discount', 'الخصم')}</span><span>{num(data.discount_total, d)}</span></div>}
@@ -116,6 +118,7 @@ export function Receipt({ data, tenant, branch }: { data: ReceiptData; tenant: T
       {data.payments.map((p, i) => (
         <div key={i} className="r-row"><span>{p.method ? p.method : L(TENDER_EN[p.tender] ?? p.tender, TENDER_AR[p.tender] ?? p.tender)}{p.status === 'pending' ? ` (${L('pending', 'معلّق')})` : ''}</span><span>{num(Math.abs(p.amount), d)}</span></div>
       ))}
+      {!!data.tip && data.tip.amount > 0 && <div className="r-row" id="r-tip"><span>{L('Tip', 'إكرامية')} · {L(TENDER_EN[data.tip.tender as Tender] ?? data.tip.tender, TENDER_AR[data.tip.tender as Tender] ?? data.tip.tender)}</span><span>{num(data.tip.amount, d)}</span></div>}
       {!!data.change && data.change > 0 && <div className="r-row r-big"><span>{L('Change', 'الباقي')}</span><span>{num(data.change, d)}</span></div>}
       {qr && <div className="r-center"><img src={qr} alt="ZATCA QR" width={140} height={140} /></div>}
       {st.receipt_terms && <><hr /><div className="r-pre r-terms">{st.receipt_terms}</div></>}
@@ -189,7 +192,7 @@ function A4Invoice({ data, tenant, branch, qr }: { data: ReceiptData; tenant: Te
       {data.customer && <section className="a4-to"><b>{L('Bill to', 'العميل')}</b><div>{data.customer.name}</div>{data.customer.phone && <div>{data.customer.phone}</div>}</section>}
       <table className="a4-lines">
         <thead><tr><th>#</th><th>{L('Item', 'الصنف')}</th><th className="num">{L('Qty', 'الكمية')}</th><th className="num">{L('Amount', 'المبلغ')} ({tenant.currency})</th></tr></thead>
-        <tbody>{data.lines.map((l, i) => <tr key={i}><td>{i + 1}</td><td>{l.name}{l.promo && <small className="r-promo"> · {l.promo}</small>}</td><td className="num">{Number(l.qty)}</td><td className="num">{num(l.line_total, d)}</td></tr>)}</tbody>
+        <tbody>{data.lines.map((l, i) => <tr key={i}><td>{i + 1}</td><td>{l.name === 'Service charge' ? L('Service charge', 'رسوم الخدمة') : l.name}{l.promo && <small className="r-promo"> · {l.promo}</small>}</td><td className="num">{Number(l.qty)}</td><td className="num">{num(l.line_total, d)}</td></tr>)}</tbody>
       </table>
       <div className="a4-bottom">
         <div>{qr && <img src={qr} alt="ZATCA QR" width={120} height={120} />}

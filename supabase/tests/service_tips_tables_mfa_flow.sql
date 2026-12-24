@@ -84,6 +84,14 @@ reset role;
 do $$ begin
   assert (select count(*) || '/' || max(amount) from audit_log where tenant_id = pg_temp.t() and action = 'sale.no_service_charge') = '1/1000', 'the table sale without its charge is on the exceptions list, with the amount left off';
 end $$;
+-- a table paid straight away (never saved as an open order), with the charge taken off at the till: listed too
+set role authenticated;
+select pg_temp.as_user('C');
+select pg_temp.sell(jsonb_build_array(jsonb_build_object('item_id', pg_temp.v('lemon'), 'qty', 1)), '[{"tender":"card","amount":2000}]', '{"no_service_charge": true}');
+reset role;
+do $$ begin
+  assert (select count(*) || '/' || min(amount) from audit_log where tenant_id = pg_temp.t() and action = 'sale.no_service_charge') = '2/200', 'the charge taken off at the till is listed';
+end $$;
 
 -- prices before tax: the charge is counted on the net, and tax is added on top of it
 update tenants set prices_include_tax = false where id = pg_temp.t();
@@ -130,12 +138,15 @@ do $$ declare sh uuid; begin
   select shift_id into sh from sales where id = pg_temp.v('s4')::uuid;
   assert (select kind || '/' || counter || '/' || amount from cash_moves where sale_id = pg_temp.v('s4')::uuid) = 'in/tips/300', 'the cash tip is in the drawer as tips';
   assert public._expected_cash(sh) = 2300, 'and the drawer is expected to hold it: ' || public._expected_cash(sh);
+  assert (public.shift_summary(sh)->'tips') = '{"cash": 300, "card": 500}'::jsonb, 'the shift report shows the tips of this shift by how they were paid: ' || (public.shift_summary(sh)->'tips')::text;
   assert (select count(*) from loyalty_ledger where sale_id in (pg_temp.v('s3')::uuid, pg_temp.v('s4')::uuid)) = 0, 'no points for a tip';
-  assert (select sum(amount) || '/' || count(*) from v_rep_tips where tenant_id = pg_temp.t()) = '800/2', 'the tips report adds them up';
 end $$;
 -- the manager hands the tips to the staff from the drawer
 set role authenticated;
 select pg_temp.as_user('O');
+do $$ begin
+  assert (select sum(amount) || '/' || sum(tips) || '/' || min(staff_name) from v_rep_tips) = '800/2/Ali', 'the tips report, read by the owner, adds them up by who took them';
+end $$;
 select public.cash_move(jsonb_build_object('shift_id', (select shift_id from sales where id = pg_temp.v('s4')::uuid), 'kind', 'out', 'amount', 300, 'counter', 'tips', 'reason', 'Tips to the team'));
 reset role;
 do $$ begin
@@ -161,6 +172,23 @@ do $$ declare v_client uuid := gen_random_uuid(); p jsonb; begin
   assert (select count(*) from sale_tips st join sales s on s.id = st.sale_id where s.client_id = v_client) = 1, 'a sale sent twice carries its tip once';
 end $$;
 reset role;
+
+-- a sale made without internet, sent after the owner changed the percentage and switched tips off: it stands, and is listed
+update tenants set settings = settings || '{"service_charge_pct": 12, "tips_enabled": false}' where id = pg_temp.t();
+set role authenticated;
+select pg_temp.as_user('C');
+insert into mx select 's5', pg_temp.sell(jsonb_build_array(jsonb_build_object('item_id', pg_temp.v('grill'), 'qty', 1), pg_temp.svc(1000)), '[{"tender":"card","amount":11000}]',
+  jsonb_build_object('offline', true, 'device_created_at', now() - interval '2 hours', 'tip', '{"amount": 200, "tender": "card"}'::jsonb))->>'id';
+do $$ begin
+  assert pg_temp.fails(format($q$select pg_temp.sell(jsonb_build_array(jsonb_build_object('item_id', %L, 'qty', 1), pg_temp.svc(99000)), '[{"tender":"card","amount":109000}]', '{"offline": true}')$q$, pg_temp.v('grill')))
+         like 'ZT422:%', 'even without internet a "service charge" larger than the bill is not one';
+end $$;
+reset role;
+do $$ begin
+  assert (select amount || '/' || (meta->>'expected') from audit_log where tenant_id = pg_temp.t() and action = 'sale.service_charge_differs' and entity_id = pg_temp.v('s5')::uuid) = '1000/1200', 'the old percentage is accepted and listed with what it would be now';
+  assert (select amount from sale_tips where sale_id = pg_temp.v('s5')::uuid) = 200, 'and the tip the guest already gave is kept';
+end $$;
+update tenants set settings = settings || '{"service_charge_pct": 10, "tips_enabled": true}' where id = pg_temp.t();
 
 -- ================================================================ tables: move, merge
 set role authenticated;

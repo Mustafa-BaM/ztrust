@@ -820,6 +820,15 @@ function Business() {
     const { error } = await supabase.from('tenants').update({ vat_rate: rate, prices_include_tax: tax.incl, settings: { ...st, ...r, tax_label: tax.label.trim() || 'VAT' } }).eq('id', tn.id)
     setTaxMsg(error ? { ok: false, text: t(friendly(error.message)) } : { ok: true, text: t('Saved') }); if (!error) await s.reload()
   }
+  const [svc, setSvc] = useState({ pct: st.service_charge_pct ? String(st.service_charge_pct) : '', on: st.service_charge_on ?? 'tables', tips: Boolean(st.tips_enabled) })
+  const [svcMsg, setSvcMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  async function saveSvc() {
+    const pct = svc.pct.trim() ? Number(svc.pct.replace(',', '.')) : 0
+    if (!Number.isFinite(pct) || pct < 0 || pct > 30) { setSvcMsg({ ok: false, text: t('Enter a service charge between 0 and 30 percent.') }); return }
+    const res = await supabase.from('tenants').update({ settings: { ...st, ...r, service_charge_pct: pct, service_charge_on: svc.on, tips_enabled: svc.tips } }).eq('id', tn.id).select('id')
+    const bad = refused(res)
+    setSvcMsg(bad ? { ok: false, text: failNote(t, bad).text } : { ok: true, text: t('Saved') }); if (!bad) await s.reload()
+  }
   // one message for the logo and the Save button: they share the receipt card
   const [msg, setMsg] = useState<Note | null>(null)
   const [saving, setSaving] = useState(false)
@@ -853,6 +862,17 @@ function Business() {
         <label className="check span2"><input id="b-tax-incl" type="checkbox" checked={tax.incl} onChange={(e) => setTax({ ...tax, incl: e.target.checked })} />{t('Prices already include the tax')}</label>
         <p className="muted small span2">{t('A new rate applies to sales from now on. Items with their own rate keep it.')} {t('Use 0 if you do not charge a sales tax.')}</p>
         <div className="row end span2">{taxMsg && <span className={taxMsg.ok ? 'muted' : 'error'} role="status">{taxMsg.text}</span>}<button className="primary" id="b-tax-save" onClick={() => void saveTax()}>{t('Save tax settings')}</button></div>
+      </div>
+      <div className="card grid2" id="svc-card">
+        <h2 className="span2">{t('Service charge and tips')}</h2>
+        <label className="field"><span>{t('Service charge %')}</span><input id="b-svc-pct" inputMode="decimal" placeholder="0" value={svc.pct} onChange={(e) => setSvc({ ...svc, pct: e.target.value })} /></label>
+        <label className="field"><span>{t('Added to')}</span>
+          <select id="b-svc-on" value={svc.on} onChange={(e) => setSvc({ ...svc, on: e.target.value as 'tables' | 'all' })}>
+            <option value="tables">{t('Table and dine-in orders')}</option><option value="all">{t('Every sale')}</option></select></label>
+        <p className="muted small span2">{t('The till adds it to the bill as a line of its own, counted on the items after their discounts{tax}. Someone allowed to give discounts can take it off a bill; each bill without it is listed in the audit log. Use 0 for no service charge.', { tax: tn.vat_rate > 0 ? t(' and taxed like them') : '' })}</p>
+        <label className="check span2"><input id="b-tips" type="checkbox" checked={svc.tips} onChange={(e) => setSvc({ ...svc, tips: e.target.checked })} />{t('Record tips for the staff when taking payment')}</label>
+        <p className="muted small span2">{t('A tip is not income of the business: it is kept apart as money owed to the staff, shown in the shift report, and handed over from the drawer as "Tips paid to staff".')}</p>
+        <div className="row end span2">{svcMsg && <span className={svcMsg.ok ? 'muted' : 'error'} role="status">{svcMsg.text}</span>}<button className="primary" id="b-svc-save" onClick={() => void saveSvc()}>{t('Save')}</button></div>
       </div>
       <div className="receipt-settings">
         <div className="card grid2">

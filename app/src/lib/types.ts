@@ -20,6 +20,10 @@ export interface Tenant {
 }
 
 export interface TenantSettings {
+  /** service charge: percent of the items, and whether it is added to table and dine-in orders only or to every sale */
+  service_charge_pct?: number; service_charge_on?: 'tables' | 'all'
+  /** staff tips can be recorded with a sale */
+  tips_enabled?: boolean
   demo_loaded?: boolean; demo_cleared?: boolean
   /** what the sales tax is called here: VAT, GST, IVA, Sales tax… */
   tax_label?: string
@@ -110,6 +114,8 @@ export interface Sale {
 export interface CartLine {
   key: string; item_id: string | null; name: string; name_ar: string | null; qty: number; unit_price: number
   list_price: number; discount: number; tax_rate: number; note?: string
+  /** a line the till adds by itself (the service charge), not a product */
+  kind?: 'service_charge'
   /** serial / IMEI numbers, one per unit */
   serials?: string[]
   /** reward of a punch card: the line is free, the customer's punches are used */
