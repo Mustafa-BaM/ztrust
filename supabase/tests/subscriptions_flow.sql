@@ -42,29 +42,29 @@ begin
   assert public.activate_subscription(v_req, 'test', 'ref-1')->>'status' = 'already_active', 'webhook retry is safe';
   assert public.subscription_status(v_t)->>'state' = 'active', 'state active';
 
-  -- ---------------------------------------------------------------- branches are paid for
-  assert public._plan_price('business','monthly',1) = 2900 and public._plan_price('business','monthly',2) = 4400 and public._plan_price('business','monthly',3) = 5900
-     and public._plan_price('pro','monthly',1) = 6900 and public._plan_price('pro','monthly',3) = 6900 and public._plan_price('pro','monthly',10) = 15300
-     and public._plan_price('pro','monthly',20) = 27300 and public._plan_price('pro','annual',4) = 81000, 'price list by branches';
-  assert not exists (select 1 from plans where max_users is null or max_items is null or max_branches is null), 'no package is unlimited';
+  -- ---------------------------------------------------------------- sizes
+  assert (select jsonb_object_agg(code, jsonb_build_array(monthly_cents, annual_cents, max_branches, max_users, max_items)) from plans)
+       = '{"free":[0,0,1,1,30],"starter":[1500,15000,1,3,3000],"business":[2900,29000,3,5,10000],"pro":[6900,69000,5,15,100000]}'::jsonb, 'price list';
+  assert public._plan_price('business','monthly',3) = 2900 and public._plan_price('pro','annual',5) = 69000, 'no price per extra branch';
   -- upgrade straight away: the whole Starter month is still unused, so it is taken off
-  r := public.request_plan_change(v_t, 'business', 'monthly', 2);
-  assert (r->>'credit_cents')::int between 1490 and 1500 and (r->>'amount_cents')::int + (r->>'credit_cents')::int = 4400, 'unused time credited: ' || r::text;
+  r := public.request_plan_change(v_t, 'business', 'monthly');
+  assert (r->>'credit_cents')::int between 1490 and 1500 and (r->>'amount_cents')::int + (r->>'credit_cents')::int = 2900, 'unused time credited: ' || r::text;
   perform public.activate_subscription((r->>'request_id')::uuid, 'test', 'ref-2');
-  assert (public.plan_position(v_t)->'limits') = '{"branches":2,"users":30,"items":10000}'::jsonb, 'limits follow paid branches: ' || (public.plan_position(v_t)->'limits')::text;
-  update branches set is_active = true where id = v_b;                                             -- the second branch now fits
-  begin insert into branches(tenant_id, code, name) values (v_t, 'B03', 'Third'); assert false, 'third branch is not paid for';
+  assert (public.plan_position(v_t)->'limits') = '{"branches":3,"users":5,"items":10000}'::jsonb, 'Business: 3 branches, 5 users in all: ' || (public.plan_position(v_t)->'limits')::text;
+  update branches set is_active = true where id = v_b;
+  insert into branches(tenant_id, code, name) values (v_t, 'B03', 'Third');
+  begin insert into branches(tenant_id, code, name) values (v_t, 'B04', 'Fourth'); assert false, 'Business stops at 3 branches';
   exception when sqlstate 'ZT422' then null; end;
-  begin perform public.request_plan_change(v_t, 'business', 'monthly', 2); assert false, 'same package, same branches';
+  insert into memberships(tenant_id, user_id, role) select v_t, gen_random_uuid(), 'cashier' from generate_series(1, 4);
+  begin insert into memberships(tenant_id, user_id, role) values (v_t, gen_random_uuid(), 'cashier'); assert false, 'Business stops at 5 users';
   exception when sqlstate 'ZT422' then null; end;
-  begin perform public.request_plan_change(v_t, 'business', 'monthly', 1); assert false, 'cannot pay for fewer branches than are open';
+  begin perform public.request_plan_change(v_t, 'business', 'monthly'); assert false, 'same package';
   exception when sqlstate 'ZT422' then null; end;
-  begin perform public.request_plan_change(v_t, 'business', 'monthly', 4); assert false, 'Business stops at 3';
+  begin perform public.request_plan_change(v_t, 'business', 'monthly', 4); assert false, 'Business cannot be bought for 4';
   exception when sqlstate 'ZT422' then null; end;
-  -- one more branch: only the difference is due
-  r := public.request_plan_change(v_t, 'business', 'monthly', 3);
-  assert (r->>'amount_cents')::int between 1500 and 1510, 'only the extra branch is due: ' || r::text;
-  begin perform public.request_plan_change(v_t, 'pro', 'monthly', 21); assert false, 'Pro stops at 20';
+  begin perform public.request_plan_change(v_t, 'starter', 'monthly'); assert false, 'Starter does not hold 3 branches';
+  exception when sqlstate 'ZT422' then null; end;
+  begin perform public.request_plan_change(v_t, 'pro', 'monthly', 6); assert false, 'Pro stops at 5; more is a quote';
   exception when sqlstate 'ZT422' then null; end;
   -- one paid business and two unpaid ones are fine; a third unpaid one is refused
   perform public.create_tenant('{"name":"Second","country_code":"KW","business_profile":"cafe"}');
@@ -73,18 +73,31 @@ begin
   exception when sqlstate 'ZT422' then null; end;
   -- halfway through the month the credit is half
   update tenants set plan_renews_at = now() + (now() + interval '1 month' - now()) / 2 where id = v_t;
-  r := public.request_plan_change(v_t, 'pro', 'monthly', 10);
-  assert (r->>'credit_cents')::int between 2190 and 2200 and (r->>'amount_cents')::int between 13100 and 13110, 'half a month credited: ' || r::text;
+  r := public.request_plan_change(v_t, 'pro', 'monthly');
+  assert (r->>'credit_cents')::int between 1440 and 1500 and (r->>'amount_cents')::int + (r->>'credit_cents')::int = 6900, 'half a month credited: ' || r::text;
   r := public.activate_subscription((r->>'request_id')::uuid, 'test', 'ref-3');
-  assert (public.plan_position(v_t)->'limits'->>'branches')::int = 10, 'ten branches paid';
+  assert (public.plan_position(v_t)->'limits') = '{"branches":5,"users":15,"items":100000}'::jsonb, 'Pro: 5 branches, 15 users';
   -- moving down: what was paid turns into time on the smaller package, nothing is lost
-  r := public.request_plan_change(v_t, 'business', 'monthly', 2);
-  assert r->>'status' = 'active' and (r->>'renews_at')::timestamptz between now() + interval '95 days' and now() + interval '110 days', 'credit becomes time: ' || r::text;
-  assert (select plan = 'business' and paid_branches = 2 from tenants where id = v_t) and public._plan_credit(v_t) between 15200 and 15300, 'the value is kept: ' || public._plan_credit(v_t);
+  r := public.request_plan_change(v_t, 'business', 'monthly');
+  assert r->>'status' = 'active' and (r->>'renews_at')::timestamptz between now() + interval '65 days' and now() + interval '76 days', 'credit becomes time: ' || r::text;
+  assert (select plan = 'business' and paid_branches = 3 from tenants where id = v_t) and public._plan_credit(v_t) between 6850 and 6900, 'the value is kept: ' || public._plan_credit(v_t);
   -- renewal is possible when it is due
   update tenants set plan_renews_at = now() - interval '1 day' where id = v_t;
-  r := public.request_plan_change(v_t, 'business', 'monthly', 2);
-  assert r->>'status' = 'pending_payment' and (r->>'amount_cents')::int = 4400, 'renewal at full price: ' || r::text;
+  r := public.request_plan_change(v_t, 'business', 'monthly');
+  assert r->>'status' = 'pending_payment' and (r->>'amount_cents')::int = 2900, 'renewal at full price: ' || r::text;
+
+  -- ---------------------------------------------------------------- larger than Pro: a quote
+  r := '{"name":"Sara","business":"Ten Cafes","phone":"+965 9999 0000","branches":"10","users":"40","lang":"en"}'::jsonb;
+  assert public.request_quote(r || jsonb_build_object('tenant_id', v_t))->>'status' = 'received', 'a quote is asked for';
+  assert (select phone = '+96599990000' and branches = 10 and tenant_id = v_t from quote_requests), 'the request is kept with its business';
+  perform public.request_quote(r || '{"website":"spam"}');
+  assert (select count(*) from quote_requests) = 1, 'a robot is answered and not kept';
+  begin perform public.request_quote(r - 'phone'); assert false, 'a way to answer is required'; exception when sqlstate 'ZT422' then null; end;
+  begin perform public.request_quote(r || '{"branches":"many"}'); assert false, 'branches is a number'; exception when sqlstate 'ZT422' then null; end;
+  begin perform public.request_quote(r || '{"email":"nobody"}'); assert false, 'the e-mail is checked'; exception when sqlstate 'ZT422' then null; end;
+  perform public.request_quote(r || jsonb_build_object('tenant_id', gen_random_uuid())); perform public.request_quote(r);
+  assert (select count(*) from quote_requests where tenant_id is null) = 2, 'another business cannot be named';
+  begin perform public.request_quote(r); assert false, 'three a day from one number'; exception when sqlstate 'ZT422' then null; end;
 
   -- a stranger cannot change the plan
   perform set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-00000000dead', true);
@@ -97,6 +110,8 @@ do $$ begin
   assert has_function_privilege('authenticated', 'public.request_plan_change(uuid,text,text,int)', 'execute') and not has_function_privilege('anon', 'public.request_plan_change(uuid,text,text,int)', 'execute'), 'owners can ask';
   assert not has_function_privilege('authenticated', 'public._plan_credit(uuid)', 'execute') and not has_function_privilege('authenticated', 'public._apply_plan(uuid,text,text,timestamptz,int,int)', 'execute'), 'internals are closed';
   assert has_table_privilege('anon', 'public.plans', 'select'), 'pricing is public';
+  assert has_function_privilege('anon', 'public.request_quote(jsonb)', 'execute') and not has_table_privilege('anon', 'public.quote_requests', 'select')
+     and not has_table_privilege('authenticated', 'public.quote_requests', 'select') and not has_table_privilege('anon', 'public.quote_requests', 'insert'), 'a quote can be asked for, not read';
 end $$;
 rollback;
 \o

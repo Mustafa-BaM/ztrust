@@ -54,27 +54,43 @@ const TYPES = [
 const WORLD = ['Coins', 'Languages', 'WifiOff']
 const FEATS = ['ChefHat', 'ScanBarcode', 'CalendarDays', 'Boxes', 'BookOpenCheck', 'IdCard', 'ChartColumn', 'ShieldCheck', 'ListChecks', 'CircleHelp', 'Store', 'Printer']
 // Compare table: the lowest package (0 Free, 1 Starter, 2 Business, 3 Pro) that includes each row of `cmp.rows`.
-const CMP_FROM = [0, 0, 0, 1, 2, 1, 1, 1, 2, 2, 2, 2, 2, 3]
+const CMP_FROM = [0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3]
 const RANK = { free: 0, starter: 1, business: 2, pro: 3 }
 if (T.en.types.length !== TYPES.length || T.en.world.length !== WORLD.length || T.en.feats.length !== FEATS.length || T.en.cmp.rows.length !== CMP_FROM.length) throw new Error('Content lists and icon lists are out of step')
 
 // Used only when the plans table cannot be reached. Same text as the table, so the translations in content/*.mjs still match.
 const FALLBACK = [
-  { code: 'free', name_en: 'Free', name_ar: 'المجانية', tagline_en: 'Start selling today', tagline_ar: 'ابدأ البيع اليوم', monthly_cents: 0, annual_cents: 0, included_branches: 1, max_branches: 1, max_users: 1, max_items: 30, is_popular: false, highlights: [
-    { en: '1 branch, 1 user, up to 30 products', ar: 'فرع واحد ومستخدم واحد وحتى 30 صنفاً' }, { en: 'Selling, stock, customers and daily reports', ar: 'البيع والمخزون والعملاء والتقارير اليومية' },
-    { en: 'Tables, kitchen screen, appointments and job cards', ar: 'الطاولات وشاشة المطبخ والمواعيد وبطاقات العمل' }, { en: 'Receipts carry the Z Trust name', ar: 'الإيصالات تحمل اسم Z Trust' }, { en: 'All 11 languages', ar: 'جميع اللغات الإحدى عشرة' }] },
+  { code: 'free', name_en: 'Free', name_ar: 'المجانية', tagline_en: 'Selling only', tagline_ar: 'للبيع فقط', monthly_cents: 0, annual_cents: 0, included_branches: 1, max_branches: 1, max_users: 1, max_items: 30, is_popular: false, highlights: [
+    { en: '1 branch, 1 user, up to 30 products', ar: 'فرع واحد ومستخدم واحد وحتى 30 صنفاً' },
+    { en: 'Selling, receipts and shift closing', ar: 'البيع والإيصالات وإغلاق الوردية' },
+    { en: 'Selling carries on without internet', ar: 'البيع يستمر بدون إنترنت' },
+    { en: 'Receipts carry the Z Trust name', ar: 'الإيصالات تحمل اسم Z Trust' },
+    { en: 'All 11 languages', ar: 'جميع اللغات الإحدى عشرة' }] },
   { code: 'starter', name_en: 'Starter', name_ar: 'البداية', tagline_en: 'For a single shop', tagline_ar: 'لمحل واحد', monthly_cents: 1500, annual_cents: 15000, included_branches: 1, max_branches: 1, max_users: 3, max_items: 3000, is_popular: false, highlights: [
-    { en: '1 branch, 3 users, up to 3,000 products', ar: 'فرع واحد و3 مستخدمين وحتى 3,000 صنف' }, { en: 'Everything in Free', ar: 'كل ما في المجانية' }, { en: 'Your own name only on receipts', ar: 'اسم نشاطك وحده على الإيصالات' },
-    { en: 'Purchasing, recipes and expiry dates', ar: 'المشتريات والوصفات وتواريخ الصلاحية' }, { en: 'Promotions, loyalty, gift cards and packages', ar: 'العروض والولاء وبطاقات الهدايا والباقات' }] },
-  { code: 'business', name_en: 'Business', name_ar: 'الأعمال', tagline_en: 'Sales, books and payroll together', tagline_ar: 'المبيعات والمحاسبة والرواتب معاً', monthly_cents: 2900, annual_cents: 29000, included_branches: 1, max_branches: 3,
-    extra_branch_monthly_cents: 1500, extra_branch_annual_cents: 15000, users_per_branch: 15, max_users: 15, max_items: 10000, is_popular: true, highlights: [
-    { en: '1 branch included, up to 3, with 15 users each', ar: 'فرع واحد مشمول وحتى 3 فروع، و15 مستخدماً لكل فرع' }, { en: 'Everything in Starter', ar: 'كل ما في باقة البداية' },
-    { en: 'Full accounting: journal, statements, tax return', ar: 'محاسبة كاملة: القيود والقوائم المالية والإقرار الضريبي' }, { en: 'Payroll and attendance', ar: 'الرواتب والحضور' }, { en: 'Cost and margin reports', ar: 'تقارير التكلفة وهامش الربح' },
-    { en: 'Delivery apps and your own drivers', ar: 'تطبيقات التوصيل وسائقوك' }, { en: 'Branch transfers and central kitchen', ar: 'التحويل بين الفروع والمطبخ المركزي' }] },
-  { code: 'pro', name_en: 'Pro', name_ar: 'الاحترافية', tagline_en: 'For chains and wholesalers', tagline_ar: 'للسلاسل وتجار الجملة', monthly_cents: 6900, annual_cents: 69000, included_branches: 3, max_branches: 20,
-    extra_branch_monthly_cents: 1200, extra_branch_annual_cents: 12000, users_per_branch: 25, max_users: 75, max_items: 100000, is_popular: false, highlights: [
-    { en: '3 branches included, up to 20, with 25 users each', ar: '3 فروع مشمولة وحتى 20 فرعاً، و25 مستخدماً لكل فرع' }, { en: 'Everything in Business', ar: 'كل ما في باقة الأعمال' }, { en: 'The lowest price for each extra branch', ar: 'أقل سعر لكل فرع إضافي' },
-    { en: 'Up to 100,000 products', ar: 'حتى 100,000 صنف' }, { en: 'API and webhooks for your other systems', ar: 'ربط برمجي API و Webhooks مع أنظمتك الأخرى' }] },
+    { en: '1 branch, 3 users, up to 3,000 products', ar: 'فرع واحد و3 مستخدمين وحتى 3,000 صنف' },
+    { en: 'Everything in Free', ar: 'كل ما في المجانية' },
+    { en: 'Dashboard and manager reports', ar: 'لوحة المتابعة وتقارير المدير' },
+    { en: 'Kitchen screen, tables, appointments and job cards', ar: 'شاشة المطبخ والطاولات والمواعيد وبطاقات العمل' },
+    { en: 'Stock, purchasing, recipes and expiry dates', ar: 'المخزون والمشتريات والوصفات وتواريخ الصلاحية' },
+    { en: 'Promotions, loyalty, gift cards and packages', ar: 'العروض والولاء وبطاقات الهدايا والباقات' },
+    { en: 'Your own name only on receipts', ar: 'اسم نشاطك وحده على الإيصالات' }] },
+  { code: 'business', name_en: 'Business', name_ar: 'الأعمال', tagline_en: 'Sales, books and payroll together', tagline_ar: 'المبيعات والمحاسبة والرواتب معاً', monthly_cents: 2900, annual_cents: 29000, included_branches: 3, max_branches: 3, max_users: 5, max_items: 10000, is_popular: true, highlights: [
+    { en: '3 branches, 5 users, up to 10,000 products', ar: '3 فروع و5 مستخدمين وحتى 10,000 صنف' },
+    { en: 'Everything in Starter', ar: 'كل ما في باقة البداية' },
+    { en: 'Full accounting: journal, statements, tax return', ar: 'محاسبة كاملة: القيود والقوائم المالية والإقرار الضريبي' },
+    { en: 'Payroll and attendance', ar: 'الرواتب والحضور' },
+    { en: 'Cost and margin reports', ar: 'تقارير التكلفة وهامش الربح' },
+    { en: 'Delivery apps and your own drivers', ar: 'تطبيقات التوصيل وسائقوك' },
+    { en: 'Stock transfers between branches', ar: 'تحويل المخزون بين الفروع' }] },
+  { code: 'pro', name_en: 'Pro', name_ar: 'الاحترافية', tagline_en: 'For chains and wholesalers', tagline_ar: 'للسلاسل وتجار الجملة', monthly_cents: 6900, annual_cents: 69000, included_branches: 5, max_branches: 5, max_users: 15, max_items: 100000, is_popular: false, highlights: [
+    { en: '5 branches, 15 users, up to 100,000 products', ar: '5 فروع و15 مستخدماً وحتى 100,000 صنف' },
+    { en: 'Everything in Business', ar: 'كل ما في باقة الأعمال' },
+    { en: 'Branches side by side: sales, profit and targets', ar: 'مقارنة الفروع جنباً إلى جنب: المبيعات والربح والهدف' },
+    { en: 'Central kitchen and production', ar: 'المطبخ المركزي والإنتاج' },
+    { en: 'QR ordering at the table', ar: 'الطلب من الطاولة عبر رمز QR' },
+    { en: 'Price lists for wholesale customers', ar: 'قوائم أسعار لعملاء الجملة' },
+    { en: 'Custom roles with their own permissions', ar: 'أدوار مخصصة بصلاحياتها' },
+    { en: 'API and webhooks for your other systems', ar: 'ربط برمجي API و Webhooks مع أنظمتك الأخرى' }] },
 ]
 async function loadPlans() {
   if (process.env.PLANS === 'fallback') { console.log('plans: built-in list (PLANS=fallback)'); return FALLBACK }
@@ -83,8 +99,8 @@ async function loadPlans() {
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
     const d = (await r.json()).filter((p) => p.is_public !== false)
     if (!d.length) throw new Error('no public plans')
-    // the texts on these pages describe the packages of migration 0039: never print them beside older prices
-    if (d[0].included_branches === undefined) { console.error('STOP the plans table does not have the branch prices yet: run supabase/deploy/part8.sql first, or build with PLANS=fallback'); process.exit(1) }
+    // the texts on these pages describe the packages of migration 0041: never print them beside older ones
+    if (d.some((p) => p.extra_branch_monthly_cents)) { console.error('STOP the plans table still has the older packages: run supabase/deploy/part10.sql first, or build with PLANS=fallback'); process.exit(1) }
     console.log(`plans: ${d.length} read from ${new URL(SB).host}`)
     return d
   } catch (e) {
@@ -127,20 +143,19 @@ function page(lang) {
   const langLinks = LANGS.map((l) => `<li><a href="${href(l.code)}" lang="${l.tag}" hreflang="${l.code}"${l.code === c ? ' aria-current="page"' : ''}>${l.name}</a></li>`).join('')
   const yes = `<span class="yes">${icon('Check', 18)}<span class="vh">${x(t.cmp.yes)}</span></span>`, no = `<span class="no">${icon('Minus', 18)}<span class="vh">${x(t.cmp.no)}</span></span>`
   const limit = (v) => (v == null ? x(t.cmp.unlimited) : num(v))
-  const cell = { branches: (p) => (p.max_branches == null ? `<bdi dir="ltr">${num(p.included_branches)}+</bdi>` : p.extra_branch_monthly_cents ? `<bdi dir="ltr">${num(p.included_branches)}–${num(p.max_branches)}</bdi>` : limit(p.max_branches)),
-    extra: (p) => (p.extra_branch_monthly_cents ? usd(p.extra_branch_monthly_cents) : no), users: (p) => (p.users_per_branch ? x(t.cmp.perBranch.replace('{n}', num(p.users_per_branch))) : limit(p.max_users)), products: (p) => limit(p.max_items) }
-  const more = (text, cents) => `<br>${cents ? x(text).replace('{amount}', usd(cents)) : x(t.oneBranch)}`
+  const cell = { branches: (p) => limit(p.max_branches), users: (p) => limit(p.max_users), products: (p) => limit(p.max_items) }
   const ld = { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Z Trust', applicationCategory: 'BusinessApplication', operatingSystem: 'Web', url: url(c), inLanguage: lang.tag,
     description: typo(c, t.desc), image: `${SITE}/assets/pos-restaurant-${lang.shots}.jpg`,
     offers: PLANS.map((p) => ({ '@type': 'Offer', name: pt(p.name_en, p.name_ar), price: (p.monthly_cents / 100).toFixed(2), priceCurrency: 'USD' })) }
 
   const plan = (p) => {
-    const paid = p.monthly_cents > 0
+    const paid = p.monthly_cents > 0, saved = p.monthly_cents * 12 - p.annual_cents
+    const amt = (s, cents) => x(s).replace('{amount}', () => usd(cents))
     return `<article class="plan${p.is_popular ? ' popular' : ''}">${p.is_popular ? `<span class="flag">${x(t.popular)}</span>` : ''}
     <h3>${x(pt(p.name_en, p.name_ar))}</h3><p class="tag">${x(pt(p.tagline_en, p.tagline_ar))}</p>
-    ${paid ? `<p class="price pm"><b>${usd(p.monthly_cents)}</b><span>${x(t.perMonth)}</span></p><p class="note pm">${x(t.billedM)}${more(t.extraM, p.extra_branch_monthly_cents)}</p>
-    <p class="price pa"><b>${usd(p.annual_cents)}</b><span>${x(t.perYear)}</span></p><p class="note pa">${x(p.annual_cents === p.monthly_cents * 10 ? t.billedY : t.annual)}${more(t.extraY, p.extra_branch_annual_cents)}</p>`
-    : `<p class="price"><b>${usd(0)}</b></p><p class="note">${x(t.free)}<br>${x(t.oneBranch)}</p>`}
+    ${paid ? `<p class="price pm"><b>${usd(p.monthly_cents)}</b><span>${x(t.perMonth)}</span></p><p class="note pm">${x(t.billedM)}</p>
+    <p class="price pa">${saved > 0 ? `<s><span class="vh">${x(t.monthly)} </span>${usd(p.monthly_cents)}</s>` : ''}<b>${usd(Math.round(p.annual_cents / 12))}</b><span>${x(t.perMonth)}</span></p><p class="note pa">${amt(t.billedY, p.annual_cents)}${saved > 0 ? `<strong>${amt(t.saveY, saved)}</strong>` : ''}</p>`
+    : `<p class="price"><b>${usd(0)}</b></p><p class="note">${x(t.free)}</p>`}
     <ul>${(p.highlights || []).map((h) => `<li>${x(pt(h.en, h.ar))}</li>`).join('')}</ul>
     <a class="btn ${p.is_popular ? 'primary' : 'ghost'}" href="${signup}">${x(t.choose)}</a></article>`
   }
@@ -196,17 +211,18 @@ ${LANGS.map((l) => `<link rel="alternate" hreflang="${l.code}" href="${url(l.cod
 </ul></div></section>
 <section id="pricing" class="sec"><div class="wrap"><h2>${x(t.priceH)}</h2><p class="sec-p">${x(t.priceP)}</p>
   <div class="pricing"><span class="vh" id="cyl">${x(t.cycleLabel)}</span>
-  <input class="cy" type="radio" name="cycle" id="cy-m" aria-describedby="cyl" checked><input class="cy" type="radio" name="cycle" id="cy-a" aria-describedby="cyl">
-  <div class="cycle"><label for="cy-m">${x(t.monthly)}</label><label for="cy-a">${x(t.annual)} <em>${x(t.save)}</em></label></div>
+  <input class="cy" type="radio" name="cycle" id="cy-a" aria-describedby="cyl tip" checked><input class="cy" type="radio" name="cycle" id="cy-m" aria-describedby="cyl">
+  <div class="cyc"><div class="cycle"><label for="cy-a">${x(t.annual)} <em>${x(t.save)}</em></label><label for="cy-m">${x(t.monthly)}</label></div><p class="tip" id="tip">${icon('BadgePercent', 18)}${x(t.tipY)}</p><p class="tax">${x(t.taxIncl)}</p></div>
   <div class="plans">
   ${PLANS.map(plan).join('\n  ')}
   </div></div>
+  <div class="quote"><div><h3>${x(t.quote.h)}</h3><p>${x(t.quote.p)}</p></div><a class="btn ghost" href="${APP}/quote?lang=${c}">${x(t.quote.btn)}</a></div>
   <p class="fine">${x(t.priceNote)}</p>
   <h3 class="cmp-h" id="cmp-h">${x(t.cmpH)}</h3>
   <div class="cmp" role="region" aria-labelledby="cmp-h" tabindex="0"><table>
     <thead><tr><th scope="col">${x(t.cmp.what)}</th>${PLANS.map((p) => `<th scope="col"${p.is_popular ? ' class="pop"' : ''}>${x(pt(p.name_en, p.name_ar))}</th>`).join('')}</tr></thead>
     <tbody>
-    ${['branches', 'extra', 'users', 'products'].map((k) => `<tr><th scope="row">${x(t.cmp[k])}</th>${PLANS.map((p) => `<td>${cell[k](p)}</td>`).join('')}</tr>`).join('\n    ')}
+    ${['branches', 'users', 'products'].map((k) => `<tr><th scope="row">${x(t.cmp[k])}</th>${PLANS.map((p) => `<td>${cell[k](p)}</td>`).join('')}</tr>`).join('\n    ')}
     ${t.cmp.rows.map((r, i) => `<tr><th scope="row">${x(r)}</th>${PLANS.map((p, j) => `<td>${rank(p, j) >= CMP_FROM[i] ? yes : no}</td>`).join('')}</tr>`).join('\n    ')}
     </tbody></table></div>
   <p class="fine">${x(t.cmp.foot)}</p>

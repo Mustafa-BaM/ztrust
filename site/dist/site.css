@@ -58,19 +58,21 @@ section[id] { scroll-margin-top: 70px }
 .feats li { padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface) } .feats span { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; background: var(--soft); color: var(--accent); margin-bottom: 12px }
 .feats h3 { font-family: var(--body); font-stretch: normal; font-weight: 600; font-size: 1.05rem; line-height: 1.35 } .feats p { margin: 6px 0 0; color: var(--muted) }
 .pricing { position: relative } .cy { position: absolute; top: 30px; inset-inline-start: 8px; width: 1px; height: 1px; opacity: 0; margin: 0 }
-.cycle { display: inline-flex; margin: 26px 0 30px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface) }
+.cyc { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin: 26px 0 30px } .cyc .tip { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--good); font-weight: 600 } .cyc .tip svg { flex: none } .cyc .tax { margin: 0; color: var(--muted) }
+.cycle { display: inline-flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface) }
 .cycle label { font-weight: 600; padding: 10px 18px; cursor: pointer }
-#cy-m:checked ~ .cycle [for="cy-m"], #cy-a:checked ~ .cycle [for="cy-a"] { background: var(--accent); color: #fff }
-#cy-m:focus-visible ~ .cycle, #cy-a:focus-visible ~ .cycle { outline: 3px solid var(--accent); outline-offset: 2px }
+#cy-m:checked ~ .cyc .cycle [for="cy-m"], #cy-a:checked ~ .cyc .cycle [for="cy-a"] { background: var(--accent); color: #fff }
+#cy-m:focus-visible ~ .cyc .cycle, #cy-a:focus-visible ~ .cyc .cycle { outline: 3px solid var(--accent); outline-offset: 2px }
 .cycle em { font-style: normal; font-size: .76rem; background: var(--amber); color: #2B1E00; padding: 1px 7px; border-radius: 99px; margin-inline-start: 6px; white-space: nowrap }
 .plan .pa, #cy-a:checked ~ .plans .pm { display: none } #cy-a:checked ~ .plans .price.pa { display: flex } #cy-a:checked ~ .plans .note.pa { display: block }
 .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 16px }
 .plan { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 26px 20px 20px; display: flex; flex-direction: column; gap: 8px }
 .plan.popular { border-color: var(--accent); box-shadow: 0 24px 50px -30px var(--accent) } .flag { position: absolute; top: -12px; inset-inline-start: 18px; background: var(--accent); color: #fff; font-size: .76rem; font-weight: 700; padding: 3px 12px; border-radius: 99px }
-.plan h3 { font-size: 1.25rem; font-weight: 800 } .plan p { margin: 0 } .tag, .note { color: var(--muted) } .note { font-size: .86rem; min-height: 2.8em }
-.price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-top: 6px } .price b { font-family: var(--display); font-stretch: 112%; font-size: 2.5rem; font-weight: 800; line-height: 1.1 } .price span { color: var(--muted) }
+.plan h3 { font-size: 1.25rem; font-weight: 800 } .plan p { margin: 0 } .tag, .note { color: var(--muted) } .note { font-size: .86rem }
+.price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-top: 6px } .price b { font-family: var(--display); font-stretch: 112%; font-size: 2.5rem; font-weight: 800; line-height: 1.1 } .price span, .price s { color: var(--muted) } .price s { font-size: 1.1rem } .note strong { display: block; color: var(--good); font-weight: 600 }
 .plan ul { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 8px; align-content: start; flex: 1 } .plan li { padding-inline-start: 24px; position: relative }
 .plan li::before { content: '✓'; position: absolute; inset-inline-start: 0; color: var(--good); font-weight: 700 }
+.quote { display: flex; gap: 14px 24px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 16px; padding: 18px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px } .quote h3 { font-size: 1.1rem; font-weight: 800 } .quote p { margin: 4px 0 0; color: var(--muted) }
 .cmp-h { font-size: 1.3rem; font-weight: 800; margin-top: 48px }
 .cmp { position: relative; margin-top: 16px; overflow-x: auto; border: 1px solid var(--line); border-radius: 16px; background: var(--surface) } .cmp:focus-visible { border-radius: 16px }
 .cmp table { width: 100%; min-width: 660px; border-collapse: separate; border-spacing: 0; font-size: .95rem }

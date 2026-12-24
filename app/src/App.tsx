@@ -23,6 +23,7 @@ import NewPassword from './pages/NewPassword'
 import Onboarding from './pages/Onboarding'
 import Subscription from './pages/Subscription'
 import PayLink from './pages/PayLink'
+import Quote from './pages/Quote'
 import Pos from './pages/Pos'
 import Products from './pages/Products'
 import Reports from './pages/Reports'
@@ -78,6 +79,7 @@ export default function App() {
       <Route path="/r/:token" element={<ReceiptLink />} />
       <Route path="/book/:slug" element={<Book />} />
       <Route path="/order/:slug" element={<Order />} />
+      <Route path="/quote" element={<Quote />} />
       <Route path="/display" element={<Display />} />
       <Route path="*" element={<Guarded />} />
     </Routes>

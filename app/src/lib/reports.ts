@@ -237,6 +237,13 @@ export async function promoSales(r: Range, o?: LoadOpts): Promise<PromoRow[]> {
 }
 
 // ---------------------------------------------------------------- views added for the reports page (v_rep_*)
+/** One row per branch and day; adds up to v_daily_sales. Empty below the Pro package. */
+export interface BranchDay { branch_id: string; branch: string; branch_ar: string | null; day: string; invoices: number; gross_sales: number; refunds: number; discounts: number; net_sales: number; net_ex_tax: number; cost: number | null }
+export const branchDays = (r: Range, o?: LoadOpts) => fetchAll<BranchDay>('v_rep_branches', '*', scope(r), ['day', 'tenant_id', 'branch_id'], o)
+/** The part of a monthly target that belongs to these days: a day carries its month's share. */
+export const targetFor = (monthly: number, from: string, to: string) =>
+  Math.round(eachDay(from, to).reduce((a, d) => a + monthly / new Date(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)), 0)).getUTCDate(), 0))
+
 /** Sales documents per branch, day, hour and cashier; adds up to v_daily_sales. */
 export interface SalesSlice { day: string; hour: number; weekday: number; created_by: string; cashier: string; invoices: number; credit_notes: number; discounted: number
   gross_sales: number; refunds: number; net_sales: number; tax: number; discounts: number; prepaid_sold: number }

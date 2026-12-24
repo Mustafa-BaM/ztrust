@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { PlanLock } from '../../components/PlanLock'
 import { Modal, useApproval } from '../../components/ui'
 import { useName, useT } from '../../lib/i18n'
 import { num, toMinor } from '../../lib/money'
@@ -66,7 +67,7 @@ export function PriceLists({ items, onClose }: { items: Item[]; onClose: () => v
     <Modal title={t('Price lists')} onClose={close} wide>
       {!edit ? (
         <div className="stack">
-          <div className="row end"><button className="primary" disabled={busy} onClick={() => void open()}>{t('New price list')}</button></div>
+          <div className="row end">{s.needsPlan('perm', 'pricing.lists') ? <PlanLock want="price_lists" label="New price list" /> : <button className="primary" disabled={busy} onClick={() => void open()}>{t('New price list')}</button>}</div>
           {listErr && <p className="error">{t(listErr)}{state === 'failed' && <> <button className="ghost small" onClick={() => { setState('loading'); void load() }}>{t('Try again')}</button></>}</p>}
           {state === 'loading' && <p className="muted small">{t('Loading…')}</p>}
           {state === 'ok' && (lists.length === 0 ? <p className="muted">{t('No price lists yet. Create one for wholesale, VIP or corporate customers.')}</p> : (
