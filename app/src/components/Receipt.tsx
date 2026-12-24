@@ -66,7 +66,7 @@ const printsArabic = (langs: PrintLangs) => langs === 'both' || langs === 'ar' |
 /**
  * The shop's two names on paper. A receipt that prints Arabic leads with the Arabic name, as always.
  * One printed in other languages leads with the other name; the Arabic name stays under it for a business in an
- * Arabic-speaking country (a tax invoice there carries Arabic), and is left out elsewhere.
+ * Arabic-speaking country (the careful choice for tax invoices there, as it always printed), and is left out elsewhere.
  */
 const paperNames = (langs: PrintLangs, tenant: Tenant): [string, string | null] => {
   if (!tenant.name_ar) return [tenant.name, null]
@@ -104,7 +104,7 @@ export function Receipt({ data, tenant, branch }: { data: ReceiptData; tenant: T
     <div className={`receipt rf-${st.receipt_font_size ?? 'm'}`} data-pending={ready ? undefined : ''} style={{ fontFamily: fontStack(st.receipt_font) }}>
       <div className="r-center">
         {st.logo_show !== false && (st.logo_mono_url || tenant.logo_url) && (
-          <img className={`r-logo r-logo-${st.logo_size ?? 'm'}`} src={st.logo_mono_url || tenant.logo_url!} alt="" />
+          <img className={`r-logo r-logo-${st.logo_size ?? 'm'}`} src={st.logo_mono_url || tenant.logo_url!} data-full={tenant.logo_url ?? undefined} alt="" />
         )}
         <strong className="r-big">{shop[0]}</strong>
         {shop[1] && <div>{shop[1]}</div>}

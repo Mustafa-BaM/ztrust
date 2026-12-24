@@ -3,7 +3,31 @@
  * It is drawn here, from the same lines the screen shows, so every language and font prints as it reads on this device;
  * the hub only passes the picture on to the printer.
  */
+import { dither } from './logo'
+
 const DOTS = { 58: 384, 80: 576 } as const
+/**
+ * A picture with tones (the logo) at the size it is printed, as black dots only. A printer has no grey: without this an orange
+ * or a yellow is simply dropped, and a logo already made of dots for another size comes out as blotches.
+ */
+function toned(img: HTMLImageElement, w: number, h: number) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h
+  const g = c.getContext('2d', { willReadFrequently: true })!
+  g.fillStyle = '#fff'; g.fillRect(0, 0, w, h)
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'
+  // made smaller in halves, so every dot of the original counts and thin lines do not vanish
+  let src: CanvasImageSource = img, sw = img.naturalWidth, sh = img.naturalHeight
+  while (sw > w * 2 && sh > h * 2) {
+    const half = document.createElement('canvas'); half.width = Math.ceil(sw / 2); half.height = Math.ceil(sh / 2)
+    const hg = half.getContext('2d')!; hg.fillStyle = '#fff'; hg.fillRect(0, 0, half.width, half.height)
+    hg.imageSmoothingEnabled = true; hg.imageSmoothingQuality = 'high'; hg.drawImage(src, 0, 0, half.width, half.height)
+    src = half; sw = half.width; sh = half.height
+  }
+  g.drawImage(src, 0, 0, w, h)
+  try { const d = g.getImageData(0, 0, w, h); dither(d.data, w, h); g.putImageData(d, 0, 0) } catch { /* drawn as it is */ }
+  return c
+}
+
 /** one metre of paper: anything longer goes to the system print dialog */
 export const MAX_ROWS = 8000
 /** printer dots per CSS pixel (203 dpi against 96) */
@@ -54,9 +78,12 @@ async function collect(root: HTMLElement, inner: number): Promise<Op[]> {
       if (!(node instanceof HTMLElement)) continue
       if (node.tagName === 'HR') { ops.push({ k: 'rule' }); continue }
       if (node instanceof HTMLImageElement) {
-        const img = node.src ? await readable(node.src) : null
+        const logo = node.classList.contains('r-logo')
+        // the logo in its colours, when this device can read it: its tones are turned into dots at the size it is printed
+        const [full, shown] = await Promise.all([logo && node.dataset.full ? readable(node.dataset.full) : null, node.src ? readable(node.src) : null])
+        const img = full ?? shown
         if (!img) continue
-        if (node.classList.contains('r-logo')) {
+        if (logo) {
           const [share, tall] = node.classList.contains('r-logo-s') ? [0.22, 18] : node.classList.contains('r-logo-l') ? [0.48, 36] : [0.34, 26]
           const k = Math.min((inner * share) / img.naturalWidth, (tall * 8) / img.naturalHeight)
           ops.push({ k: 'img', img, w: Math.max(1, Math.round(img.naturalWidth * k)), h: Math.max(1, Math.round(img.naturalHeight * k)), crisp: false })
@@ -122,7 +149,8 @@ export async function receiptBitmap(root: HTMLElement, widthMm: 58 | 80): Promis
         y += 10; continue
       }
       if (o.k === 'img') {
-        if (paint) { g.imageSmoothingEnabled = !o.crisp; g.drawImage(o.img, Math.round((W - o.w) / 2), y + 4, o.w, o.h) }
+        if (paint && o.crisp) { g.imageSmoothingEnabled = false; g.drawImage(o.img, Math.round((W - o.w) / 2), y + 4, o.w, o.h) }
+        else if (paint) g.drawImage(toned(o.img, o.w, o.h), Math.round((W - o.w) / 2), y + 4)
         y += o.h + 12; continue
       }
       g.font = font(o)
