@@ -2,7 +2,7 @@ import type { Session } from '@supabase/supabase-js'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { tx } from './i18n'
 import { isCloudUp, useOnline } from './net'
-import { forgetSession, linkType, savedSession, supabase } from './supabase'
+import { forgetSession, linkType, savedSession, secondStepPending, supabase } from './supabase'
 import { setShopTz } from './tz'
 import type { Branch, Membership, Role, RolePkg, Tenant } from './types'
 
@@ -108,6 +108,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (msErr) { clearTimeout(slow); fromDevice(); return }
     setUnavailable(false)
     const list = (ms ?? []) as unknown as Membership[]
+    // "belongs nowhere" can also mean two-step sign-in was switched on from another device while this one stayed signed in
+    // with the password alone: ask the server before forgetting what this device remembers
+    if (!list.length && await secondStepPending()) { clearTimeout(slow); store.set('zt.step2', session.user.id); setSecondStep(true); setLoading(false); return }
     setMemberships(list)
     const tid = list.find((m) => m.tenant_id === tenantId)?.tenant_id ?? list[0]?.tenant_id ?? null
     setTenantId(tid)
@@ -149,6 +152,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [session, tenantId])
 
   useEffect(() => { void load() }, [load, online])
+  // a refusal while working turned out to be the second step waiting (see parseError)
+  useEffect(() => {
+    const on = () => { if (session) { store.set('zt.step2', session.user.id); setSecondStep(true) } }
+    window.addEventListener('zt:second-step', on)
+    return () => window.removeEventListener('zt:second-step', on)
+  }, [session])
   useEffect(() => { if (branchId) store.set('zt.branch', branchId) }, [branchId])
 
   const member = memberships.find((m) => m.tenant_id === tenantId) ?? null

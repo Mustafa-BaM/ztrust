@@ -253,8 +253,24 @@ end $$;
 -- ================================================================ two-step sign-in
 -- the manager switches it on: from then on a password alone (aal1) opens nothing
 insert into auth.mfa_factors(user_id, status) values (pg_temp.v('M')::uuid, 'verified');
+-- rows that are the manager's own: attendance, and a delivery to drive
+insert into attendance(tenant_id, branch_id, user_id) select pg_temp.t(), (select id from branches where tenant_id = pg_temp.t() order by code limit 1), pg_temp.v('M')::uuid;
+insert into deliveries(tenant_id, branch_id, sale_id, driver_id, address)
+  select tenant_id, branch_id, id, pg_temp.v('M')::uuid, 'Block 4' from sales where tenant_id = pg_temp.t() order by created_at limit 1;
 set role authenticated;
 select pg_temp.as_user('M');
+do $$ declare r record; n bigint; seen text := '';
+begin
+  -- every table of the business, one by one: nothing comes back
+  for r in select c.relname as table_name from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped
+            where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and has_table_privilege('authenticated', c.oid, 'select') loop
+    execute format('select count(*) from public.%I', r.table_name) into n;
+    if n > 0 then seen := seen || r.table_name || ' '; end if;
+  end loop;
+  assert seen = '', 'with only the password no table of the business answers: ' || seen;
+  assert pg_temp.fails(format('select public.set_my_pin(%L, %L)', pg_temp.t(), '4321')) like '42501%', 'the approval PIN cannot be changed';
+  assert pg_temp.fails($q$select public.create_tenant('{"name":"X","country_code":"KW"}')$q$) like '42501%', 'and no business can be opened';
+end $$;
 do $$ begin
   assert not public.is_member(pg_temp.t()) and public.my_role(pg_temp.t()) is null, 'with only the password, the manager is not a member yet';
   assert (select count(*) from sales) = 0 and (select count(*) from memberships) = 0 and (select count(*) from tenants) = 0, 'and reads nothing';
@@ -263,6 +279,10 @@ do $$ begin
 end $$;
 -- after the second step (aal2) everything is back
 select set_config('request.jwt.claims', '{"aal":"aal2"}', false);
+do $$ begin
+  assert (select count(*) from attendance) = 1 and (select count(*) from deliveries where driver_id = auth.uid()) = 1, 'own attendance and own deliveries are back';
+  perform public.set_my_pin(pg_temp.t(), '4321');
+end $$;
 do $$ declare v text[]; begin
   assert public.is_member(pg_temp.t()) and public.my_role(pg_temp.t()) = 'manager', 'after the second step the manager is a member again';
   assert (select count(*) from sales) > 0, 'and reads the sales';

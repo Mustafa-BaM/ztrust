@@ -282,6 +282,37 @@ begin
   end loop;
 end $$;
 
+-- Two places let someone read their own rows without asking whether they are (still) a member: their attendance and the
+-- deliveries they drive. Both now ask, so a password alone (and a switched-off member) reads neither.
+do $$ declare r record; v text;
+begin
+  for r in select * from (values
+      ('at_read', 'attendance', 'user_id = auth.uid()',   '(user_id = auth.uid() and public.is_member(tenant_id))'),
+      ('dl_read', 'deliveries', 'driver_id = auth.uid()', '(driver_id = auth.uid() and public.is_member(tenant_id))')) x(pol, tbl, old, new) loop
+    select qual into v from pg_policies where schemaname = 'public' and tablename = r.tbl and policyname = r.pol;
+    if v is null then raise exception 'policy % on % not found', r.pol, r.tbl; end if;
+    if v like '%' || r.old || ') AND is_member(tenant_id)%' then continue; end if;
+    if position(r.old in v) = 0 then raise exception 'policy % on % no longer reads as expected: %', r.pol, r.tbl, v; end if;
+    execute format('alter policy %I on public.%I using (%s)', r.pol, r.tbl, replace(v, r.old, r.new));
+  end loop;
+end $$;
+
+-- Setting one's approval PIN and opening a new business also wait for the second step.
+do $$ declare r record; d text; n text;
+begin
+  for r in select * from (values
+      ('public.set_my_pin(uuid,text)'::regprocedure, 'update memberships set pin_hash',
+       'if not public._mfa_ok() then raise exception ''not a member'' using errcode = ''42501''; end if;' || chr(10) || '  update memberships set pin_hash'),
+      ('public.create_tenant(jsonb)'::regprocedure, 'select * into c from countries',
+       'if not public._mfa_ok() then raise exception ''finish signing in first'' using errcode = ''42501''; end if;' || chr(10) || '  select * into c from countries')) x(f, old, new) loop
+    d := pg_get_functiondef(r.f);
+    if d like '%_mfa_ok()%' then continue; end if;
+    n := replace(d, r.old, r.new);
+    if n = d or length(n) - length(d) <> length(r.new) - length(r.old) then raise exception 'could not add the second step to %', r.f; end if;
+    execute n;
+  end loop;
+end $$;
+
 -- Recovery codes: shown once when two-step sign-in is switched on; one of them switches it off for a lost phone.
 create table if not exists public.mfa_recovery_codes (
   id        uuid primary key default gen_random_uuid(),
