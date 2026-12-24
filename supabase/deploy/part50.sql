@@ -107,7 +107,8 @@ insert into public.member_pins(tenant_id, user_id, pin_hash)
 select tenant_id, user_id, pin_hash from public.memberships where pin_hash like '$2%' on conflict (tenant_id, user_id) do nothing;
 update public.memberships set pin_hash = 'set' where pin_hash like '$2%';
 
--- Wrong tries are limited: 8 in 10 minutes for whoever is asking, then a 10-minute stop. A refused call is rolled back, so the
+-- Wrong tries are limited: 8 in 10 minutes for whoever is asking, then a stop of 10 minutes from the eighth. This slows guessing
+-- (about 1,100 tries a day at most for one account); it does not make a 4-digit PIN safe against a patient insider. A refused call is rolled back, so the
 -- count cannot be kept in a table; sequences are the one thing a rolled-back call still leaves behind. 256 pairs of them
 -- (window start, wrong tries), picked by business and caller.
 create schema if not exists zt_guard;
@@ -142,7 +143,9 @@ begin
      and role_has(p_tenant, m.role, p_perm)
      and (role_limit(p_tenant, m.role, p_perm) is null or p_value is null or p_value <= role_limit(p_tenant, m.role, p_perm))
    limit 1;
-  if v is null then perform nextval(format('zt_guard.c_%s', b)::regclass); end if;
+  if v is null and nextval(format('zt_guard.c_%s', b)::regclass) >= 8 then
+    perform setval(format('zt_guard.t_%s', b)::regclass, v_now);   -- the wait starts at the eighth wrong try
+  end if;
   return v;
 end $$;
 revoke execute on function public._pin_match(uuid, text, text, numeric, uuid) from public, anon, authenticated;

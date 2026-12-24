@@ -56,11 +56,14 @@ end $$;
 -- wrong tries are limited: after 8 in 10 minutes even the right PIN waits, for this caller only; then it opens again
 select pg_temp.as_user('a1000000-0000-0000-0000-000000000006');
 do $$ declare b text := lpad((hashtext(pg_temp.t()::text || 'a1000000-0000-0000-0000-000000000006')::bigint & 255)::text, 3, '0');
-              other text := lpad((hashtext(pg_temp.t()::text || 'a1000000-0000-0000-0000-000000000005')::bigint & 255)::text, 3, '0'); begin
+              other text := lpad((hashtext(pg_temp.t()::text || 'a1000000-0000-0000-0000-000000000005')::bigint & 255)::text, 3, '0'); started bigint; begin
   perform setval(format('zt_guard.t_%s', b)::regclass, 0);   -- a clean window for this test
   for i in 1..8 loop
     assert pg_temp.refused(format($q$select public._require(pg_temp.t(), 'sale.cancel', null, '%s')$q$, 5000 + i)) = 'ZT403', 'wrong try ' || i || ' is refused as a wrong PIN';
+    if i = 1 then perform setval(format('zt_guard.t_%s', b)::regclass, extract(epoch from now())::bigint - 590); end if;   -- as if the tries began 590 seconds ago
   end loop;
+  execute format('select last_value from zt_guard.t_%s', b) into started;
+  assert started >= extract(epoch from now())::bigint - 5, 'the wait is counted from the eighth wrong try, not from the first';
   assert pg_temp.refused($q$select public._require(pg_temp.t(), 'sale.cancel', null, '5009')$q$) = 'ZT429', 'the ninth try is not even looked at';
   assert pg_temp.refused($q$select public._require(pg_temp.t(), 'sale.cancel', null, '4321')$q$) = 'ZT429', 'nor is the right PIN, until the wait is over';
   assert pg_temp.why($q$select public._require(pg_temp.t(), 'sale.cancel', null, '4321')$q$) = 'too many wrong PINs. Wait 10 minutes and try again.', 'and the person is told to wait';
