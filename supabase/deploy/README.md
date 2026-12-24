@@ -41,6 +41,13 @@ After it: `select count(*) from accounts where system_key = 'tips_payable'` equa
 `select proname from pg_proc where pronamespace = 'public'::regnamespace and proname in ('is_member','my_role','can_see_branch','set_my_pin','create_tenant') and prosrc not like '%_mfa_ok()%'`
 returns no rows; and, signed in as an existing member, the app still lists the business (a quick read of `memberships` is enough).
 
+`part61.sql` (migration 0061: receipt printers on the shop network, for printing through the Branch Hub and opening the cash drawer) needs
+part 60 and goes in before the app that goes with it. Run it as one transaction. It adds the table `receipt_printers` with its policies and
+changes `hub_config` in place so the hub is told the printers; it stops with a clear message if `hub_config` no longer has the text it looks for.
+Running it twice changes nothing. A hub older than 0.3.0 ignores the new list and keeps working.
+After it: `select count(*) from pg_policy where polrelid = 'public.receipt_printers'::regclass` is 2, and
+`select position('receipt_printers' in pg_get_functiondef('public.hub_config(text, text)'::regprocedure)) > 0` is true.
+
 After part 50, and after every part applied later, this must return no rows. A row means a later change brought back a function
 that checks approval PINs against the staff table, where the hash no longer is, and approvals by PIN would be refused:
 `select proname from pg_proc where pronamespace = 'public'::regnamespace and prosrc ~ 'crypt\(p_pin, m\.pin_hash\)';`
