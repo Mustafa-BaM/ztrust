@@ -2,6 +2,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Lock, Pencil, Trash2 } from 'lucide-react'
 import { useConfirm } from '../components/Confirm'
+import { PlanLock } from '../components/PlanLock'
 import { Modal } from '../components/ui'
 import { countryName, currencyName, printLangs, rn, useName, useT, type PrintLangs } from '../lib/i18n'
 import { useSession } from '../lib/session'
@@ -117,7 +118,7 @@ function Roles() {
   const role = roles.find((r) => r.key === sel)
   const grouped = useMemo(() => {
     const g: Record<string, PermDef[]> = {}
-    for (const p of catalog) (g[p.module] ??= []).push(p)
+    for (const p of catalog) if (p.module !== 'package') (g[p.module] ??= []).push(p)      // those only say from which package something starts
     return g
   }, [catalog])
   const pick = (key: string) => { setNote(null); setSel(key) }
@@ -164,7 +165,7 @@ function Roles() {
   return (
     <section className="roles">
       <aside className="card role-list">
-        <div className="row between"><h2>{t('Role packages')}</h2><button className="primary small" onClick={() => setCreating(true)}>{t('New role')}</button></div>
+        <div className="row between"><h2>{t('Role packages')}</h2>{s.needsPlan('perm', 'roles.custom') ? <PlanLock want="custom_roles" label="New role" /> : <button className="primary small" onClick={() => setCreating(true)}>{t('New role')}</button>}</div>
         <ul className="plain">{roles.map((r) => (
           <li key={r.key}><button className={`role-item ${sel === r.key ? 'on' : ''}`} onClick={() => pick(r.key)}>
             <b>{label(r)}</b><span className="muted small">{[members[r.key] ? t('{n} staff', { n: members[r.key] }) : '', !r.is_system ? t('custom') : ''].filter(Boolean).join(' · ')}</span>

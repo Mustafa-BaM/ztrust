@@ -1,5 +1,6 @@
 import { Download, Printer } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { PlanLock } from '../components/PlanLock'
 import { Empty } from '../components/ui'
 import { useT } from '../lib/i18n'
 import * as R from '../lib/reports'
@@ -116,11 +117,13 @@ export default function Reports() {
       <div className="rep-groups">
         {GROUPS.map((g) => {
           const list = visible.filter((d) => d.group === g.id)
+          const locks = REPORTS.filter((d) => d.group === g.id && d.locked && s.needsPlan('perm', d.locked.perm))
           if (!list.length) return null
           return (
             <div key={g.id} className="tabs rep-group" role="group" aria-label={t(g.label)}>
               <h3 className="rep-group-title muted small">{t(g.label)}</h3>
               {list.map((d) => <button key={d.id} className={def.id === d.id ? 'on' : ''} aria-current={def.id === d.id ? 'true' : undefined} onClick={() => setTab(d.id)}>{t(d.label)}</button>)}
+              {locks.map((d) => <PlanLock key={d.id} want={d.locked!.want} label={d.label} className="button ghost" />)}
             </div>
           )
         })}

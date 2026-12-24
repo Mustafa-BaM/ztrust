@@ -78,7 +78,7 @@ export interface Membership {
   pin_hash?: string | null; tenants?: Tenant
 }
 
-export interface Branch { id: string; tenant_id: string; code: string; name: string; name_ar: string | null; timezone: string; lat?: number | null; lng?: number | null; geofence_m?: number }
+export interface Branch { id: string; tenant_id: string; code: string; name: string; name_ar: string | null; timezone: string; lat?: number | null; lng?: number | null; geofence_m?: number; monthly_target?: number | null }
 export interface Category { id: string; tenant_id: string; name: string; name_ar: string | null; color: string | null; sort: number; station_id?: string | null }
 
 export interface Item {

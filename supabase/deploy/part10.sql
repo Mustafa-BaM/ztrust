@@ -1,9 +1,10 @@
--- Z Trust · migration 0041: Free sells only, Business = 3 branches and 5 users, Pro = 5 branches and 15 users, quotes above that.
+-- Z Trust · migration 0041: Free sells only, Business = 3 branches and 5 users, Pro = 5 branches and 15 users, what only Pro opens (branch comparison and targets, central kitchen, QR ordering, wholesale price lists, custom roles, API), quotes above that.
 -- Apply to a database that already has parts 1–9. Running it twice changes nothing more.
 
 -- ===== 20261118000041_packages_by_size.sql =====
 -- Four clear packages: Free sells only; Starter runs one shop; Business holds 3 branches and 5 users; Pro holds 5 branches and 15 users.
 -- No price per extra branch any more: whoever needs more than Pro asks for a quote.
+-- Pro is worth its price: comparing branches against targets, the central kitchen, QR ordering, wholesale price lists, custom roles and the API are Pro only.
 
 -- ---------------------------------------------------------------- sizes and texts
 update public.plans set tagline_en = 'Selling only', tagline_ar = 'للبيع فقط', highlights = '[
@@ -28,11 +29,16 @@ update public.plans set included_branches = 3, max_branches = 3, extra_branch_mo
   {"en":"Payroll and attendance","ar":"الرواتب والحضور"},
   {"en":"Cost and margin reports","ar":"تقارير التكلفة وهامش الربح"},
   {"en":"Delivery apps and your own drivers","ar":"تطبيقات التوصيل وسائقوك"},
-  {"en":"Branch transfers and central kitchen","ar":"التحويل بين الفروع والمطبخ المركزي"}]'::jsonb where code = 'business';
+  {"en":"Stock transfers between branches","ar":"تحويل المخزون بين الفروع"}]'::jsonb where code = 'business';
 update public.plans set included_branches = 5, max_branches = 5, extra_branch_monthly_cents = null, extra_branch_annual_cents = null, users_per_branch = null, max_users = 15,
   highlights = '[
   {"en":"5 branches, 15 users, up to 100,000 products","ar":"5 فروع و15 مستخدماً وحتى 100,000 صنف"},
   {"en":"Everything in Business","ar":"كل ما في باقة الأعمال"},
+  {"en":"Branches side by side: sales, profit and targets","ar":"مقارنة الفروع جنباً إلى جنب: المبيعات والربح والهدف"},
+  {"en":"Central kitchen and production","ar":"المطبخ المركزي والإنتاج"},
+  {"en":"QR ordering at the table","ar":"الطلب من الطاولة عبر رمز QR"},
+  {"en":"Price lists for wholesale customers","ar":"قوائم أسعار لعملاء الجملة"},
+  {"en":"Custom roles with their own permissions","ar":"أدوار مخصصة بصلاحياتها"},
   {"en":"API and webhooks for your other systems","ar":"ربط برمجي API و Webhooks مع أنظمتك الأخرى"}]'::jsonb where code = 'pro';
 
 -- ---------------------------------------------------------------- what Starter opens now
@@ -42,16 +48,67 @@ update public.feature_modules set min_plan = 'starter' where key in ('kitchen','
 update public.permission_catalog set min_plan = 'starter'
  where key in ('reports.all','reports.exceptions','kds.view','kds.bump','inventory.view','inventory.adjust','inventory.receive','expenses.create');
 
--- tasks have no module of their own; those already written stay readable
-create or replace function public.tasks_plan_gate() returns trigger language plpgsql security definer set search_path = public as $$
+-- ---------------------------------------------------------------- what only Pro opens
+update public.feature_modules set min_plan = 'pro' where key in ('production','qr_ordering','integrations');
+insert into public.permission_catalog (key, module, name_en, name_ar, limit_kind, sort, min_plan) values
+  ('reports.branches','reports','Compare branches and their targets','مقارنة الفروع وأهدافها',null,63,'pro'),
+  -- module 'package': not given to a role, they only say from which package something starts
+  ('pricing.lists','package','Price lists for wholesale customers','قوائم أسعار لعملاء الجملة',null,90,'pro'),
+  ('roles.custom','package','Custom roles with their own permissions','أدوار مخصصة بصلاحياتها',null,91,'pro')
+on conflict (key) do update set module = excluded.module, name_en = excluded.name_en, name_ar = excluded.name_ar, sort = excluded.sort, min_plan = excluded.min_plan;
+update public.role_templates set perms = perms || '{"reports.branches":null}' where key = 'accountant' and not perms ? 'reports.branches';
+insert into public.role_permissions (tenant_id, role, permission) select tenant_id, key, 'reports.branches' from public.roles where key = 'accountant' and is_system
+on conflict do nothing;
+
+-- Adding something of a higher package is refused; what was added before stays, works and can be edited or removed.
+-- arguments: the permission whose package counts, and what to call it in the message
+create or replace function public.plan_gate() returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  if coalesce(_plan_rank(new.tenant_id), 0) < (select sort from plans where code = 'starter') then
-    raise exception 'The tasks module is not part of your current package' using errcode = 'ZT422', hint = 'plan_locked:tasks'; end if;
-  return new;
+  if coalesce(_plan_rank(new.tenant_id), 0) < (select p.sort from permission_catalog c join plans p on p.code = c.min_plan where c.key = tg_argv[0]) then
+    raise exception 'The % module is not part of your current package', tg_argv[1] using errcode = 'ZT422', hint = 'plan_locked:' || tg_argv[1]; end if;
+  return null;
 end $$;
-revoke execute on function public.tasks_plan_gate() from public, anon, authenticated;
-drop trigger if exists tasks_plan_gate on public.tasks;
-create trigger tasks_plan_gate before insert on public.tasks for each row execute function public.tasks_plan_gate();
+revoke execute on function public.plan_gate() from public, anon, authenticated;
+-- tasks have no module of their own; those already written stay readable
+drop trigger if exists plan_gate on public.tasks;
+create trigger plan_gate after insert on public.tasks for each row execute function public.plan_gate('reports.all', 'tasks');
+drop trigger if exists plan_gate on public.roles;
+create trigger plan_gate after insert on public.roles for each row when (not new.is_system) execute function public.plan_gate('roles.custom', 'custom_roles');
+drop trigger if exists plan_gate on public.price_lists;
+create trigger plan_gate after insert on public.price_lists for each row execute function public.plan_gate('pricing.lists', 'price_lists');
+
+-- a sales target per branch and month, in minor units
+alter table public.branches add column if not exists monthly_target bigint check (monthly_target > 0);
+drop trigger if exists plan_gate on public.branches;
+create trigger plan_gate after insert on public.branches for each row when (new.monthly_target is not null) execute function public.plan_gate('reports.branches', 'branch_compare');
+drop trigger if exists plan_gate_target on public.branches;
+create trigger plan_gate_target after update on public.branches for each row
+  when (new.monthly_target is not null and new.monthly_target is distinct from old.monthly_target) execute function public.plan_gate('reports.branches', 'branch_compare');
+
+-- one row per branch and day. Same rules as v_daily_sales: gift cards and packages sold are not sales; cost only for those who may see it
+drop view if exists public.v_rep_branches;
+create view public.v_rep_branches with (security_invoker = true) as
+select s.tenant_id, s.branch_id, (s.created_at at time zone b.timezone)::date as day, b.name as branch, b.name_ar as branch_ar,
+       count(*) filter (where s.doc_type = 'invoice') as invoices,
+       coalesce(sum(s.total - x.voucher) filter (where s.doc_type = 'invoice'), 0)::bigint     as gross_sales,
+       coalesce(sum(s.total - x.voucher) filter (where s.doc_type = 'credit_note'), 0)::bigint as refunds,
+       coalesce(sum(s.discount_total) filter (where s.doc_type = 'invoice'), 0)::bigint        as discounts,
+       sum(x.sg * (s.total - x.voucher))::bigint as net_sales,
+       sum(x.sg * x.net)::bigint                 as net_ex_tax,
+       case when public.has_perm(s.tenant_id, 'reports.costs') then round(sum(x.sg * x.cost))::bigint end as cost
+  from public.branches b
+  join public.sales s on s.branch_id = b.id
+  cross join lateral (
+    select case when s.doc_type = 'invoice' then 1 else -1 end as sg,
+           coalesce(sum(l.line_total) filter (where v.is), 0)            as voucher,
+           coalesce(sum(l.net_amount) filter (where not v.is), 0)        as net,
+           coalesce(sum(l.qty * l.unit_cost) filter (where not v.is), 0) as cost
+      from public.sale_lines l left join public.items i on i.id = l.item_id
+      cross join lateral (select coalesce(i.item_type, 'standard') in ('gift_card', 'package') as is) v
+     where l.sale_id = s.id) x
+ where public.has_perm(b.tenant_id, 'reports.branches')
+ group by 1, 2, 3, 4, 5;
+grant select on public.v_rep_branches to authenticated;
 
 -- ---------------------------------------------------------------- businesses and requests already there
 do $$ begin
