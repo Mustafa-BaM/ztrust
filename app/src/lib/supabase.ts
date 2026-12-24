@@ -37,8 +37,10 @@ export type ZtError = { kind: 'approval' | 'denied'; perm: string } | { kind: 'm
  * now answers it as if the person belonged nowhere. Asked of the server, because the session kept here does not know yet.
  * An older database without the function answers "not waiting".
  */
-export async function secondStepPending(): Promise<boolean> {
-  try { const { data, error } = await supabase.rpc('_mfa_ok'); return !error && data === false } catch { return false }
+export async function secondStepPending(): Promise<boolean> { return (await secondStepState()) === true }
+/** true: the server is waiting for the code; false: it is not; null: it could not be asked. */
+export async function secondStepState(): Promise<boolean | null> {
+  try { const { data, error } = await supabase.rpc('_mfa_ok'); return error || typeof data !== 'boolean' ? null : !data } catch { return null }
 }
 let refusalChecked = 0
 /** A refusal may be the second step waiting: check (at most every 10 seconds) and let the session show the code screen. */

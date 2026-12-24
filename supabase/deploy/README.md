@@ -28,13 +28,18 @@ and `part52.sql` (migration 0052: the tax return by rate, zero-rated and exempt 
 What staff will notice: a cash sale, refund or collection asks for an open shift, and an expense paid from the drawer lowers the cash expected at closing.
 
 `part60.sql` (migration 0060, numbered apart again: the service charge and staff tips, moving a table's order and putting two tables on one bill,
-the owner's download of all data, two-step sign-in) needs every part up to 52 and goes in before the app that goes with it. It changes
-`complete_sale`, `cash_move`, `shift_summary`, `_kitchen_from_sale`, `is_member`, `my_role` and `can_see_branch` in place, so it stops with a
-clear message if one of them no longer has the text it looks for; nothing is half applied (run it as one transaction).
+the owner's download of all data, two-step sign-in) needs every part up to 52 and goes in before the app that goes with it. Run it as one transaction.
+It starts by checking that it may read and delete `auth.mfa_factors` and stops before changing anything if not, because every screen asks that table
+whether a second step is waiting. It changes `complete_sale`, `cash_move`, `shift_summary`, `_kitchen_from_sale`, `is_member`, `my_role`,
+`can_see_branch`, `set_my_pin` and `create_tenant` in place, and the policies `at_read` (attendance) and `dl_read` (deliveries), and stops with a
+clear message if one of them no longer has the text it looks for.
 Nothing changes for a business until it uses the new settings. Two-step sign-in also needs TOTP switched on in the dashboard:
 Authentication → Multi-Factor → Authenticator app (TOTP): enabled. Without it the app's "Switch on" button reports an error and nothing else is affected.
-After it: `select count(*) from accounts where system_key = 'tips_payable'` equals the number of businesses, and
-`select proname from pg_proc where proname in ('is_member','my_role','can_see_branch') and prosrc not like '%_mfa_ok()%'` returns no rows.
+When someone switches it on, the sign-in service ends their sessions on other devices: those ask for the password and then the code; sales waiting
+on a device stay there and are sent after the code.
+After it: `select count(*) from accounts where system_key = 'tips_payable'` equals the number of businesses;
+`select proname from pg_proc where pronamespace = 'public'::regnamespace and proname in ('is_member','my_role','can_see_branch','set_my_pin','create_tenant') and prosrc not like '%_mfa_ok()%'`
+returns no rows; and, signed in as an existing member, the app still lists the business (a quick read of `memberships` is enough).
 
 After part 50, and after every part applied later, this must return no rows. A row means a later change brought back a function
 that checks approval PINs against the staff table, where the hash no longer is, and approvals by PIN would be refused:
