@@ -10,7 +10,8 @@ import { isCloudUp, useOnline } from '../lib/net'
 import { flushOutbox, listOutbox } from '../lib/offline'
 import { useSession } from '../lib/session'
 import { getShift, setShift } from '../lib/shift'
-import { parseError, rpc, supabase } from '../lib/supabase'
+import { devicePrinter, openDrawer } from '../lib/hub'
+import { parseError, rpc, supabase, uuid } from '../lib/supabase'
 import { taxLabel } from '../lib/tax'
 import { today } from '../lib/tz'
 
@@ -69,7 +70,8 @@ export default function Shift() {
     const v = toMinor(float.trim() || '0', tenant.currency_decimals)
     if (!Number.isFinite(v) || v < 0) return setErr(t('Enter a valid amount'))
     setBusy(true)
-    try { const id = await rpc<string>('open_shift', { p_branch: branch.id, p_float: v }); setShift(branch.id, user, id); setShiftId(id); setFloat(''); setZReport(null); await load() }
+    // the float goes into the drawer, so it opens
+    try { const id = await rpc<string>('open_shift', { p_branch: branch.id, p_float: v }); void openDrawer(`shift-open-${id}`); setShift(branch.id, user, id); setShiftId(id); setFloat(''); setZReport(null); await load() }
     catch (e) { setErr(t(keyOf(e))) } finally { setBusy(false) }
   }
   async function close() {
@@ -85,13 +87,18 @@ export default function Shift() {
       if (!isCloudUp()) return setErr(t('Closing a shift needs internet. Keep the cash count and close when the connection is back.'))
       if (waiting.some((e) => !e.error)) return setErr(t('{n} sales are still being sent. Try again in a moment.', { n: waiting.length }))
       if (waiting.length && !(await confirm({ title: t('Close shift'), body: t('{n} sales of this shift were refused and wait for a manager in Sales. If you close now, their cash will show as over. Close anyway?', { n: waiting.length }), confirmLabel: t('Close shift'), danger: true }))) return
-      const z = await rpc<Summary>('close_shift', { p_shift: shiftId, p_counted: v }); setShift(branch.id, user, null); setShiftId(null); setSummary(null); setCounted(''); setZReport(z)
+      const z = await rpc<Summary>('close_shift', { p_shift: shiftId, p_counted: v }); void openDrawer(`shift-close-${shiftId}`); setShift(branch.id, user, null); setShiftId(null); setSummary(null); setCounted(''); setZReport(z)
     } catch (e) { setErr(t(keyOf(e))) } finally { setBusy(false) }
   }
   async function noSale() {
     setNote(null)
-    const ok = await approval.run((pin) => rpc('log_drawer_open', { p_branch: branch.id, p_reason: drawerReason.trim(), p_pin: pin ?? null }))
-    if (ok !== null) { setDrawerReason(''); setNote(t('Drawer opening logged.')) }
+    // the server answers nothing when it has logged it: a value of our own tells that apart from a refusal
+    const ok = await approval.run(async (pin) => { await rpc('log_drawer_open', { p_branch: branch.id, p_reason: drawerReason.trim(), p_pin: pin ?? null }); return true })
+    if (ok === null) return
+    setDrawerReason('')
+    // the opening is on record; now the drawer on this device's printer opens, if it has one
+    const opened = devicePrinter()?.has_drawer ? (await openDrawer(uuid())).ok : null
+    setNote(opened === false ? t('Drawer opening logged, but the drawer did not answer. Open it with its key.') : t('Drawer opening logged.'))
   }
   async function xReport() {
     if (!shiftId) return
@@ -222,7 +229,7 @@ function CashMoveDialog({ kind, shiftId, onClose, onDone }: { kind: 'in' | 'out'
     const r = await approval.run((pin) => rpc<Summary>('cash_move', { p: { shift_id: shiftId, kind, amount: amt, counter: f.counter, reason: f.reason.trim(),
       account_id: f.counter === 'expense' ? f.account_id : null, approver_pin: pin ?? null } }))
     setBusy(false)
-    if (r) onDone(r)
+    if (r) { void openDrawer(uuid()); onDone(r) }
   }
   const counters = kind === 'out' ? ['safe', 'bank', 'expense', 'owner', ...(tenant.settings?.tips_enabled ? ['tips'] : [])] : ['safe', 'bank', 'owner']
   return (

@@ -13,7 +13,7 @@ import { PrintReceipt, Receipt, type ReceiptData } from '../components/Receipt'
 import { ApprovalDialog, Empty, Modal, modalOpen, useApproval } from '../components/ui'
 import { loc, useName, useT } from '../lib/i18n'
 import { calcCart, calcLine, fmt, num, pgRound, toMinor } from '../lib/money'
-import { hubConnected, hubPaired, sendTickets, useHub } from '../lib/hub'
+import { autoPrint, devicePrinter, hubConnected, hubPaired, openDrawer, sendTickets, useHub } from '../lib/hub'
 import { isCloudUp, isNetworkError, reportCloud, useOnline } from '../lib/net'
 import { enqueueSale, loadCatalog, saveCatalog, type Catalog } from '../lib/offline'
 import { applyPromotions } from '../lib/promotions'
@@ -648,6 +648,12 @@ export default function Pos() {
     }
   }
 
+  /** Cash changed hands: the drawer on this device's printer opens. With "print after each sale", the receipt goes to that printer too. */
+  function atTheDrawer(receipt: ReceiptData, clientId: string, cashBack = 0) {
+    if (cashBack > 0 || receipt.payments.some((p) => p.tender === 'cash' && p.amount !== 0) || receipt.tip?.tender === 'cash') void openDrawer(clientId)
+    if (autoPrint() && devicePrinter()) setPrinting({ ...receipt, paper: 'hub' })
+  }
+
   /** Builds one kitchen ticket per station from the cart (same routing as the cloud) and sends it to the branch hub. */
   function sendToHub(clientId: string, ref: string) {
     if (!hasKitchen || !hubPaired() || !catalog || ctx?.open_order_id) return
@@ -704,13 +710,15 @@ export default function Pos() {
       catch { approval.setError(t('This sale could not be saved on this device. Nothing was recorded: try again before handing over the goods.')); return }
       const ref = `OFF-${payload.client_id.slice(0, 8).toUpperCase()}`
       sendToHub(payload.client_id, ref)
-      setDone({ receipt: receiptFromCart(tenders, change, ref, true), links: [] })
+      const receipt = receiptFromCart(tenders, change, ref, true)
+      setDone({ receipt, links: [] })
+      atTheDrawer(receipt, payload.client_id)
       afterSale()
     }
     try {
       if (!isCloudUp()) { await offlineSale(); return }
       // the connection can also drop right here: a request without an answer falls back to the offline queue
-      let networkDown = false
+      let networkDown = false, back = 0
       const sale = await approval.run(async (p) => {
         if (p) usedPin = true
         const approver_pin = p ?? pin ?? null
@@ -727,13 +735,15 @@ export default function Pos() {
         }
         if (!ex) return data as Sale
         const r = data as { sale: Sale; cash_back: number }
-        setCashBack(r.cash_back)
+        setCashBack(r.cash_back); back = r.cash_back
         return r.sale
       }).catch((e: unknown) => { approval.setError(t(posError(e))); return null })
       if (networkDown) { reportCloud(false); await offlineSale(); return }
       if (sale) {
         if (payload.kitchen?.hub) sendToHub(payload.client_id, sale.number)
-        setDone({ receipt: { ...receiptFromCart(tenders, change, sale.number, false), created_at: sale.created_at, subtotal: sale.subtotal, tax_total: sale.tax_total, total: sale.total }, links: sale.links ?? [], token: (sale as Sale & { public_token?: string }).public_token })
+        const receipt = { ...receiptFromCart(tenders, change, sale.number, false), created_at: sale.created_at, subtotal: sale.subtotal, tax_total: sale.tax_total, total: sale.total }
+        setDone({ receipt, links: sale.links ?? [], token: (sale as Sale & { public_token?: string }).public_token })
+        atTheDrawer(receipt, payload.client_id, back)
         afterSale()
       }
     } finally { setBusy(false) }
@@ -1109,15 +1119,18 @@ export default function Pos() {
   )
 }
 
-/** Print on the paper the customer asks for: 80 mm, 58 mm or an A4 invoice. The device's usual paper is first. */
-export function PrintButtons({ onPrint }: { onPrint: (paper: '80' | '58' | 'a4') => void }) {
+/** Print on the paper the customer asks for: 80 mm, 58 mm or an A4 invoice. This device's own receipt printer is first when it has one; otherwise its usual paper. */
+export function PrintButtons({ onPrint }: { onPrint: (paper: '80' | '58' | 'a4' | 'hub') => void }) {
   const { t } = useT()
+  useHub()
+  const printer = devicePrinter()
   const def = (() => { try { return (localStorage.getItem('zt.paper') as '80' | '58' | 'a4' | null) ?? '80' } catch { return '80' } })()
   const order = [def, ...(['80', '58', 'a4'] as const).filter((x) => x !== def)]
   return (
     <div className="print-row" role="group" aria-label={t('Print receipt')}>
       <span className="muted small">{t('Print')}</span>
-      {order.map((p, i) => <button key={p} className={i === 0 ? 'primary-outline' : 'ghost'} onClick={() => onPrint(p)}>{p === 'a4' ? t('A4 invoice') : `${p} mm`}</button>)}
+      {printer && <button id="print-hub" className="primary-outline" onClick={() => onPrint('hub')}>{printer.name}</button>}
+      {order.map((p, i) => <button key={p} className={i === 0 && !printer ? 'primary-outline' : 'ghost'} onClick={() => onPrint(p)}>{p === 'a4' ? t('A4 invoice') : `${p} mm`}</button>)}
     </div>
   )
 }

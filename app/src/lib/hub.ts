@@ -6,7 +6,9 @@ import type { KitchenTicket, Station } from './types'
  * POS → hub → kitchen screens/printers over Wi-Fi, with or without internet.
  */
 export type HubTicket = Omit<KitchenTicket, 'kitchen_ticket_items'> & { items: KitchenTicket['kitchen_ticket_items']; sale_client_id: string | null; synced?: boolean }
-interface HubState { status: 'off' | 'connecting' | 'connected' | 'error'; error?: 'pairing_code' | 'pairing_blocked' | 'insecure'; cloudOnline?: boolean; pending?: number; unsent: number; tickets: Record<string, HubTicket>; url: string | null; stations?: Station[] }
+/** A receipt printer the hub offers: the hub alone knows its address. */
+export interface HubPrinter { id: string; name: string; width: 58 | 80; has_drawer: boolean }
+interface HubState { receiptPrinters?: HubPrinter[]; status: 'off' | 'connecting' | 'connected' | 'error'; error?: 'pairing_code' | 'pairing_blocked' | 'insecure'; cloudOnline?: boolean; pending?: number; unsent: number; tickets: Record<string, HubTicket>; url: string | null; stations?: Station[] }
 
 const KEY_URL = 'zt.hub.url', KEY_CODE = 'zt.hub.code', KEY_QUEUE = 'zt.hub.queue'
 const ls = { get: (k: string) => { try { return localStorage.getItem(k) } catch { return null } }, set: (k: string, v: string | null) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v) } catch { /* ignore */ } } }
@@ -64,7 +66,9 @@ export function connect() {
     if (ws !== sock) return
     lastHeard = Date.now()
     const m = JSON.parse(e.data)
-    if (m.type === 'welcome') { retry = 0; set({ status: 'connected', error: undefined, cloudOnline: m.cloud_online, stations: m.stations }); sendQueue() }
+    if (m.type === 'welcome') { retry = 0; set({ status: 'connected', error: undefined, cloudOnline: m.cloud_online, stations: m.stations, receiptPrinters: Array.isArray(m.receipt_printers) ? m.receipt_printers : undefined }); sendQueue() }
+    else if (m.type === 'printers') set({ receiptPrinters: Array.isArray(m.receipt_printers) ? m.receipt_printers : undefined })
+    else if (m.type === 'print.result') { const w = waiting.get(m.job); if (w) { waiting.delete(m.job); w({ ok: m.ok === true, error: m.error }) } }
     else if (m.type === 'snapshot') set({ tickets: Object.fromEntries((m.tickets as HubTicket[]).map((t) => [t.id, t])) })
     else if (m.type === 'ticket') { confirmed([m.ticket.id]); set({ tickets: { ...state.tickets, [m.ticket.id]: m.ticket } }) }
     else if (m.type === 'status') set({ cloudOnline: m.cloud_online, pending: m.pending_sync })
@@ -90,6 +94,35 @@ export function disconnect() { clearTimeout(timer); const s = ws; ws = null; s?.
 export function hubSend(msg: Record<string, unknown>): boolean {
   if (!ws || ws.readyState !== WebSocket.OPEN || state.status !== 'connected') return false
   ws.send(JSON.stringify(msg)); return true
+}
+
+// ---------------------------------------------------------------- receipts and the cash drawer
+export interface PrintAnswer { ok: boolean; error?: string }
+const waiting = new Map<string, (a: PrintAnswer) => void>()
+const KEY_PRINTER = 'zt.rprinter', KEY_AUTO = 'zt.rprinter.auto'
+/** The receipt printer chosen for this device, when the hub it is connected to offers it right now. */
+export function devicePrinter(): HubPrinter | null {
+  if (state.status !== 'connected') return null
+  const id = ls.get(KEY_PRINTER)
+  return (id && state.receiptPrinters?.find((p) => p.id === id)) || null
+}
+export const chosenPrinter = () => ls.get(KEY_PRINTER) ?? ''
+export const choosePrinter = (id: string) => { ls.set(KEY_PRINTER, id || null); listeners.forEach((l) => l()) }
+export const autoPrint = () => ls.get(KEY_AUTO) === '1'
+export const setAutoPrint = (on: boolean) => ls.set(KEY_AUTO, on ? '1' : null)
+/** Asks the hub to print or to open the drawer and waits for its answer. The same job id is never done twice by the hub. */
+export function askHub(msg: { type: 'receipt.print' | 'drawer.open'; job: string; printer: string } & Record<string, unknown>, ms = 12_000): Promise<PrintAnswer> {
+  return new Promise((done) => {
+    if (!hubSend(msg)) { done({ ok: false, error: 'not_connected' }); return }
+    const timer = window.setTimeout(() => { waiting.delete(msg.job); done({ ok: false, error: 'timeout' }) }, ms)
+    waiting.set(msg.job, (a) => { clearTimeout(timer); done(a) })
+  })
+}
+/** Opens the cash drawer of this device's printer, if it has one. The reason it opens is already on record on the server or in the sale. */
+export function openDrawer(job: string): Promise<PrintAnswer> {
+  const p = devicePrinter()
+  if (!p?.has_drawer) return Promise.resolve({ ok: false, error: 'no_drawer' })
+  return askHub({ type: 'drawer.open', job, printer: p.id }, 8_000)
 }
 
 export function useHub() {
