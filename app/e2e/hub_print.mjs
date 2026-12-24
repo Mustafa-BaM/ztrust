@@ -212,7 +212,7 @@ let n
 // ---------- the shop logo: printed when this device can read it, left out (never waited for) when it cannot
 const logoPng = Buffer.from((await p.evaluate(() => {
   const c = document.createElement('canvas'); c.width = 240; c.height = 120; const g = c.getContext('2d')
-  g.fillStyle = '#fff'; g.fillRect(0, 0, 240, 120); g.fillStyle = '#000'; g.beginPath(); g.arc(60, 60, 50, 0, 7); g.fill(); g.fillRect(130, 20, 90, 80)
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 240, 120); g.fillStyle = '#1d4ed8'; g.beginPath(); g.arc(50, 60, 45, 0, 7); g.fill(); g.fillStyle = '#f59e0b'; g.fillRect(105, 15, 60, 90); g.fillStyle = '#fde047'; g.fillRect(170, 15, 30, 90); g.fillStyle = '#9ca3af'; g.fillRect(205, 15, 30, 90)
   return c.toDataURL('image/png')
 })).split(',')[1], 'base64')
 const hanging = []
@@ -244,7 +244,7 @@ await p.goto(APP + '/settings?tab=business'); await p.locator('#logo-file').wait
 await p.setInputFiles('#logo-file', { name: 'logo.png', mimeType: 'image/png', buffer: logoPng })
 await p.getByText('Logo saved').waitFor({ timeout: 20000 })
 const kept = sql(`select settings->>'logo_mono_url' from tenants where id='${T}'`)
-assert(kept.startsWith(SB) && !kept.startsWith('data:'), 'the logo is kept in the cloud: ' + kept.slice(0, 60))
+assert(kept.includes('/storage/v1/object/public/branding/'), 'the logo is kept in the cloud: ' + kept.slice(0, 80))
 await p.goto(`${APP}/sales`); await p.locator('tbody tr[tabindex="0"]').first().click()
 n = jobs.length
 await p.getByRole('button', { name: 'Reprint (COPY)' }).click()
