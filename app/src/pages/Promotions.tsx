@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useConfirm } from '../components/Confirm'
 import { QuickAdd } from '../components/QuickAdd'
 import { Empty, Modal } from '../components/ui'
-import { useName, useT } from '../lib/i18n'
+import { dateSpan, useName, useT } from '../lib/i18n'
 import { num, toMinor } from '../lib/money'
 import { useSession } from '../lib/session'
 import { allRows, supabase } from '../lib/supabase'
@@ -23,7 +23,7 @@ const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 /** Promotions apply automatically at the till; the server checks every discount the till claims. */
 export default function Promotions() {
-  const { t } = useT()
+  const { t, lang } = useT()
   const nameOf = useName()
   const s = useSession()
   const tn = s.tenant!
@@ -63,7 +63,7 @@ export default function Promotions() {
     if (p.kind === 'bundle') return `${(p.params.components ?? []).map((c) => `${c.qty}× ${itemName(c.item_id)}`).join(' + ')} = ${num(p.params.price ?? 0, d)}`
     return `−${num(p.params.amount ?? 0, d)}${p.params.min_amount ? ` · ${t('bill from {v}', { v: num(p.params.min_amount, d) })}` : ''}`
   }
-  const when = (p: Promotion) => [p.starts_on || p.ends_on ? `${p.starts_on ?? '…'} → ${p.ends_on ?? '…'}` : '', p.weekdays?.length ? p.weekdays.map((w) => t(DAYS[w - 1])).join(' ') : '',
+  const when = (p: Promotion) => [p.starts_on || p.ends_on ? dateSpan(p.starts_on ?? '…', p.ends_on ?? '…', lang) : '', p.weekdays?.length ? p.weekdays.map((w) => t(DAYS[w - 1])).join(' ') : '',
     p.time_from || p.time_to ? `${(p.time_from ?? '00:00').slice(0, 5)}–${(p.time_to ?? '24:00').slice(0, 5)}` : ''].filter(Boolean).join(' · ') || t('Always')
 
   async function toggle(p: Promotion) {

@@ -1,4 +1,4 @@
-import { FileText, LogOut, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
+import { FileText, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
 import { LangPicker } from './LangPicker'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
@@ -14,13 +14,16 @@ import { CommandPalette } from './CommandPalette'
 import { useConfirm } from './Confirm'
 import { Help } from './Help'
 import { ThemePicker } from './ThemePicker'
-import { Logo } from './ui'
+import { Logo, Modal } from './ui'
 
 /** Sidebar (open with names and groups, or a slim icon rail) + slim top bar with search (Ctrl K) and theme. */
 /** Screens that open only for those the menu offers them to. Settings stays open to everyone: each person sets their own PIN and device there. */
 const GUARDED = new Set(['/pos', '/shift', '/sales', '/quotes', '/customers', '/calendar', '/reservations', '/orders', '/deliveries', '/kds', '/products', '/inventory',
   '/purchasing', '/promotions', '/dashboard', '/reports', '/accounting', '/hr', '/attendance', '/subscription', '/tasks'])
 const PAID: Record<string, string> = { '/dashboard': 'dashboard', '/reports': 'reports', '/inventory': 'inventory', '/tasks': 'tasks', '/kds': 'kitchen', '/calendar': 'appointments', '/orders': 'job_cards', '/purchasing': 'purchasing', '/promotions': 'promotions', '/accounting': 'accounting', '/hr': 'payroll' }
+
+/** On a phone or an upright tablet the bar at the bottom holds four screens, the most used first; the rest, the language and signing out are under More. */
+const PHONE_FIRST = ['/pos', '/dashboard', '/sales', '/shift', '/kds', '/deliveries', '/purchasing', '/products', '/accounting', '/inventory', '/attendance', '/tasks']
 
 export default function Layout() {
   const { t, lang } = useT()
@@ -34,6 +37,10 @@ export default function Layout() {
   const [palette, setPalette] = useState(false)
   const [wide, setWide] = useState(() => matchMedia('(min-width: 1180px)').matches)
   useEffect(() => { const m = matchMedia('(min-width: 1180px)'); const f = () => setWide(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f) }, [])
+  const [phone, setPhone] = useState(() => matchMedia('(max-width: 860px)').matches)
+  useEffect(() => { const m = matchMedia('(max-width: 860px)'); const f = () => setPhone(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f) }, [])
+  const [more, setMore] = useState(false)
+  useEffect(() => setMore(false), [loc.pathname, loc.search])
   // open by default on wide screens; the till keeps the full width unless the user opened the sidebar there
   const open = (prefs.sidebar ?? (wide ? 'open' : 'closed')) === 'open'
   const trialDays = s.tenant ? Math.ceil((new Date(s.tenant.trial_ends_at).getTime() - Date.now()) / 86_400_000) : 0
@@ -72,8 +79,20 @@ export default function Layout() {
     return <Navigate to={paid?.to ?? nav.find((n) => !n.locked)?.to ?? '/settings'} replace />
   }
   const groups = (Object.keys(NAV_GROUPS) as (keyof typeof NAV_GROUPS)[]).map((g) => ({ g, items: nav.filter((n) => n.group === g) })).filter((x) => x.items.length)
+  const unlocked = nav.filter((n) => !n.locked)
+  const rank = (to: string) => { const i = PHONE_FIRST.indexOf(to); return i < 0 ? PHONE_FIRST.length : i }
+  const quick = [...unlocked].sort((a, b) => rank(a.to) - rank(b.to)).slice(0, 4)
   return (
     <div className={`shell ${open ? 'side-open' : 'side-closed'}`}>
+      {phone ? (
+        <aside className="side phone" aria-label={t('Main menu')}>
+          <nav>
+            {quick.map((n) => <NavLink key={n.to} to={n.to}><n.icon size={21} strokeWidth={1.8} aria-hidden="true" /><span>{t(n.label)}</span></NavLink>)}
+            <button type="button" id="nav-more" className={current && !quick.includes(current) ? 'active' : ''} aria-haspopup="dialog" aria-expanded={more} onClick={() => setMore(true)}>
+              <Menu size={21} strokeWidth={1.8} aria-hidden="true" /><span>{t('More')}</span></button>
+          </nav>
+        </aside>
+      ) : (
       <aside className="side" aria-label={t('Main menu')}>
         <div className="rail-logo" title="Z Trust"><Logo size={open ? 36 : 40} tile />{open && <span className="side-brand">Z Trust</span>}</div>
         <nav>
@@ -98,7 +117,7 @@ export default function Layout() {
           <div className="me"><div className="avatar" title={`${s.member?.display_name} · ${s.roleName(s.role, lang)}`}>{initials}</div>
             {open && <span className="me-txt"><b>{s.member?.display_name}</b><small>{s.roleName(s.role, lang)}</small></span>}</div>
         </div>
-      </aside>
+      </aside>)}
       <div className="main">
         <header className="topbar">
           <div className="tb-title">
@@ -114,16 +133,16 @@ export default function Layout() {
               <select id="branch-select" className="tb-select" aria-label={t('Branch')} value={s.branch?.id ?? ''} onChange={(e) => s.selectBranch(e.target.value)}>
                 {s.branches.map((b) => <option key={b.id} value={b.id}>{lang === 'ar' && b.name_ar ? b.name_ar : b.name}</option>)}
               </select>
-            ) : <span className="tb-chip"><FileText size={14} aria-hidden="true" />{lang === 'ar' && s.branch?.name_ar ? s.branch.name_ar : s.branch?.name}</span>}
+            ) : <span className="tb-chip tb-branch"><FileText size={14} aria-hidden="true" />{lang === 'ar' && s.branch?.name_ar ? s.branch.name_ar : s.branch?.name}</span>}
             {over && (s.role === 'owner'
               ? <Link to="/subscription" id="over-chip" className="tb-chip amber">{t('Over package limits')}</Link>
               : <span id="over-chip" className="tb-chip amber">{t('Over package limits')}</span>)}
             {lapsed && s.role === 'owner' && <Link to="/subscription" className="tb-chip amber">{t('Package expired — renew')}</Link>}
             {s.tenant?.plan === 'trial' && (s.role === 'owner'
-              ? <Link to="/subscription" className="tb-chip amber">{trialDays >= 0 ? t('Trial: {n} days left', { n: trialDays }) : t('Trial ended — choose a plan')}</Link>
-              : trialDays >= 0 && <span className="tb-chip amber">{t('Trial: {n} days left', { n: trialDays })}</span>)}
+              ? <Link to="/subscription" className={`tb-chip amber ${trialDays > 3 ? 'tb-calm' : ''}`}>{trialDays >= 0 ? t('Trial: {n} days left', { n: trialDays }) : t('Trial ended — choose a plan')}</Link>
+              : trialDays >= 0 && <span className={`tb-chip amber ${trialDays > 3 ? 'tb-calm' : ''}`}>{t('Trial: {n} days left', { n: trialDays })}</span>)}
             <button className={`status ${online ? 'ok' : 'off'}`} onClick={() => void probeCloud().then(flushOutbox)} title={t('Sync now')}>
-              <i />{online ? t('Online') : t('Offline')}{queued > 0 && <em>{t('{n} waiting to sync', { n: queued })}</em>}
+              <i /><span className="st-txt">{online ? t('Online') : t('Offline')}</span>{queued > 0 && <em>{t('{n} waiting to sync', { n: queued })}</em>}
             </button>
             <Help />
             <ThemePicker />
@@ -132,6 +151,19 @@ export default function Layout() {
         <HubPairPrompt />
         <main className="content"><Outlet /></main>
       </div>
+      {phone && more && (
+        <Modal title={s.member?.display_name ?? t('Main menu')} onClose={() => setMore(false)}>
+          <div className="stack phone-menu">
+            <button type="button" onClick={() => { setMore(false); setPalette(true) }}><Search size={18} aria-hidden="true" />{t('Search screens, customers, invoices…')}</button>
+            {groups.map(({ g, items }) => (
+              <section key={g}><h3 className="muted small">{t(NAV_GROUPS[g])}</h3>
+                <div className="phone-grid">{items.map((n) => (
+                  <Link key={n.to} to={n.to} className={n === current ? 'on' : ''} onClick={() => setMore(false)}><n.icon size={22} strokeWidth={1.8} aria-hidden="true" /><span>{t(n.label)}</span>
+                    {n.locked && <LockIcon size={13} className="nav-lock" aria-label={t('In a higher package')} />}</Link>))}</div></section>))}
+            <div className="row between phone-foot"><LangPicker className="" iconSize={18} />
+              <button type="button" id="phone-signout" onClick={() => void signOut()}><LogOut size={18} className="flip-rtl" aria-hidden="true" />{t('Sign out')}</button></div>
+          </div>
+        </Modal>)}
       {confirm.element}
       {palette && <CommandPalette nav={nav} onClose={() => setPalette(false)} />}
     </div>

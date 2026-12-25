@@ -135,7 +135,7 @@ export default function Kds() {
   const cols: { status: KitchenTicket['status']; label: string }[] = [
     { status: 'new', label: 'New' }, { status: 'preparing', label: 'Preparing' }, { status: 'ready', label: 'Ready' },
   ]
-  const stationName = (id: string) => stations.find((x) => x.id === id)?.name ?? ''
+  const stationName = (id: string) => { const x = stations.find((st) => st.id === id); return (lang === 'ar' && x?.name_ar) || x?.name || '' }
   const printable = stations.some((x) => x.mode !== 'kds' && (!station || x.id === station))
 
   return (
@@ -174,7 +174,7 @@ export default function Kds() {
                 return (
                   <article key={k.id} className={`ticket ${tone}`}>
                     <header>
-                      <b className="t-ref">{k.order_ref.startsWith('OFF-') ? <span className="t-off" title={t('Saved offline, number assigned when synced')}>{k.order_ref.slice(0, 8)}</span> : `#${parseInt(k.order_ref.split('-').pop() ?? '0', 10)}`}</b>
+                      <b className="t-ref">{k.order_ref.startsWith('OFF-') ? <span className="t-off" title={t('Saved offline, number assigned when synced')}>{k.order_ref.slice(0, 8)}</span> : refLabel(k.order_ref)}</b>
                       <span className="pill">{t(TYPE_LABEL[k.order_type])}{k.table_no ? ` · ${t('Table')} ${k.table_no}` : ''}</span>
                       <span className={`t-time ${tone}`} aria-label={t('Order time')}>{clock(totalS)}</span>
                     </header>
@@ -224,6 +224,13 @@ function beep(ctx: AudioContext) {
   o.start(); o.stop(ctx.currentTime + 0.6)
 }
 
+/** What the cook calls out: the last number of an invoice, or the table for an order taken at a table (its reference is the table's name). */
+const refLabel = (ref: string) => {
+  if (ref.startsWith('OFF-')) return ref.slice(0, 8)
+  const n = /-(\d+)$/.exec(ref)
+  return n ? `#${parseInt(n[1], 10)}` : ref
+}
+
 /** Kitchen chit for 80 mm printers. In Chrome started with --kiosk-printing it prints silently to the default printer. */
 function PrintChit({ ticket, station, onDone }: { ticket: KitchenTicket; station: string; onDone: () => void }) {
   useEffect(() => {
@@ -236,7 +243,7 @@ function PrintChit({ ticket, station, onDone }: { ticket: KitchenTicket; station
   return createPortal(
     <div id="print-root">
       <div className="receipt chit">
-        <div className="r-center"><span className="r-big">{station}</span><span className="chit-ref">{ticket.order_ref.startsWith('OFF-') ? ticket.order_ref.slice(0, 8) : `#${parseInt(ticket.order_ref.split('-').pop() ?? '0', 10)}`}</span>
+        <div className="r-center"><span className="r-big">{station}</span><span className="chit-ref">{refLabel(ticket.order_ref)}</span>
           <span className="r-big">{TYPE_LABEL[ticket.order_type]}{ticket.table_no ? ` · T${ticket.table_no}` : ''}</span>
           <span>{new Date(ticket.created_at).toLocaleTimeString(dateLocale(), { timeZone: shopTz() })}</span></div>
         <hr />

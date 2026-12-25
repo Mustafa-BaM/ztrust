@@ -39,7 +39,8 @@ export function renderChit(ticket, station, widthMm = 80) {
     }
     const rule = (dashed) => { y += 10; if (!measureOnly) { g.setLineDash(dashed ? [8, 6] : []); g.lineWidth = 3; g.beginPath(); g.moveTo(pad, y); g.lineTo(W - pad, y); g.stroke() } y += 6 }
     text(station?.name_ar ? `${station.name} · ${station.name_ar}` : station?.name ?? 'Kitchen', 24, true, 'center')
-    const ref = String(ticket.order_ref ?? '').startsWith('OFF-') ? String(ticket.order_ref).slice(0, 8) : `#${parseInt(String(ticket.order_ref).split('-').pop() ?? '0', 10)}`
+    const raw = String(ticket.order_ref ?? ''), num = /-(\d+)$/.exec(raw)
+    const ref = raw.startsWith('OFF-') ? raw.slice(0, 8) : num ? `#${parseInt(num[1], 10)}` : raw || '—'   // a table order's reference is the table's name
     text(ref, 64, true, 'center')
     text(`${TYPE[ticket.order_type] ?? ticket.order_type}${ticket.table_no ? `  ·  T${ticket.table_no}` : ''}`, 26, true, 'center')
     text(new Date(ticket.created_at ?? Date.now()).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), 22, false, 'center')
