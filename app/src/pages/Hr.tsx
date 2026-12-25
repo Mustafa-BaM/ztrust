@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useConfirm } from '../components/Confirm'
 import { PrintDoc } from '../components/PrintDoc'
 import { Empty, Modal, useApproval } from '../components/ui'
-import { useName, useT } from '../lib/i18n'
+import { dateSpan, useName, useT } from '../lib/i18n'
 import { fmt, num, toMinor } from '../lib/money'
 import { useSession } from '../lib/session'
 import { parseError, rpc, supabase } from '../lib/supabase'
@@ -160,7 +160,7 @@ function EmpForm({ e, onClose, onSaved }: { e: Partial<Emp>; onClose: () => void
 }
 
 function Leave() {
-  const { t } = useT()
+  const { t, lang } = useT()
   const nameOf = useName()
   const s = useSession()
   const tn = s.tenant!
@@ -201,7 +201,7 @@ function Leave() {
   }
   async function remove(r: LeaveRow) {
     if (!(await confirm({ title: t('Delete this leave?'), danger: true, confirmLabel: t('Delete'),
-      body: `${ename(r.employee_id)} · ${t(LEAVE[r.kind] ?? r.kind)} · ${r.from_date} → ${r.to_date}. ${t('The days go back to the leave balance. A payroll that is already posted does not change.')}` }))) return
+      body: `${ename(r.employee_id)} · ${t(LEAVE[r.kind] ?? r.kind)} · ${dateSpan(r.from_date, r.to_date, lang)}. ${t('The days go back to the leave balance. A payroll that is already posted does not change.')}` }))) return
     setErr(null)
     const { data, error } = await supabase.from('leave_requests').delete().eq('id', r.id).select('id')
     if (error || !data?.length) { setErr(t(error ? keyOf(error) : 'Not allowed')); return }

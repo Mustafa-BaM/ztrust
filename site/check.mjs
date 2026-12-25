@@ -42,6 +42,7 @@ for (const [code, [tag, dir]] of Object.entries(LANGS)) {
     if (!src.endsWith(`-${dir === 'rtl' ? 'ar' : 'en'}.jpg`)) fail(code, `wrong screenshot set: ${src}`)
   }
   if (count(h, /loading="lazy"/g) !== 2) fail(code, 'the two screenshots below the fold must be lazy')
+  for (const m of h.matchAll(/href="([^":]+\.pdf)"/g)) if (!fs.existsSync(path.join(dist, code === 'en' ? '' : code, m[1]))) fail(code, `file not found: ${m[1]}`)
   if (/127\.0\.0\.1|localhost|eyJhbGci/.test(h)) fail(code, 'a local address or key is in the page')
   if (/<script[^>]+src=/.test(h)) fail(code, 'external script found')
   const list = texts(h), all = sentences(list)
