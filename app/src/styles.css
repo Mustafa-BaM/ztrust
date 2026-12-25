@@ -39,7 +39,7 @@ a { color: var(--accent) }
 .success { color: var(--good) }
 .amber-note { background: var(--amber-soft); color: var(--amber-ink); padding: 10px 12px; border-radius: var(--r-sm) }
 .center { text-align: center; align-items: center }
-kbd { font-family: var(--mono); font-size: .7em; border: 1px solid currentColor; border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; opacity: .7; margin-inline-start: 6px }
+kbd { font-family: var(--mono); font-size: .7em; border: 1px solid currentColor; border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; opacity: .85; margin-inline-start: 6px }
 
 /* controls */
 button, .button { font: inherit; font-weight: 500; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: var(--r-sm);
@@ -68,6 +68,7 @@ input[type="color"] { padding: 3px; height: 42px }
 .row { display: flex; gap: 8px; align-items: center } .row.end { justify-content: flex-end } .row.between { justify-content: space-between } .row.wrap { flex-wrap: wrap }
 .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px 16px; align-items: end }
+.grid2:has(> section) { align-items: start }
 .span2 { grid-column: 1 / -1 }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 10px; align-content: start; min-width: 0 }
 .card.warn { border-color: var(--amber); background: var(--amber-soft) }
@@ -156,7 +157,7 @@ table.list { width: 100%; border-collapse: collapse; font-size: .9rem }
 .tile:active { transform: scale(.98); background: var(--accent-soft) }
 .tile-name { font-weight: 600; line-height: 1.25 }
 .tile-price { font-family: var(--display); font-weight: 700; font-stretch: 112%; font-variant-numeric: tabular-nums; color: var(--accent) }
-.pos .list.keys { overflow-y: auto; display: block }
+.pos .list.keys { overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-content: start } .pos .list.keys :is(thead, tbody, tr) { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid }
 .pos-cart { background: var(--surface); border-inline-start: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0 }
 .cart-head { display: flex; justify-content: space-between; padding: 8px; border-bottom: 1px solid var(--line); gap: 4px }
 .cart-lines { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1 }
@@ -226,12 +227,6 @@ table.list { width: 100%; border-collapse: collapse; font-size: .9rem }
 
 /* responsive: phone and handheld */
 @media (max-width: 860px) {
-  .shell { grid-template-columns: 1fr; grid-template-rows: auto 1fr }
-  .side { flex-direction: row; flex-wrap: wrap; align-items: center; padding: 8px 12px; border-inline-end: 0; border-bottom: 1px solid var(--line) }
-  .side nav { display: flex; overflow-x: auto; margin: 0; width: 100%; order: 3 }
-  .side nav a { flex: none; padding: 6px 10px }
-  .tenant-name, .side-foot .muted.small { display: none }
-  .side-foot { margin: 0 0 0 auto; display: flex; gap: 6px; align-items: center }
   .trial { display: none }
   .pos { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
   .pos-cart { border-inline-start: 0; border-top: 1px solid var(--line); max-height: 55vh }
@@ -355,7 +350,7 @@ table.list { width: 100%; border-collapse: collapse; font-size: .9rem }
 .content { flex: 1; overflow-y: auto; min-height: 0 }
 .page > h1:first-child:not(.keep) { display: none }
 
-@media (max-width: 760px) {
+@media (max-width: 860px) {
   .shell { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto }
   .side { order: 2; flex-direction: row; padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0px)); overflow-x: auto; overflow-y: hidden; gap: 2px; border: 0 }
   .rail-logo, .rail-foot, .tb-user { display: none }
@@ -397,6 +392,8 @@ table.list { width: 100%; border-collapse: collapse; font-size: .9rem }
 .pos-cart { background: var(--rail); border: 0; color: var(--panel-ink); padding: 10px; gap: 10px }
 .pos-cart .order-bar, .pos-cart .cart-head { border: 0; padding: 0 }
 .pos-cart .seg { border-color: var(--panel-line) } .pos-cart .seg button { background: transparent; color: var(--panel-muted) } .pos-cart .seg button.on { background: #fff; color: var(--rail) }
+.pos-cart .order-bar .ghost, .pos-cart .order-bar .icon { color: var(--panel-ink); border-color: var(--panel-line); background: transparent } .pos-cart .order-bar .ghost:hover, .pos-cart .order-bar .icon:hover { background: rgb(255 255 255 / .08) }
+.pos-cart .order-bar .ghost.on { background: var(--accent); color: var(--accent-ink) }
 .pos-cart .table-in { background: var(--panel-raised); border-color: var(--panel-line); color: #fff }
 .pos-cart .cart-head .ghost { color: var(--panel-ink); gap: 6px } .pos-cart .cart-head .ghost:hover { background: rgb(255 255 255 / .08) }
 .paper { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--paper); color: var(--paper-ink); border-radius: var(--r-lg) 14px 0 0; position: relative;
@@ -426,7 +423,7 @@ table.list { width: 100%; border-collapse: collapse; font-size: .9rem }
 .pos-cart .cart-actions { padding: 0; gap: 6px }
 .pos-cart .cart-actions button { background: var(--panel-raised); border-color: var(--panel-line); color: #D8DEEA; min-height: 40px }
 .pos-cart .cart-actions button:hover:not(:disabled) { border-color: var(--panel-accent) }
-.pos-cart kbd { opacity: .55 }
+.pos-cart kbd { opacity: .75 }
 .pay-row { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 8px }
 .pay-row .quick { flex-direction: column; gap: 4px; min-height: 64px; background: var(--panel-raised); border-color: var(--panel-line); color: var(--panel-ink); font-size: .82rem; border-radius: var(--r-lg) }
 .pay-row .quick:hover:not(:disabled) { border-color: var(--amber); color: #fff }
@@ -435,7 +432,26 @@ table.list { width: 100%; border-collapse: collapse; font-size: .9rem }
 .pay-btn kbd { display: none }
 .pay-btn:hover:not(:disabled) { border-color: #fff }
 .pos-cart .error { margin: 0 }
-@media (max-width: 860px) { .pos-cart { max-height: none } .paper { max-height: 42vh } }
+/* phone and small tablet: the products fill the screen; the ticket opens over them from the bar at the bottom */
+.cart-toggle { display: none }
+@media (max-width: 860px) {
+  .pos { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto }
+  .pos-cart { max-height: none }
+  .pos-cart.open .cart-toggle { order: -1 }
+  .cart-toggle { display: flex; align-items: center; gap: 10px; min-height: 54px; flex: none; background: var(--amber); border-color: var(--amber); color: #241700; border-radius: var(--r-lg); font-weight: 600 }
+  .cart-toggle:hover:not(:disabled) { border-color: #fff }
+  .cart-toggle b { margin-inline-start: auto; font-family: var(--display); font-size: 1.15rem; font-variant-numeric: tabular-nums }
+  .ct-n { min-width: 28px; height: 28px; padding: 0 6px; border-radius: 999px; background: #241700; color: var(--amber); display: grid; place-items: center; font-weight: 700; font-size: .85rem }
+  .pos:has(.pos-cart.open) { grid-template-rows: minmax(0, 1fr) }
+  .pos:has(.pos-cart.open) .pos-left { display: none }
+  .pos-cart.open { overflow-y: auto; min-height: 0 }
+  .pos-cart.open .cart-toggle { background: var(--panel-raised); border-color: var(--panel-line); color: var(--panel-ink); min-height: 44px }
+  .pos-cart.open .paper { flex: 1 0 auto; min-height: 260px }
+  .pos-cart.shut { gap: 8px }
+  .pos-cart.shut > :not(.cart-toggle, .order-bar, .ctx-bar, .park-chips, .error, .success, .amber-note) { display: none }
+  .pos-cart .order-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none } .pos-cart .order-bar > * { flex: none }
+  .pos-search .seg button { font-size: 0; gap: 0; padding-inline: 14px }
+}
 
 /* ---------- dashboard ---------- */
 .dash-page { max-width: 1400px }
@@ -997,7 +1013,8 @@ table.compare td svg { vertical-align: middle } table.compare td svg.lucide-minu
 /* the role picker in the staff table keeps a readable width when the table scrolls sideways */
 .staff-role { min-width: 8.5rem }
 /* ---------------------------------------------------------------- reports: grouped tabs, period buttons, sortable table */
-.rep-groups { display: grid; gap: 10px }
+.rep-groups { display: grid; gap: 10px } .rep-pick { display: none }
+@media (max-width: 860px) { .rep-groups { display: none } .rep-pick { display: grid } }
 .rep-group { align-items: center }
 .rep-group-title { flex-basis: 100%; margin: 0; font-size: .74rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em }
 .rep-group button { min-height: 36px; padding: 6px 12px }

@@ -57,7 +57,7 @@ export default function Welcome() {
         </div>
         <button className="ghost small icon-only" aria-label={t('Hide')} onClick={() => save({ ...state, hidden: true })}><X size={16} /></button>
       </div>
-      <div className="welcome-progress" role="progressbar" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={n}>
+      <div className="welcome-progress" role="progressbar" aria-label={t('Getting started')} aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={n}>
         <i style={{ width: `${Math.round((n / Math.max(steps.length, 1)) * 100)}%` }} /><span>{n} / {steps.length}</span>
       </div>
       <ol className="welcome-steps">

@@ -196,7 +196,7 @@ function ShiftDl({ r, m, final }: { r: Summary; m: (v: number | null | undefined
       <dt>{t('Refunds')}</dt><dd>{m(r.refunds_total)} ({r.credit_notes})</dd>
       <dt>{taxLabel(s.tenant)}</dt><dd>{m(r.tax_total)}</dd>
       {Object.entries(r.tenders).map(([k, v]) => <Fragment key={k}><dt>{tenderLabel(k, lang)}</dt><dd>{m(v)}</dd></Fragment>)}
-      {r.methods && Object.entries(r.methods).map(([k, v]) => <Fragment key={k}><dt className="sub">· {k}</dt><dd>{m(v)}</dd></Fragment>)}
+      {r.methods && Object.entries(r.methods).map(([k, v]) => <Fragment key={k}><dt className="sub">· {tenderLabel(k, lang)}</dt><dd>{m(v)}</dd></Fragment>)}
       {r.tips && Object.entries(r.tips).map(([k, v]) => <Fragment key={k}><dt data-tips={k}>{t('Tips')} · {tenderLabel(k, lang)}</dt><dd>{m(v)}</dd></Fragment>)}
       <dt>{t('Opening float')}</dt><dd>{m(r.shift.opening_float)}</dd>
       {(r.cash_in ?? 0) > 0 && <><dt>{t('Cash in')}</dt><dd>{m(r.cash_in)}</dd></>}

@@ -202,11 +202,11 @@ export default function Products() {
                 {canCost && <td className="num">{num(cost, d)}{type !== 'recipe' && <span className="muted small"> /{t(i.unit ?? 'pcs')}</span>}</td>}
                 {canCost && <td className={`num ${margin != null && margin < 50 ? 'bad' : ''}`}>{margin == null ? '—' : `${margin}%`}</td>}
                 {canStock && <td className={`num ${low || ((stock[i.id] ?? 0) <= 0 && i.track_stock) ? 'bad' : ''}`}>{i.track_stock ? `${stock[i.id] ?? 0} ${t(i.unit ?? 'pcs')}` : '—'}</td>}
-                <td className="row end">
+                <td><div className="row end">
                   {(type === 'recipe' || (s.has('production') && type === 'standard' && i.track_stock && !i.is_template)) && canEdit && s.has('recipes') && <button className="ghost small" onClick={() => setRecipeFor(i)}><ChefHat size={15} />{t('Recipe')}</button>}
                   {canEdit && s.has('variants') && type === 'standard' && !i.parent_id && <button className="ghost small" onClick={() => setVariantFor(i)}><Layers size={15} />{t('Variants')}</button>}
                   {canEdit && <button className="ghost small" onClick={() => setEdit(i)}>{t('Edit')}</button>}
-                </td>
+                </div></td>
               </tr>)
           })}</tbody>
         </table></div>

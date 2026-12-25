@@ -119,6 +119,8 @@ export default function Pos() {
   const [lines, setLines] = useState<CartLine[]>([])
   const [sel, setSel] = useState(0)
   const [customer, setCustomer] = useState<Customer | null>(null)
+  /** phone: the products fill the screen and the ticket opens over them */
+  const [cartOpen, setCartOpen] = useState(false)
   const [dialog, setDialog] = useState<null | 'pay' | 'customer' | 'qty' | 'discount' | 'held' | 'coupon' | 'staff' | 'tables' | 'delivery' | 'incoming'>(null)
   // the customer picker opened from the pay or delivery dialog sits on top of it
   const [pickOver, setPickOver] = useState(false)
@@ -436,6 +438,8 @@ export default function Pos() {
   const showImages = Boolean(st.pos_show_images)
   // a table or a tab; an exchange, a quotation, a booking or a job card are counter sales that carry a context
   const isTable = tableLike
+  // sold or cleared: back to the products for the next customer
+  useEffect(() => { if (!lines.length) setCartOpen(false) }, [lines.length])
   const usesStaff = s.has('commissions') || s.has('appointments')
   const tableDirty = isTable && sigOf(lines) !== savedSig
   const canPark = !isTable && (lines.length > 0 || Boolean(ctx?.exchange))
@@ -875,7 +879,7 @@ export default function Pos() {
         )}
       </section>
 
-      <section className="pos-cart">
+      <section className={`pos-cart ${cartOpen ? 'open' : 'shut'}`}>
         {(hasKitchen || s.has('tables') || s.has('own_delivery') || s.has('qr_ordering') || s.has('customer_display')) && (
           <div className="order-bar">
             {s.has('qr_ordering') && <button className={`ghost incoming-btn ${incoming.some((o) => o.status === 'pending') ? 'alert' : ''}`} onClick={() => setDialog('incoming')}><Inbox size={16} aria-hidden="true" />{t('Online orders')}{incoming.length > 0 && <em className="badge">{incoming.length}</em>}</button>}
@@ -999,6 +1003,8 @@ export default function Pos() {
             <span>{busy ? t('Please wait…') : due <= 0 ? t('Confirm') : t('Pay')}</span><b>{fmt(due, tenant, lang)}</b><kbd>F8</kbd>
           </button>
         </div>
+        <button type="button" id="pos-cart-toggle" className="cart-toggle" aria-expanded={cartOpen} onClick={() => setCartOpen(!cartOpen)}>
+          <span className="ct-n">{showQty(lines.reduce((a, l) => a + l.qty, 0))}</span><span>{cartOpen ? t('Back to products') : t('View ticket')}</span><b>{fmt(due, tenant, lang)}</b></button>
       </section>
 
       {dialog === 'pay' && (

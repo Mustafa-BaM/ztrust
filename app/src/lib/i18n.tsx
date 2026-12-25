@@ -29,6 +29,10 @@ const read = (): Lang => {
   } catch { return 'en' }
 }
 export const isRtl = (lang: string) => lang === 'ar' || lang === 'ur'
+/** "from → to": points the way the language is read. */
+export const arrow = (lang: string) => (isRtl(lang) ? '←' : '→')
+/** a dated range; each date is kept in one piece, so 2026-12-01 is not turned around after Arabic text */
+export const dateSpan = (from: string, to: string, lang: string) => (isRtl(lang) ? `\u2066${from}\u2069 ← \u2066${to}\u2069` : `${from} → ${to}`)
 /** Locale tag for Intl: the UI language, always with Latin digits so amounts read the same on every screen and receipt. */
 export const loc = (lang: string): string => (lang === 'ar' ? 'ar-u-nu-latn' : lang === 'ur' ? 'ur-u-nu-latn' : lang === 'zh' ? 'zh-CN' : lang)
 /** Locale for dates and times outside React (kept for older call sites). */

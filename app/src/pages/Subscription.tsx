@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useConfirm } from '../components/Confirm'
 import { checkoutReady, checkoutUrl, usd, type PlanRequest } from '../lib/billing'
-import { loc, rn, useT } from '../lib/i18n'
+import { arrow, loc, rn, useT } from '../lib/i18n'
 import { useSession } from '../lib/session'
 import { friendly, rpc, supabase } from '../lib/supabase'
 import type { FeatureModule } from '../lib/types'
@@ -255,7 +255,7 @@ export default function Subscription() {
           <h2>{t('History')}</h2>
           <table className="list"><thead><tr><th>{t('Date')}</th><th>{t('Change')}</th><th>{t('Amount')}</th><th>{t('Status')}</th></tr></thead>
             <tbody>{events.map((e) => (
-              <tr key={e.id}><td>{dfmt(e.created_at)}</td><td>{e.from_plan ? planName(e.from_plan) : '—'} → {planName(e.to_plan)}{e.cycle ? ` · ${e.cycle === 'annual' ? t('annual') : t('monthly')}` : ''}{e.branches ? ` · ${t('Branches')}: ${e.branches}` : ''}</td>
+              <tr key={e.id}><td>{dfmt(e.created_at)}</td><td>{e.from_plan ? planName(e.from_plan) : '—'} {arrow(lang)} {planName(e.to_plan)}{e.cycle ? ` · ${e.cycle === 'annual' ? t('annual') : t('monthly')}` : ''}{e.branches ? ` · ${t('Branches')}: ${e.branches}` : ''}</td>
                 <td>{usd(e.amount_cents)}</td><td>{{ pending_payment: t('Waiting for payment'), done: t('Done'), cancelled: t('Cancelled') }[e.status] ?? e.status}</td></tr>))}</tbody></table>
         </section>)}
       {confirm.element}

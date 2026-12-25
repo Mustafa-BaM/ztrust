@@ -5,7 +5,7 @@ import { AreaChart, Delta, Donut, HBars, Heatmap, Sparkline, type SeriesPoint, t
 import { tenderLabel } from '../components/Receipt'
 import { Empty } from '../components/ui'
 import Welcome from '../components/Welcome'
-import { loc, useT } from '../lib/i18n'
+import { arrow, dateSpan, loc, useT } from '../lib/i18n'
 import { fmt } from '../lib/money'
 import * as R from '../lib/reports'
 import { useSession } from '../lib/session'
@@ -309,12 +309,12 @@ export default function Dashboard() {
         </div>
         {preset === 'custom' && <span className="row custom-range">
           <input id="dash-from" type="date" aria-label={t('From')} value={custom.from} max={custom.to} onChange={(e) => setCustom({ ...custom, from: e.target.value })} />
-          <span aria-hidden="true">{lang === 'ar' ? '←' : '→'}</span>
+          <span aria-hidden="true">{arrow(lang)}</span>
           <input id="dash-to" type="date" aria-label={t('To')} value={custom.to} min={custom.from} onChange={(e) => setCustom({ ...custom, to: e.target.value })} /></span>}
         <label className="check"><input id="dash-compare" type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} />{t('Compare with previous period')}</label>
         {s.can('reports.all') && s.branches.length > 1 && (
           <label className="check"><input id="dash-all" type="checkbox" checked={allBranches} onChange={(e) => setAllBranches(e.target.checked)} />{t('All branches')}</label>)}
-        <span className="muted small range-label">{range.from === range.to ? range.from : `${range.from} ${lang === 'ar' ? '←' : '→'} ${range.to}`}</span>
+        <span className="muted small range-label">{range.from === range.to ? range.from : dateSpan(range.from, range.to, lang)}</span>
         <button className={`ghost customize-btn ${editing ? 'on' : ''}`} onClick={() => setEditing(!editing)} aria-pressed={editing}><SlidersHorizontal size={16} />{editing ? t('Done') : t('Customize')}</button>
       </div>
 

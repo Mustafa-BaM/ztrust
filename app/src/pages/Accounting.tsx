@@ -4,7 +4,7 @@ import { CheckCircle2, Download, FilePlus2, Lock, LockOpen, RotateCcw, ShieldAle
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { QuickAdd } from '../components/QuickAdd'
 import { Empty, Modal, useApproval } from '../components/ui'
-import { loc, rn, useName, useT } from '../lib/i18n'
+import { dateSpan, loc, rn, useName, useT } from '../lib/i18n'
 import { fmt, num as plain, toMinor } from '../lib/money'
 
 /** Display figures with thousands separators; CSV exports use plain() so Excel reads them as numbers. */
@@ -515,6 +515,14 @@ function Statements() {
   const Total = ({ label, value, strong }: { label: string; value: number; strong?: boolean }) =>
     <tr className={`st-total ${strong ? 'strong' : ''}`}><td>{label}</td><td className="num">{n(value)}</td></tr>
 
+  // products with a cost that do not track stock never move it to cost of sales: say so beside the profit instead of showing a margin that is too good
+  const [uncosted, setUncosted] = useState(0)
+  useEffect(() => {
+    if (kind !== 'pl') return
+    void supabase.from('items').select('id', { count: 'exact', head: true }).eq('tenant_id', tn.id).eq('is_active', true).eq('item_type', 'standard').eq('track_stock', false).eq('is_template', false).gt('cost', 0)
+      .then(({ count }) => setUncosted(count ?? 0))
+  }, [kind, tn.id])
+
   const revenue = sumOf(['revenue']), cogs = sumOf(['cogs']), opex = sumOf(['operating_expense']), oi = sumOf(['other_income']), oe = sumOf(['other_expense'])
   const gross = revenue - cogs, operating = gross - opex, net = operating + oi - oe
   const assets = sumOf(['current_asset', 'non_current_asset', 'contra_asset']), liab = sumOf(['current_liability', 'non_current_liability']), eq = sumOf(['equity'])
@@ -534,7 +542,7 @@ function Statements() {
       {err && <p className="error" role="alert">{err}</p>}
       <section className="panel statement">
         <header className="st-head"><div><h2>{TITLE[kind]}</h2>
-          <p className="muted small">{lang === 'ar' && tn.name_ar ? tn.name_ar : tn.name} · {kind === 'bs' ? `${t('As of')} ${to}` : `${from} → ${to}`} · {tn.currency}</p></div></header>
+          <p className="muted small">{lang === 'ar' && tn.name_ar ? tn.name_ar : tn.name} · {kind === 'bs' ? `${t('As of')} ${to}` : dateSpan(from, to, lang)} · {tn.currency}</p></div></header>
         {kind === 'pl' && (rows.length === 0 ? <Empty title={t('No activity in this period')} /> : (
           <table className="list st"><tbody>
             <Section title={t('Revenue')} secs={['revenue']} />
@@ -546,6 +554,7 @@ function Statements() {
             <Section title={t('Other expenses')} secs={['other_expense']} />
             <Total label={t('Net profit')} value={net} strong />
           </tbody></table>))}
+        {kind === 'pl' && rows.length > 0 && uncosted > 0 && <p id="pl-uncosted" className="amber-note" role="note">{t('{n} products have a cost but do not track stock, so their cost is not in cost of sales and the profit looks higher than it is. Turn on stock tracking for them, or give them a recipe.', { n: uncosted })}</p>}
         {kind === 'bs' && (rows.length === 0 ? <Empty title={t('No balances yet')} /> : (
           <table className="list st"><tbody>
             <Section title={t('Current assets')} secs={['current_asset']} />
@@ -795,6 +804,9 @@ function ExpenseForm({ accounts, suppliers, onAccount, onSupplier, onClose, onSa
   useEffect(() => {
     void supabase.from('cost_centers').select('id, code, name, name_ar').eq('tenant_id', tn.id).eq('is_active', true).order('code').then(({ data, error }) => { if (error) setErr(t(keyOf(error))); else setCenters(data ?? []) })
   }, [tn.id, t])
+  // the form can open before the chart of accounts has arrived: choose the usual account as soon as it does
+  const usual = accounts.find((a) => a.code === '6100')?.id
+  useEffect(() => { if (usual) setF((cur) => (cur.account_id ? cur : { ...cur, account_id: usual })) }, [usual])
   const accs = useMemo(() => [...accounts, ...added.filter((a) => !accounts.some((x) => x.id === a.id))].sort((a, b) => a.code.localeCompare(b.code)), [accounts, added])
   const typed = f.total.trim() ? toMinor(f.total, d) : 0
   const gross = Number.isFinite(typed) ? typed : 0

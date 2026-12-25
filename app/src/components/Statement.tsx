@@ -1,6 +1,6 @@
 import { Printer } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useName, useT } from '../lib/i18n'
+import { dateSpan, useName, useT } from '../lib/i18n'
 import { fmt, num } from '../lib/money'
 import { useSession } from '../lib/session'
 import { parseError, rpc } from '../lib/supabase'
@@ -56,7 +56,7 @@ export function Statement({ kind, partyId, partyName }: { kind: 'ar' | 'ap'; par
         <PrintDoc paper="a4" onDone={() => setPrinting(false)}>{(t) => (
           <div className="a4-doc">
             <header className="a4-head"><div><h1>{nameOf(tn)}</h1>{tn.tax_number && <div>{t('Tax number')}: {tn.tax_number}</div>}</div>
-              <div><h2>{t('Statement of account')}</h2><div>{partyName}</div><div>{range.from} → {range.to}</div></div></header>
+              <div><h2>{t('Statement of account')}</h2><div>{partyName}</div><div>{dateSpan(range.from, range.to, lang)}</div></div></header>
             {table(t)}
             <p className="a4-foot">{label}: <b>{fmt(data.closing, tn, lang)}</b></p>
           </div>)}

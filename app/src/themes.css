@@ -154,7 +154,7 @@ body, .side, .card, .kpi2, .modal, .tile, .paper { transition: background-color 
 .tb-search { display: inline-flex; align-items: center; gap: 8px; min-width: min(360px, 34vw); justify-content: flex-start; min-height: 36px; padding: 6px 10px; border-radius: var(--r-md);
   background: var(--bg); border: 1px solid var(--line); color: var(--muted); font-size: .88rem; margin-inline: auto }
 .tb-search span { flex: 1; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.tb-search kbd { opacity: .8 }
+.tb-search kbd { opacity: 1 }
 .tb-icon { width: 36px; height: 36px; min-height: 36px; border-radius: var(--r-md) }
 .theme-picker { position: relative }
 .popover { position: absolute; inset-inline-end: 0; top: calc(100% + 8px); z-index: 60; width: min(380px, 92vw); background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-3); padding: 8px }
@@ -179,9 +179,22 @@ body, .side, .card, .kpi2, .modal, .tile, .paper { transition: background-color 
 .palette-foot { display: flex; gap: 14px; flex-wrap: wrap; padding: 8px 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: .76rem }
 .palette-foot kbd { margin-inline: 0 3px }
 @media (max-width: 1100px) { .tb-search span { display: none } .tb-search { min-width: 0; margin-inline: 0 } }
-@media (max-width: 760px) {
+@media (max-width: 860px) {
   .shell, .shell.side-open { grid-template-columns: 1fr }
   .nav-group { display: contents } .nav-group-title { display: none }
   .side-open .side nav a { grid-auto-flow: row; grid-template-columns: none; justify-items: center; font-size: .68rem; padding: 6px 2px; gap: 3px }
-  .tb-search { display: none }
+  .tb-search, .tb-branch { display: none }
+  .topbar { flex-wrap: nowrap; padding: 8px 12px } .tb-page { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .tb-right { flex-wrap: nowrap; gap: 6px; min-width: 0 } .tb-right .tb-chip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .74rem; padding: 4px 8px }
+  .tb-select { max-width: 34vw } .status.ok .st-txt { display: none }
+  .topbar .status { min-width: 34px; justify-content: center } .topbar .status, .tb-help { flex: none; min-height: 34px }
+  .side.phone { overflow: visible } .side.phone nav { display: grid; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100% }
+  .side.phone nav button { background: transparent; border: 0; border-radius: var(--r-md); color: var(--rail-ink); display: grid; justify-items: center; gap: 3px; padding: 6px 2px; font-size: .68rem; font-weight: 500; line-height: 1.1 }
+  .side.phone nav button.active { background: rgb(255 255 255 / .1); color: var(--rail-on) }
+  .phone-menu h3 { margin: 0 0 6px } .phone-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px }
+  .phone-grid a { position: relative; display: grid; justify-items: center; align-content: center; gap: 6px; min-height: 76px; padding: 8px 4px; border: 1px solid var(--line); border-radius: var(--r-md); color: var(--ink); text-decoration: none; font-size: .8rem; text-align: center; line-height: 1.2 }
+  .phone-grid a.on { border-color: var(--accent); background: var(--accent-soft) } .phone-grid .nav-lock { position: absolute; top: 6px; inset-inline-end: 6px }
+  .phone-foot { border-top: 1px solid var(--line); padding-top: 12px }
 }
+/* a phone has no room for a trial that still has days left; the last three days and an ended trial stay on screen */
+@media (max-width: 560px) { .tb-calm { display: none } }
