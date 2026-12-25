@@ -44,6 +44,8 @@ for (const l of LANGS) T[l.code] = (await import(`./content/${l.code}.mjs`)).def
 
 // Every language must have exactly the keys and list lengths of the English file.
 const shape = (v) => Array.isArray(v) ? `[${v.map(shape).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => (k === 'db' ? k : `${k}:${shape(v[k])}`)).join(',')}}` : 's'
+// brochure per language: [link text, file in site/files]. A language without one shows no link.
+const BROCHURE = { ar: ['الكتيّب التعريفي (PDF، 7 MB)', 'z-trust-brochure-ar.pdf'] }
 for (const l of LANGS) if (shape(T[l.code]) !== shape(T.en)) throw new Error(`site/content/${l.code}.mjs does not have the same keys and list lengths as en.mjs`)
 
 // Business types (icon, family) and feature icons, in the order of `types`, `world` and `feats` in the content files.
@@ -138,6 +140,7 @@ function page(lang) {
   const usd = (cents) => `<bdi>${esc(lang.price.replace('{n}', new Intl.NumberFormat(lang.num, cents % 100 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 }).format(cents / 100)))}</bdi>`
   const href = (to) => (to === 'en' ? root || './' : `${root}${to}/`)
   const signin = `${APP}/?lang=${c}`, signup = `${APP}/?signup&amp;lang=${c}`
+  const brochure = BROCHURE[c]
   const shot = (n) => `${root}assets/${n}-${lang.shots}.jpg`
   const fams = ['food', 'retail', 'services']
   const langLinks = LANGS.map((l) => `<li><a href="${href(l.code)}" lang="${l.tag}" hreflang="${l.code}"${l.code === c ? ' aria-current="page"' : ''}>${l.name}</a></li>`).join('')
@@ -230,10 +233,10 @@ ${LANGS.map((l) => `<link rel="alternate" hreflang="${l.code}" href="${url(l.cod
 <section id="faq" class="sec alt"><div class="wrap narrow"><h2>${x(t.faqH)}</h2>
   ${t.faq.map((q) => `<details><summary>${x(q[0])}</summary><p>${x(q[1])}</p></details>`).join('\n  ')}
 </div></section>
-<section class="end"><div class="wrap"><h2>${x(t.endH)}</h2><a class="btn amber big" href="${signup}">${x(t.cta)}</a><p class="hero-note">${x(t.note)}</p></div></section>
+<section class="end"><div class="wrap"><h2>${x(t.endH)}</h2><a class="btn amber big" href="${signup}">${x(t.cta)}</a>${brochure ? `<a class="btn line big" href="${root}files/${brochure[1]}" type="application/pdf">${x(brochure[0])}</a>` : ''}<p class="hero-note">${x(t.note)}</p></div></section>
 </main>
 <footer><div class="wrap">
-  <div class="foot-row"><span class="brand">${LOGO(28, true)}<b>Z Trust</b>${c === 'ar' ? '<span>زد ترست</span>' : ''}</span><span>${x(t.foot)}</span><a href="${signin}">${x(t.signin)}</a></div>
+  <div class="foot-row"><span class="brand">${LOGO(28, true)}<b>Z Trust</b>${c === 'ar' ? '<span>زد ترست</span>' : ''}</span><span>${x(t.foot)}</span>${brochure ? `<a href="${root}files/${brochure[1]}" type="application/pdf">${x(brochure[0])}</a>` : ''}<a href="${signin}">${x(t.signin)}</a></div>
   ${LEGAL_READY ? `<p class="foot-legal"><a href="${root}${legalLang(c)}/privacy/">${x(t.legal[0])}</a><a href="${root}${legalLang(c)}/terms/">${x(t.legal[1])}</a></p>` : ''}
   <nav class="foot-langs" aria-label="${x(t.langLabel)}"><ul>${langLinks}</ul></nav>
   <p>© ${new Date().getFullYear()} Z Trust</p>
@@ -292,6 +295,7 @@ if (LEGAL_READY) for (const code of ['en', 'ar']) for (const kind of ['privacy',
 // the English home page is at the root; /en/ only holds the legal pages
 fs.writeFileSync(path.join(out, '_redirects'), '/en / 302\n/en/ / 302\n')
 fs.cpSync(path.join(here, 'assets'), path.join(out, 'assets'), { recursive: true })
+fs.cpSync(path.join(here, 'files'), path.join(out, 'files'), { recursive: true })   // brochures: linked only from the language they are written in
 fs.writeFileSync(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
 ${LANGS.map((l) => `<url><loc>${url(l.code)}</loc>${LANGS.map((a) => `<xhtml:link rel="alternate" hreflang="${a.code}" href="${url(a.code)}"/>`).join('')}<xhtml:link rel="alternate" hreflang="x-default" href="${url('en')}"/></url>`).join('\n')}
@@ -310,6 +314,10 @@ fs.writeFileSync(path.join(out, '_headers'), `/*
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   Cross-Origin-Opener-Policy: same-origin
+
+/files/*
+  ! Content-Security-Policy
+  Cache-Control: public, max-age=3600
 
 /assets/*
   Cache-Control: public, max-age=604800

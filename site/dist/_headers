@@ -7,5 +7,9 @@
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   Cross-Origin-Opener-Policy: same-origin
 
+/files/*
+  ! Content-Security-Policy
+  Cache-Control: public, max-age=3600
+
 /assets/*
   Cache-Control: public, max-age=604800
