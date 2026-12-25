@@ -45,6 +45,11 @@ begin
   end if;
   if v_name = '' or length(v_name) > 80 then raise exception 'enter the person''s name' using errcode = 'ZT422'; end if;
   if v_email is not null and (v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' or length(v_email) > 200) then raise exception 'enter a valid e-mail' using errcode = 'ZT422'; end if;
+  -- a role that manages people, money or settings is never handed to whoever holds a link: it is tied to one confirmed address
+  if v_email is null and exists (select 1 from role_permissions rp where rp.tenant_id = p_tenant and rp.role = p_role
+       and rp.permission in ('staff.manage', 'settings.manage', 'finance.manage', 'hr.manage')) then
+    raise exception 'this role manages staff or money: enter the person''s e-mail, so only they can use the link' using errcode = 'ZT422';
+  end if;
   if p_branch_ids is not null and exists (select 1 from unnest(p_branch_ids) b where not exists (select 1 from branches x where x.id = b and x.tenant_id = p_tenant)) then
     raise exception 'unknown branch' using errcode = 'ZT422';
   end if;

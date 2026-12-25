@@ -48,6 +48,15 @@ Running it twice changes nothing. A hub older than 0.3.0 ignores the new list an
 After it: `select count(*) from pg_policy where polrelid = 'public.receipt_printers'::regclass` is 2, and
 `select position('receipt_printers' in pg_get_functiondef('public.hub_config(text, text)'::regprocedure)) > 0` is true.
 
+`part62.sql` (migration 0062: staff join with a link, no e-mail sending and no edge function) needs part 60 and goes in before the app that
+goes with it. Run it as one transaction. It adds the table `staff_invites` (closed to the app: functions only) and five functions:
+`create_staff_invite`, `staff_invites_open`, `revoke_staff_invite`, `staff_invite_info` (the only one open to visitors who are not signed in)
+and `accept_staff_invite`. It changes no existing function. Running it twice changes nothing.
+After it: `select count(*) from information_schema.role_table_grants where table_name = 'staff_invites' and grantee in ('anon','authenticated')` is 0,
+and `select public.staff_invite_info(repeat('0', 48))->>'status'` is `unknown`.
+With e-mail confirmation on, add `<app address>/join/*` to Authentication → URL configuration → Redirect URLs, so that an invitation
+confirmed on another device ends at the invitation.
+
 After part 50, and after every part applied later, this must return no rows. A row means a later change brought back a function
 that checks approval PINs against the staff table, where the hash no longer is, and approvals by PIN would be refused:
 `select proname from pg_proc where pronamespace = 'public'::regnamespace and prosrc ~ 'crypt\(p_pin, m\.pin_hash\)';`

@@ -428,8 +428,8 @@ function Staff() {
         <p className="muted span2">{t('Make a link and hand it to the person: by WhatsApp, in a message, or on paper. They open it, sign in or make an account, and join with the role you chose. The link works once, for 7 days.')}</p>
         <label className="field"><span>{t('Name')}</span><input id="inv-name" required maxLength={80} value={inv.display_name} onChange={(e) => setInv({ ...inv, display_name: e.target.value })} /></label>
         <label className="field"><span>{t('Role')}</span><select id="inv-role" value={inv.role} onChange={(e) => setInv({ ...inv, role: e.target.value })}>{assignable.map(roleOption)}</select></label>
-        <label className="field span2"><span>{t('E-mail (optional)')}</span><input id="inv-email" type="email" value={inv.email} onChange={(e) => setInv({ ...inv, email: e.target.value })} />
-          <small className="muted">{t('With an address, only that address can use the link, after confirming it. Without one, anyone who holds the link can.')}</small></label>
+        <label className="field span2"><span>{t('E-mail (needed for roles that manage staff or money)')}</span><input id="inv-email" type="email" value={inv.email} onChange={(e) => setInv({ ...inv, email: e.target.value })} />
+          <small className="muted">{t('With an address, only that address can use the link, after confirming it. Without one, anyone who holds the link can: fine for a cashier or a waiter, not allowed for a manager or an accountant.')}</small></label>
         <div className="row end span2"><button className="primary" id="inv-make" disabled={inviting}>{inviting ? t('Please wait…') : t('Make the link')}</button></div>
         {link && <div className="span2 stack invite-link" id="inv-made">
           <strong>{t('The link for {name}', { name: link.name })}</strong>

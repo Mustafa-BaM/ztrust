@@ -199,8 +199,8 @@ export const HELP: Record<string, HelpTopic[]> = {
   ],
   '/settings': [
     { q: 'How do I add staff and decide what each one may do?', keys: 'user role permission invite موظف صلاحيات دعوة',
-      steps: ['Open [[Staff]] and fill in [[Invite staff]] with the e-mail, the name and the role, then press [[Send invitation]].', 'Open [[Roles & permissions]] to see or change what a role may do.', 'In [[Staff]] you can also limit a person to chosen branches.'],
-      tip: 'Each person sets their own approval PIN in [[This device]].' },
+      steps: ['Open [[Staff]] and fill in [[Add staff with a link]] with the name and the role, then press [[Make the link]].', 'Hand the link to the person: press [[Copy]] or [[WhatsApp]]. They open it, sign in or make an account, and join with the role you chose.', 'Open [[Roles & permissions]] to see or change what a role may do.', 'In [[Staff]] you can also limit a person to chosen branches.'],
+      tip: 'A link works once, for 7 days, and can be cancelled under [[Waiting to join]]. A manager or an accountant needs their e-mail on the invitation. Each person sets their own approval PIN in [[This device]].' },
     { q: 'How do I set the tax, the currency details and the receipt?', keys: 'tax vat receipt logo ضريبة إيصال شعار',
       steps: ['Open [[Business and receipt]].', 'In [[Sales tax]] set the rate, the name printed on receipts, and whether prices already include it.', 'In [[Receipt and invoice]] add the logo, the paper size and the receipt languages. The preview shows the result.'] },
     { q: 'How do I add a branch?', keys: 'branch location فرع',

@@ -16,7 +16,8 @@ export default function Login({ notice }: { /** shown above the form, e.g. the i
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<Msg | null>(linkFailed ? { ok: false, text: t('This link has expired or was already used. Ask for a new one.'), next: 'reset' } : null)
   const go = (m: Mode) => { setMode(m); setMsg(null) }
-  const back = window.location.origin
+  // the confirmation e-mail comes back to the page it was asked from: an invitation opened on one device and confirmed on another still ends at the invitation
+  const back = window.location.origin + (/^\/join\/[0-9a-f]{48}$/.test(window.location.pathname) ? window.location.pathname : '')
   const legal = (page: string) => `${siteUrl}/${lang === 'ar' ? 'ar' : 'en'}/${page}/`
 
   async function submit(e: React.FormEvent) {

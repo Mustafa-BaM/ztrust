@@ -29,6 +29,7 @@ export default function Join() {
     else if (info && localStorage.getItem(JOIN_KEY) === token) localStorage.removeItem(JOIN_KEY)
   }, [info, token])
 
+  // leaving the invitation: this device forgets it (the link itself still works until it is used, cancelled or expires)
   const home = () => { localStorage.removeItem(JOIN_KEY); window.location.assign('/') }
   async function join() {
     if (busy) return
@@ -80,6 +81,7 @@ export default function Join() {
       <div className="row">
         <button className="primary" id="join-accept" disabled={busy} onClick={() => void join()}>{busy ? t('Please wait…') : t('Join {business}', { business })}</button>
         <button className="ghost" id="join-other" disabled={busy} onClick={() => void s.signOut()}>{t('Use another account')}</button>
+        <button className="ghost" id="join-later" disabled={busy} onClick={home}>{t('Not now')}</button>
       </div>
     </div></div>)
 }
