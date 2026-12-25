@@ -37,11 +37,13 @@ function quickCash(due: number, decimals: number, notes: number[]): number[] {
   return [...out].sort((a, b) => a - b).slice(0, 5)
 }
 
+export interface Tip { amount: number; tender: 'cash' | 'card' }
+
 /**
  * Split payment: any number of tenders until the remaining amount is zero.
  * Cash may be over-tendered; the difference is change. On account, payment link and store credit need a customer.
  */
-export function PayDialog({ total, tenant, customer, online, creditOffline, channels = [], points = null, cod = false, giftCards = false, initial, covered = false, onClose, onConfirm, onPickCustomer }: {
+export function PayDialog({ total, tenant, customer, online, creditOffline, channels = [], points = null, cod = false, giftCards = false, initial, covered = false, tips = false, initialTip = null, onClose, onConfirm, onPickCustomer }: {
   total: number; tenant: Tenant; customer: Customer | null; online: boolean
   /** may sell above credit limits, so the balance does not have to be checked with the server */
   creditOffline: boolean
@@ -55,7 +57,9 @@ export function PayDialog({ total, tenant, customer, online, creditOffline, chan
   initial?: { entries: TenderEntry[]; change: number }
   /** another dialog (the customer picker) is open on top: Enter belongs to it */
   covered?: boolean
-  onClose: () => void; onConfirm: (t: TenderEntry[], change: number) => void; onPickCustomer: () => void
+  /** the business records staff tips: a tip can be keyed with the payment (it is not part of the invoice) */
+  tips?: boolean; initialTip?: Tip | null
+  onClose: () => void; onConfirm: (t: TenderEntry[], change: number, tip?: Tip | null) => void; onPickCustomer: () => void
 }) {
   const { t, lang } = useT()
   const pv = Number(tenant.settings?.loyalty_point_value ?? 0), minPts = Number(tenant.settings?.loyalty_min_points ?? 0)
@@ -75,13 +79,23 @@ export function PayDialog({ total, tenant, customer, online, creditOffline, chan
   const methods = methodsFor(tenant)
   const [method, setMethod] = useState(methods[0])
   const input = useRef<HTMLInputElement>(null)
+  // the tip: what the guest leaves on top of the bill, in cash or on the card
+  const [tipText, setTipText] = useState(initialTip?.amount ? num(initialTip.amount, d) : '')
+  const [tipTender, setTipTender] = useState<'cash' | 'card' | null>(initialTip?.tender ?? null)
+  const tipValue = tips && tipText.trim() ? toMinor(tipText, d) : 0
+  const tipBad = tips && tipText.trim() !== '' && (!Number.isFinite(tipValue) || tipValue < 0)
+  const tipHow: 'cash' | 'card' = tipTender ?? (entries.some((e) => e.tender === 'card') || (entries.length === 0 && tender === 'card') ? 'card' : 'cash')
+  const tip: Tip | null = tips && !tipBad && tipValue > 0 ? { amount: tipValue, tender: tipHow } : null
+  // a cash tip comes out of the change first
+  const changeOut = tip?.tender === 'cash' ? Math.max(change - tip.amount, 0) : change
+  const confirm = () => { if (remaining === 0 && !tipBad) onConfirm(entries, changeOut, tip) }
 
   useEffect(() => { setAmount(num(Math.max(remaining, 0), d)); input.current?.select() }, [remaining, d])
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Enter' && remaining === 0 && !covered) { e.preventDefault(); onConfirm(entries, change) } }
+    const k = (e: KeyboardEvent) => { if (e.key === 'Enter' && remaining === 0 && !covered && !tipBad) { e.preventDefault(); onConfirm(entries, changeOut, tip) } }
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
-  }, [remaining, entries, change, onConfirm, covered])
+  }, [remaining, entries, changeOut, onConfirm, covered, tipBad, tip?.amount, tip?.tender])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const needsCustomer = (x: Tender) => x === 'on_account' || x === 'payment_link' || x === 'store_credit'
   // the customer was taken off the sale: payments that belong to a customer go with them
@@ -149,7 +163,7 @@ export function PayDialog({ total, tenant, customer, online, creditOffline, chan
         <div className="pay-total">
           <span>{t('Total')}</span><b>{fmt(total, tenant, lang)}</b>
           <span>{t('Remaining')}</span><b className={remaining === 0 ? 'ok' : ''}>{fmt(Math.max(remaining, 0), tenant, lang)}</b>
-          {change > 0 && <><span>{t('Change')}</span><b className="amber">{fmt(change, tenant, lang)}</b></>}
+          {change > 0 && <><span>{tip?.tender === 'cash' ? t('Change after the tip') : t('Change')}</span><b className="amber">{fmt(changeOut, tenant, lang)}</b></>}
         </div>
 
         <div className="tender-row" role="radiogroup" aria-label={t('Payment method')}>
@@ -205,9 +219,20 @@ export function PayDialog({ total, tenant, customer, online, creditOffline, chan
           </ul>
         )}
 
+        {tips && (
+          <div className="tip-row">
+            <label className="field"><span>{t('Tip for the staff (not part of the bill)')}</span>
+              <input id="pay-tip" inputMode="decimal" placeholder={num(0, d)} value={tipText} onChange={(e) => setTipText(e.target.value)} /></label>
+            <div className="seg" role="group" aria-label={t('Tip paid')}>
+              <button type="button" id="tip-cash" className={tipHow === 'cash' ? 'on' : ''} onClick={() => setTipTender('cash')}>{tenderLabel('cash', lang)}</button>
+              <button type="button" id="tip-card" className={tipHow === 'card' ? 'on' : ''} onClick={() => setTipTender('card')}>{tenderLabel('card', lang)}</button>
+            </div>
+            {tip && <p className="muted small span2" id="tip-note">{tip.tender === 'card' ? t('Charge the card {v} in all: the bill plus the tip.', { v: fmt(entries.filter((e) => e.tender === 'card').reduce((a, e) => a + e.amount, 0) + (tender === 'card' ? Math.max(remaining, 0) : 0) + tip.amount, tenant, lang) }) : t('The tip goes into the drawer and is counted apart from sales.')}</p>}
+            {tipBad && <p className="error small span2" role="alert">{t('Enter a valid amount')}</p>}
+          </div>)}
         <div className="row end">
           <button className="ghost" onClick={onClose}>{t('Back to cart')}</button>
-          <button className="primary big" disabled={remaining !== 0} onClick={() => onConfirm(entries, change)}>{t('Complete sale')} <kbd>Enter</kbd></button>
+          <button className="primary big" disabled={remaining !== 0 || tipBad} onClick={confirm}>{t('Complete sale')} <kbd>Enter</kbd></button>
         </div>
       </div>
     </Modal>

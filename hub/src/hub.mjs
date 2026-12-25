@@ -12,13 +12,14 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
-import { renderChit, sendRaw, toEscPos } from './escpos.mjs'
+import { INIT, drawerKick, rasterJob, renderChit, sendRaw, toEscPos } from './escpos.mjs'
 
-const VERSION = '0.2.0'
+const VERSION = '0.3.0'
 const DATA = path.resolve(process.env.DATA_DIR || './data')
 fs.mkdirSync(DATA, { recursive: true })
 const fileCfg = (() => { try { return JSON.parse(fs.readFileSync(path.join(DATA, 'hub.config.json'), 'utf8')) } catch { return {} } })()
@@ -64,8 +65,11 @@ async function rpc(fn, args) {
   return r.json()
 }
 async function refreshConfig() {
+  const before = JSON.stringify(publicPrinters())
   try { state.config = await rpc('hub_config', { p_token: CFG.token, p_version: VERSION }); cloudOnline = true; save() }
   catch (e) { cloudOnline = false; if (!state.config) log('cloud unreachable and no cached config yet:', e.message) }
+  // tills learn about a printer added or removed in Settings without reconnecting
+  if (before !== JSON.stringify(publicPrinters())) broadcast({ type: 'printers', receipt_printers: publicPrinters() })
 }
 // every change bumps rev, so a ticket changed while it was being sent stays dirty and is sent again
 function touch(t) { t.updated_at = new Date().toISOString(); t.rev = (t.rev ?? 0) + 1; t.dirty = true }
@@ -97,6 +101,7 @@ async function syncTickets() {
 function prune() {
   const cutoff = Date.now() - 24 * 3600_000
   for (const [id, t] of Object.entries(state.tickets)) if (!t.dirty && ['served', 'cancelled'].includes(t.status) && Date.parse(t.updated_at) < cutoff) delete state.tickets[id]
+  for (const [id, j] of jobs) if (Date.now() - j.at > 10 * 60_000) jobs.delete(id)
 }
 
 // ---------------------------------------------------------------- printing
@@ -115,6 +120,58 @@ async function printTicket(t, attempt = 1) {
     log(`print failed on ${st.name}: ${e.message}${attempt < 20 ? ' – retrying' : ''}`)
     if (attempt < 20) setTimeout(() => void printTicket(t, attempt + 1), Math.min(30_000, 2000 * attempt))
   }
+}
+
+// ---------------------------------------------------------------- receipts and the cash drawer
+// A till sends the receipt as a picture it drew itself (so every language prints as on screen) and names a printer by id.
+// The hub prints only on the branch's own printers from Settings: it never takes an address or printer commands from a till.
+// The drawer opens only when a till asks for exactly that, never as part of a picture.
+const DOTS = { 58: 384, 80: 576 }
+const MAX_ROWS = 8000 // one metre of paper; longer documents go to the system print dialog
+const receiptPrinters = () => (Array.isArray(state.config?.receipt_printers) ? state.config.receipt_printers : [])
+const publicPrinters = () => receiptPrinters().map((p) => ({ id: p.id, name: p.name, width: p.width, has_drawer: Boolean(p.has_drawer) }))
+const onShopNetwork = (ip) => net.isIPv4(ip) && /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)
+const receiptStatus = {} // printer id → { ok, error, at }
+const jobs = new Map() // job id → { at, done }: a job asked twice is printed once, and the drawer opens once
+const lines = new Map() // printer id → the job in front, so two tills never interleave on one printer
+function printJob(m, from) {
+  const id = typeof m.job === 'string' && m.job.length >= 8 && m.job.length <= 64 ? m.job : null
+  if (!id) return Promise.resolve({ ok: false, error: 'bad_job' })
+  const seen = jobs.get(id)
+  if (seen) return seen.done
+  const work = async () => {
+    const p = receiptPrinters().find((x) => x.id === m.printer)
+    if (!p) return { ok: false, error: 'unknown_printer' }
+    if (!onShopNetwork(p.ip)) return { ok: false, error: 'printer_address' }
+    let bytes, kick = 0
+    if (m.type === 'drawer.open') {
+      if (!p.has_drawer) return { ok: false, error: 'no_drawer' }
+      kick = p.drawer_pin === 5 ? 5 : 2
+      bytes = Buffer.concat([INIT, drawerKick(kick)])
+    } else {
+      const W = DOTS[p.width], H = m.height
+      if (!W || m.width !== W || !Number.isInteger(H) || H < 1 || H > MAX_ROWS || typeof m.data !== 'string') return { ok: false, error: 'bad_image' }
+      const bits = Buffer.from(m.data, 'base64')
+      if (bits.length !== Math.ceil(W / 8) * H) return { ok: false, error: 'bad_image' }
+      bytes = rasterJob(bits, W, H)
+    }
+    // one try only: a second try could open the drawer twice or print the receipt twice. The till falls back to its own print dialog.
+    const turn = (lines.get(p.id) ?? Promise.resolve()).then(() => sendRaw(p.ip, p.port || 9100, bytes))
+    lines.set(p.id, turn.catch(() => {}))
+    try {
+      await turn
+      receiptStatus[p.id] = { ok: true, at: new Date().toISOString() }
+      log(`${kick ? 'drawer opened' : 'receipt printed'} on ${p.name} (${p.ip}), asked by ${from}`)
+      return { ok: true }
+    } catch (e) {
+      receiptStatus[p.id] = { ok: false, error: e.message, at: new Date().toISOString() }
+      log(`${m.type} failed on ${p.name}: ${e.message}`)
+      return { ok: false, error: 'printer_unreachable' }
+    }
+  }
+  const done = work().catch((e) => { log(`${m.type} failed: ${e.message}`); return { ok: false, error: 'failed' } })
+  jobs.set(id, { at: Date.now(), done })
+  return done
 }
 
 // ---------------------------------------------------------------- ticket rules (same as the database)
@@ -161,6 +218,7 @@ function serve(req, res) {
       tenant_id: state.config?.hub?.tenant_id ?? null, cloud_online: cloudOnline, clients: wss.clients.size,
       pending_sync: Object.values(state.tickets).filter((t) => t.dirty).length,
       printers: (state.config?.stations ?? []).filter((s) => s.printer_ip).map((s) => ({ station: s.name, ip: s.printer_ip, ...printers[s.id] })),
+      receipt_printers: receiptPrinters().map((p) => ({ name: p.name, ip: p.ip, drawer: Boolean(p.has_drawer), ...receiptStatus[p.id] })),
     }))
   }
   if (url.pathname === '/api/last-chit.png') {
@@ -207,7 +265,7 @@ wss.on('connection', (ws, req) => {
       if (blocked(ip)) { ws.send(JSON.stringify({ type: 'error', error: 'pairing_blocked' })); return ws.close() }
       if (String(m.code) !== state.pairingCode) { if (m.code) wrongCode(ip); ws.send(JSON.stringify({ type: 'error', error: 'pairing_code' })); return ws.close() }
       guesses.delete(ip); ws.paired = true; ws.role = m.role
-      ws.send(JSON.stringify({ type: 'welcome', hub: state.config?.hub ?? null, cloud_online: cloudOnline, stations: state.config?.stations ?? [] }))
+      ws.send(JSON.stringify({ type: 'welcome', version: VERSION, hub: state.config?.hub ?? null, cloud_online: cloudOnline, stations: state.config?.stations ?? [], receipt_printers: publicPrinters() }))
       ws.send(JSON.stringify({ type: 'snapshot', tickets: active() }))
       log(`${m.role ?? 'device'} connected from ${ip}`); return
     }
@@ -231,6 +289,8 @@ wss.on('connection', (ws, req) => {
       if (it) { it.done = !it.done; touch(t); save(); broadcast({ type: 'ticket', ticket: publicTicket(t) }) }
     } else if (m.type === 'ticket.print') {
       const t = state.tickets[m.id]; if (t) void printTicket(t)
+    } else if (m.type === 'receipt.print' || m.type === 'drawer.open') {
+      void printJob(m, ip).then((r) => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'print.result', job: m.job ?? null, ...r })) })
     }
   }
 })

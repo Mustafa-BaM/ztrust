@@ -1,7 +1,7 @@
 import { createStore, del, entries, get, set } from 'idb-keyval'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { isCloudUp, isNetworkError, onCloudChange, reportCloud } from './net'
-import { parseError, savedSession, supabase } from './supabase'
+import { parseError, savedSession, secondStepPending, supabase } from './supabase'
 import type { Category, Customer, Item, ModifierGroup, ModifierOption, Promotion } from './types'
 
 // IndexedDB stores: the catalog snapshot used by the POS, and the outbox of sales made offline.
@@ -59,6 +59,7 @@ export async function pendingFor(user: string, shift?: string | null) {
 }
 
 export interface FlushResult { sent: number; failed: number }
+const stepWaiting = (user: string) => { try { return localStorage.getItem('zt.step2') === user } catch { return false } }
 let flushing: Promise<FlushResult> | null = null
 /** Sends this person's queued sales in order. The server's client_id idempotency makes retries safe. */
 export function flushOutbox(): Promise<FlushResult> {
@@ -69,6 +70,8 @@ async function flush(): Promise<FlushResult> {
   const done = { sent: 0, failed: 0 }
   const user = savedSession()?.user.id
   if (!isCloudUp() || !user) return done
+  // the second step of sign-in is waiting: the sales stay queued, untouched, until the code is entered
+  if (stepWaiting(user)) return done
   const queue = (await listOutbox()).filter((e) => mine(e, user))
   if (!queue.length) return done
   // without a valid token every sale would be refused as "not signed in"
@@ -79,6 +82,8 @@ async function flush(): Promise<FlushResult> {
       if (!error) { await del(e.client_id, outboxStore); done.sent++; continue }
       if (isNetworkError(error, status)) { reportCloud(false); return done }
       if (status === 401) return done
+      // refused because two-step sign-in was switched on elsewhere: not the sale's fault, so it is not marked as refused
+      if (error.code === '42501' && await secondStepPending()) { window.dispatchEvent(new Event('zt:second-step')); return done }
       done.failed++
       const pe = parseError(error)
       // a stored PIN (older versions kept one) is tried once and never kept
@@ -103,7 +108,7 @@ export async function dropOutboxEntry(clientId: string) { await del(clientId, ou
 /** Sends as soon as the cloud is back, and retries every 30 seconds. */
 export function startOutbox() {
   onCloudChange(() => { if (isCloudUp()) void flushOutbox() })
-  supabase.auth.onAuthStateChange((e) => { if (e === 'SIGNED_IN' || e === 'TOKEN_REFRESHED') setTimeout(() => void flushOutbox(), 0) })
+  supabase.auth.onAuthStateChange((e) => { if (e === 'SIGNED_IN' || e === 'TOKEN_REFRESHED' || e === 'MFA_CHALLENGE_VERIFIED') setTimeout(() => void flushOutbox(), 0) })
   window.setInterval(() => void flushOutbox(), 30_000)
   void flushOutbox()
 }

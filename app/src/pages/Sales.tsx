@@ -11,6 +11,7 @@ import { useOnline } from '../lib/net'
 import { dropOutboxEntry, flushOutbox, sendEntry, useOutbox, type OutboxEntry } from '../lib/offline'
 import { useSession } from '../lib/session'
 import { getShift } from '../lib/shift'
+import { openDrawer } from '../lib/hub'
 import { copyText, friendly, parseError, publicAppUrl, rpc, supabase, uuid } from '../lib/supabase'
 import { taxLabel } from '../lib/tax'
 import { shopTz, today, zoned } from '../lib/tz'
@@ -264,6 +265,14 @@ function SaleDetail({ sale, tz, onClose, onChanged }: { sale: Sale; tz: string; 
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState<string | null>(null)
   const [printing, setPrinting] = useState<ReceiptData | null>(null)
+  // a tip left with this invoice (kept apart from the invoice itself)
+  const [tip, setTip] = useState<{ amount: number; tender: string } | null>(null)
+  useEffect(() => {
+    let live = true
+    setTip(null)
+    if (sale.doc_type === 'invoice' && tenant.settings?.tips_enabled) void supabase.from('sale_tips').select('amount, tender').eq('sale_id', sale.id).maybeSingle().then(({ data }) => { if (live && data) setTip(data as { amount: number; tender: string }) })
+    return () => { live = false }
+  }, [sale.id, sale.doc_type, tenant.settings?.tips_enabled])
   const due = sale.doc_type === 'invoice' ? sale.total - sale.paid_total - sale.refunded_total : 0
   const shift = getShift(s.branch?.id, s.session?.user.id)
   const setMode = (m: typeof mode) => { approval.setError(null); setModeRaw(m) }
@@ -297,6 +306,8 @@ function SaleDetail({ sale, tz, onClose, onChanged }: { sale: Sale; tz: string; 
     setBusy(true)
     try {
       const r = await approval.run((pin) => rpc<Sale>('refund_sale', { p: { sale_id: sale.id, client_id, tender, reason: reason.trim(), cancel, lines, shift_id: shift, approver_pin: pin ?? null } }))
+      // cash goes back to the customer: the drawer on this device's printer opens
+      if (r && tender === 'cash') void openDrawer(client_id)
       if (r) { setModeRaw(null); await onChanged(sale.id) }
     } finally { setBusy(false) }
   }
@@ -323,6 +334,7 @@ function SaleDetail({ sale, tz, onClose, onChanged }: { sale: Sale; tz: string; 
     setBusy(true)
     try {
       const r = await approval.run(() => rpc<Sale>('receive_payment', { p_sale: sale.id, p_tender: tender, p_amount: v, p_reference: null, p_shift: shift }))
+      if (r && tender === 'cash') void openDrawer(uuid())
       if (r) { setModeRaw(null); await onChanged(sale.id) }
     } finally { setBusy(false) }
   }
@@ -342,7 +354,7 @@ function SaleDetail({ sale, tz, onClose, onChanged }: { sale: Sale; tz: string; 
     lines: (sale.lines ?? []).map((l) => ({ name: l.name, qty: l.qty, line_total: l.line_total })),
     subtotal: sale.subtotal, tax_total: sale.tax_total, total: sale.total, discount_total: sale.discount_total,
     payments: (sale.payments ?? []).map((p) => ({ tender: p.tender, amount: p.amount, status: p.status })),
-    customer: sale.customer ?? null, reason: sale.reason,
+    customer: sale.customer ?? null, reason: sale.reason, tip,
   }
 
   return (
@@ -369,7 +381,8 @@ function SaleDetail({ sale, tz, onClose, onChanged }: { sale: Sale; tz: string; 
           {due > 0 && <><dt>{t('Balance due')}</dt><dd className="bad">{fmt(due, tenant, lang)}</dd></>}
         </dl>
         <ul className="plain">{(sale.payments ?? []).map((p) => (
-          <li key={p.id}>{tenderLabel(p.tender, lang)} · {fmt(p.amount, tenant, lang)} · {t(p.status)}{p.reference ? ` · ${p.reference}` : ''}</li>))}</ul>
+          <li key={p.id}>{tenderLabel(p.tender, lang)} · {fmt(p.amount, tenant, lang)} · {t(p.status)}{p.reference ? ` · ${p.reference}` : ''}</li>))}
+          {tip && <li id="sale-tip">{t('Tip')} · {tenderLabel(tip.tender, lang)} · {fmt(tip.amount, tenant, lang)}</li>}</ul>
         {sale.doc_type === 'invoice' && (sale as Sale & { public_token?: string }).public_token && <ReceiptShare token={(sale as Sale & { public_token?: string }).public_token!} phone={sale.customer?.phone ?? ''} />}
         {(sale.links ?? []).filter((k) => k.status === 'pending').map((k) => {
           const url = `${publicAppUrl}/pay/${k.token}`

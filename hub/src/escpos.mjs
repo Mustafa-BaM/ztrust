@@ -65,24 +65,38 @@ export function renderChit(ticket, station, widthMm = 80) {
   return c
 }
 
-/** Canvas → ESC/POS bytes: init, raster bit image in bands (GS v 0), feed, partial cut. */
-export function toEscPos(canvas) {
+/** Canvas → packed 1-bit rows: 1 = black, the leftmost dot in the top bit of each byte. */
+export function packCanvas(canvas) {
   const W = canvas.width, H = canvas.height, bytesPerRow = Math.ceil(W / 8)
   const px = canvas.getContext('2d').getImageData(0, 0, W, H).data
-  const parts = [Buffer.from([0x1b, 0x40])]
+  const bits = Buffer.alloc(bytesPerRow * H)
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4
+    const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]
+    if (lum < 128) bits[y * bytesPerRow + (x >> 3)] |= 0x80 >> (x & 7)
+  }
+  return bits
+}
+
+/** Cash drawer pulse (ESC p m t1 t2): connector pin 2 (m = 0) or pin 5 (m = 1), on for 50 ms, off for 500 ms. */
+export const drawerKick = (pin = 2) => Buffer.from([0x1b, 0x70, pin === 5 ? 1 : 0, 25, 250])
+export const INIT = Buffer.from([0x1b, 0x40])
+
+/** Packed rows → ESC/POS bytes: init, the drawer pulse when asked, raster bit image in bands (GS v 0), feed, partial cut. */
+export function rasterJob(bits, W, H, kickPin = 0) {
+  const bytesPerRow = Math.ceil(W / 8)
+  const parts = [INIT]
+  if (kickPin) parts.push(drawerKick(kickPin))
   for (let top = 0; top < H; top += 240) {
     const rows = Math.min(240, H - top)
-    const band = Buffer.alloc(bytesPerRow * rows)
-    for (let y = 0; y < rows; y++) for (let x = 0; x < W; x++) {
-      const i = ((top + y) * W + x) * 4
-      const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]
-      if (lum < 128) band[y * bytesPerRow + (x >> 3)] |= 0x80 >> (x & 7)
-    }
-    parts.push(Buffer.from([0x1d, 0x76, 0x30, 0x00, bytesPerRow & 0xff, bytesPerRow >> 8, rows & 0xff, rows >> 8]), band)
+    parts.push(Buffer.from([0x1d, 0x76, 0x30, 0x00, bytesPerRow & 0xff, bytesPerRow >> 8, rows & 0xff, rows >> 8]), bits.subarray(top * bytesPerRow, (top + rows) * bytesPerRow))
   }
   parts.push(Buffer.from([0x1b, 0x64, 0x04]), Buffer.from([0x1d, 0x56, 0x42, 0x00]))
   return Buffer.concat(parts)
 }
+
+/** Canvas → ESC/POS bytes. */
+export const toEscPos = (canvas) => rasterJob(packCanvas(canvas), canvas.width, canvas.height)
 
 /** Sends raw bytes to a network printer (port 9100 is the ESC/POS default). */
 export function sendRaw(ip, port, data, timeoutMs = 5000) {

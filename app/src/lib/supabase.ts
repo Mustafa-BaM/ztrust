@@ -32,10 +32,29 @@ export const publicAppUrl = (import.meta.env.VITE_PUBLIC_APP_URL as string | und
 
 export type ZtError = { kind: 'approval' | 'denied'; perm: string } | { kind: 'message'; message: string }
 
+/**
+ * Two-step sign-in switched on from another device: this one still holds a password-only session, and the database
+ * now answers it as if the person belonged nowhere. Asked of the server, because the session kept here does not know yet.
+ * An older database without the function answers "not waiting".
+ */
+export async function secondStepPending(): Promise<boolean> { return (await secondStepState()) === true }
+/** true: the server is waiting for the code; false: it is not; null: it could not be asked. */
+export async function secondStepState(): Promise<boolean | null> {
+  try { const { data, error } = await supabase.rpc('_mfa_ok'); return error || typeof data !== 'boolean' ? null : !data } catch { return null }
+}
+let refusalChecked = 0
+/** A refusal may be the second step waiting: check (at most every 10 seconds) and let the session show the code screen. */
+function noteRefusal() {
+  if (Date.now() - refusalChecked < 10_000) return
+  refusalChecked = Date.now()
+  void secondStepPending().then((w) => { if (w) window.dispatchEvent(new Event('zt:second-step')) })
+}
+
 /** Turns PostgREST / Postgres errors into something the UI can act on. */
 export function parseError(e: unknown): ZtError {
   const err = e as { code?: string; message?: string }
   const msg = err?.message || String(e)
+  if (err?.code === '42501') noteRefusal()
   if (err?.code === 'ZT401' || msg.startsWith('APPROVAL_REQUIRED:')) return { kind: 'approval', perm: msg.split(':')[1] || '' }
   if (err?.code === 'ZT403' || msg.startsWith('APPROVAL_DENIED:')) return { kind: 'denied', perm: msg.split(':')[1] || '' }
   return { kind: 'message', message: friendly(msg) }
@@ -68,12 +87,17 @@ export function friendly(msg: string): string {
   if (/is not part of your current package/.test(msg)) return 'This is part of a higher package. Upgrade in Subscription to use it.'
   if (/duplicate key value.*customers.*phone/.test(msg)) return 'Another customer already has this phone number.'
   if (/duplicate key value/.test(msg)) return 'This already exists.'
+  if (/^the service charge (must be|is switched off)|^one service charge per invoice/.test(msg)) return 'The service charge on this invoice does not match the setting of the business. Reload the page and try again.'
+  if (msg === 'tips are switched off in Settings') return 'Tips are switched off in Settings.'
+  if (msg === 'open a shift to take a cash tip') return 'Open your shift to take a cash tip.'
+  if (/^this person also belongs to another business/.test(msg)) return 'This person also works in another business, so only they can switch it off, with one of their recovery codes.'
+  if (msg === 'this order is closed') return 'This order is already closed. Reload the tables.'
   return msg
 }
 
 export async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.rpc(fn, args)
-  if (error) throw error
+  if (error) { if (error.code === '42501') noteRefusal(); throw error }
   return data as T
 }
 

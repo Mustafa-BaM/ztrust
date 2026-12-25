@@ -10,7 +10,8 @@ import { isCloudUp, useOnline } from '../lib/net'
 import { flushOutbox, listOutbox } from '../lib/offline'
 import { useSession } from '../lib/session'
 import { getShift, setShift } from '../lib/shift'
-import { parseError, rpc, supabase } from '../lib/supabase'
+import { devicePrinter, openDrawer } from '../lib/hub'
+import { parseError, rpc, supabase, uuid } from '../lib/supabase'
 import { taxLabel } from '../lib/tax'
 import { today } from '../lib/tz'
 
@@ -19,9 +20,11 @@ interface Summary {
   shift: { id: string; opened_at: string; closed_at: string | null; opening_float: number; counted_cash: number | null; variance: number | null }
   invoices: number; credit_notes: number; sales_total: number; refunds_total: number; discounts_total?: number; tax_total: number
   tenders: Record<string, number>; methods?: Record<string, number>; cash_in?: number; cash_out?: number; moves?: Move[]
+  /** tips for the staff by how they were paid; not part of sales */
+  tips?: Record<string, number>
   expected_cash: number | null; printed_at?: string
 }
-const COUNTER_LABEL: Record<string, string> = { safe: 'Safe', bank: 'Bank', expense: 'Expense', owner: 'Owner', exchange: 'Exchange difference', supplier: 'Supplier' }
+const COUNTER_LABEL: Record<string, string> = { safe: 'Safe', bank: 'Bank', expense: 'Expense', owner: 'Owner', exchange: 'Exchange difference', supplier: 'Supplier', tips: 'Tips paid to staff' }
 /** Locale for clock times: the browser's own habit in English, the chosen language otherwise. */
 const when = (lang: string) => (lang === 'en' ? undefined : loc(lang))
 /** A plain message for a failed save or load (translated by the caller). */
@@ -67,7 +70,8 @@ export default function Shift() {
     const v = toMinor(float.trim() || '0', tenant.currency_decimals)
     if (!Number.isFinite(v) || v < 0) return setErr(t('Enter a valid amount'))
     setBusy(true)
-    try { const id = await rpc<string>('open_shift', { p_branch: branch.id, p_float: v }); setShift(branch.id, user, id); setShiftId(id); setFloat(''); setZReport(null); await load() }
+    // the float goes into the drawer, so it opens
+    try { const id = await rpc<string>('open_shift', { p_branch: branch.id, p_float: v }); void openDrawer(`shift-open-${id}`); setShift(branch.id, user, id); setShiftId(id); setFloat(''); setZReport(null); await load() }
     catch (e) { setErr(t(keyOf(e))) } finally { setBusy(false) }
   }
   async function close() {
@@ -83,13 +87,18 @@ export default function Shift() {
       if (!isCloudUp()) return setErr(t('Closing a shift needs internet. Keep the cash count and close when the connection is back.'))
       if (waiting.some((e) => !e.error)) return setErr(t('{n} sales are still being sent. Try again in a moment.', { n: waiting.length }))
       if (waiting.length && !(await confirm({ title: t('Close shift'), body: t('{n} sales of this shift were refused and wait for a manager in Sales. If you close now, their cash will show as over. Close anyway?', { n: waiting.length }), confirmLabel: t('Close shift'), danger: true }))) return
-      const z = await rpc<Summary>('close_shift', { p_shift: shiftId, p_counted: v }); setShift(branch.id, user, null); setShiftId(null); setSummary(null); setCounted(''); setZReport(z)
+      const z = await rpc<Summary>('close_shift', { p_shift: shiftId, p_counted: v }); void openDrawer(`shift-close-${shiftId}`); setShift(branch.id, user, null); setShiftId(null); setSummary(null); setCounted(''); setZReport(z)
     } catch (e) { setErr(t(keyOf(e))) } finally { setBusy(false) }
   }
   async function noSale() {
     setNote(null)
-    const ok = await approval.run((pin) => rpc('log_drawer_open', { p_branch: branch.id, p_reason: drawerReason.trim(), p_pin: pin ?? null }))
-    if (ok !== null) { setDrawerReason(''); setNote(t('Drawer opening logged.')) }
+    // the server answers nothing when it has logged it: a value of our own tells that apart from a refusal
+    const ok = await approval.run(async (pin) => { await rpc('log_drawer_open', { p_branch: branch.id, p_reason: drawerReason.trim(), p_pin: pin ?? null }); return true })
+    if (ok === null) return
+    setDrawerReason('')
+    // the opening is on record; now the drawer on this device's printer opens, if it has one
+    const opened = devicePrinter()?.has_drawer ? (await openDrawer(uuid())).ok : null
+    setNote(opened === false ? t('Drawer opening logged, but the drawer did not answer. Open it with its key.') : t('Drawer opening logged.'))
   }
   async function xReport() {
     if (!shiftId) return
@@ -130,8 +139,8 @@ export default function Shift() {
               <button onClick={() => setMove('out')}><ArrowUpFromLine size={16} />{t('Cash out')}</button>
               <button onClick={() => setMove('in')}><ArrowDownToLine size={16} />{t('Cash in')}</button>
             </div>
-            {summary?.moves && summary.moves.length > 0 && (
-              <ul className="feed">{summary.moves.map((x, i) => (
+            {summary?.moves && summary.moves.some((x) => !(x.counter === 'tips' && x.kind === 'in')) && (
+              <ul className="feed">{summary.moves.filter((x) => !(x.counter === 'tips' && x.kind === 'in')).map((x, i) => (
                 <li key={i}><span className={`feed-ico ${x.kind === 'out' ? 'bad' : ''}`} aria-hidden="true">{x.kind === 'out' ? '−' : '+'}</span>
                   <div><b>{x.reason}</b><p className="muted small">{t(COUNTER_LABEL[x.counter] ?? x.counter)} · {new Date(x.at).toLocaleTimeString(when(lang), { hour: '2-digit', minute: '2-digit' })}</p></div>
                   <b className="num">{x.kind === 'out' ? '−' : '+'}{m(x.amount)}</b></li>))}</ul>)}
@@ -188,6 +197,7 @@ function ShiftDl({ r, m, final }: { r: Summary; m: (v: number | null | undefined
       <dt>{taxLabel(s.tenant)}</dt><dd>{m(r.tax_total)}</dd>
       {Object.entries(r.tenders).map(([k, v]) => <Fragment key={k}><dt>{tenderLabel(k, lang)}</dt><dd>{m(v)}</dd></Fragment>)}
       {r.methods && Object.entries(r.methods).map(([k, v]) => <Fragment key={k}><dt className="sub">· {k}</dt><dd>{m(v)}</dd></Fragment>)}
+      {r.tips && Object.entries(r.tips).map(([k, v]) => <Fragment key={k}><dt data-tips={k}>{t('Tips')} · {tenderLabel(k, lang)}</dt><dd>{m(v)}</dd></Fragment>)}
       <dt>{t('Opening float')}</dt><dd>{m(r.shift.opening_float)}</dd>
       {(r.cash_in ?? 0) > 0 && <><dt>{t('Cash in')}</dt><dd>{m(r.cash_in)}</dd></>}
       {(r.cash_out ?? 0) > 0 && <><dt>{t('Cash out')}</dt><dd>−{m(r.cash_out)}</dd></>}
@@ -219,9 +229,9 @@ function CashMoveDialog({ kind, shiftId, onClose, onDone }: { kind: 'in' | 'out'
     const r = await approval.run((pin) => rpc<Summary>('cash_move', { p: { shift_id: shiftId, kind, amount: amt, counter: f.counter, reason: f.reason.trim(),
       account_id: f.counter === 'expense' ? f.account_id : null, approver_pin: pin ?? null } }))
     setBusy(false)
-    if (r) onDone(r)
+    if (r) { void openDrawer(uuid()); onDone(r) }
   }
-  const counters = kind === 'out' ? ['safe', 'bank', 'expense', 'owner'] : ['safe', 'bank', 'owner']
+  const counters = kind === 'out' ? ['safe', 'bank', 'expense', 'owner', ...(tenant.settings?.tips_enabled ? ['tips'] : [])] : ['safe', 'bank', 'owner']
   return (
     <Modal title={kind === 'out' ? t('Cash out') : t('Cash in')} onClose={onClose}>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void save() }}>

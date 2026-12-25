@@ -16,6 +16,8 @@ import { prepareLogo } from '../lib/logo'
 import Modules from './settings/Modules'
 import Integrations from './settings/Integrations'
 import Branches from './settings/Branches'
+import Security from './settings/Security'
+import { DevicePrinter, ReceiptPrinters } from './settings/Printers'
 import { ModuleSettings, StaffExtras, TablesSetup } from './settings/ModuleSettings'
 import { RulesSettings } from './settings/Rules'
 import { ZonesAndChecklists } from './settings/Zones'
@@ -39,10 +41,12 @@ export default function Settings() {
     { id: 'dash' as const, label: 'Dashboards', show: owner },
     { id: 'kitchen' as const, label: 'Kitchen stations', show: s.can('settings.manage') && s.has('kitchen') },
     { id: 'tables' as const, label: 'Tables', show: s.can('settings.manage') && s.has('tables') },
+    { id: 'printers' as const, label: 'Receipt printers', show: s.can('settings.manage') },
     { id: 'business' as const, label: 'Business and receipt', show: s.can('settings.manage') },
     { id: 'delivery' as const, label: 'Delivery platforms', show: s.can('settings.manage') && s.has('delivery') },
     { id: 'integrations' as const, label: 'Integrations', show: s.can('settings.manage') },
     { id: 'device' as const, label: 'This device', show: true },
+    { id: 'security' as const, label: 'Sign-in and data', show: true },
   ].filter((x) => x.show)
   // the open tab lives in the address, so a link such as /settings?tab=branches opens it from anywhere, also while Settings is on screen
   const [params, setParams] = useSearchParams()
@@ -59,10 +63,12 @@ export default function Settings() {
       {tab === 'dash' && <Dashboards />}
       {tab === 'kitchen' && <Kitchen />}
       {tab === 'tables' && <TablesSetup />}
+      {tab === 'printers' && <section className="stack"><ReceiptPrinters /><BranchHub /></section>}
       {tab === 'business' && <Business />}
       {tab === 'delivery' && <Delivery />}
       {tab === 'integrations' && <Integrations onOpenModules={() => setTab('modules')} />}
       {tab === 'device' && <Device />}
+      {tab === 'security' && <Security />}
     </div>
   )
 }
@@ -323,6 +329,7 @@ function Staff() {
   const confirm = useConfirm()
   const [list, setList] = useState<Membership[]>([])
   const [pins, setPins] = useState<Set<string>>(new Set())
+  const [twoStep, setTwoStep] = useState<Set<string>>(new Set())
   const [limits, setLimits] = useState<Record<string, Partial<Record<LimitPerm, number | null>>>>({})
   const assignable = s.roles.filter((r) => r.key !== 'owner')
   const invitable = assignable.filter((r) => INVITE_ROLES.includes(r.key))
@@ -335,13 +342,16 @@ function Staff() {
   const [inviting, setInviting] = useState(false)
 
   const load = useCallback(async () => {
-    const [m, p, l] = await Promise.all([
+    const [m, p, l, f] = await Promise.all([
       supabase.from('memberships').select('tenant_id,user_id,role,display_name,branch_ids,is_active,bookable,commission_pct,is_driver').eq('tenant_id', tn.id).order('display_name'),
       // who has a PIN, without reading the PIN itself
       supabase.from('memberships').select('user_id').eq('tenant_id', tn.id).not('pin_hash', 'is', null),
       supabase.from('role_permissions').select('role, permission, limit_value').eq('tenant_id', tn.id).in('permission', ['sale.discount', 'sale.refund']),
+      // who has two-step sign-in on (an older database without it simply shows nobody)
+      supabase.rpc('members_mfa', { p_tenant: tn.id }),
     ])
     if (m.error) { setNote(failNote(t, m.error)); return }
+    setTwoStep(new Set(f.error ? [] : ((f.data ?? []) as string[])))
     setList((m.data ?? []) as Membership[])
     setPins(new Set((p.data ?? []).map((x) => x.user_id as string)))
     const lim: typeof limits = {}
@@ -394,7 +404,7 @@ function Staff() {
           <tbody>{list.map((m) => {
             const self = m.user_id === me
             return (
-              <tr key={m.user_id} className={m.is_active ? '' : 'muted'}><td>{m.display_name}</td>
+              <tr key={m.user_id} className={m.is_active ? '' : 'muted'}><td>{m.display_name}{twoStep.has(m.user_id) && <> <span className="pill ok" data-two-step={m.user_id} title={t('Two-step sign-in is on')}>{t('2-step')}</span></>}</td>
                 <td>{m.role === 'owner' ? s.roleName('owner', lang) : (
                   <select id={`role-${m.user_id}`} className="staff-role" value={m.role} disabled={busy || self} title={self ? selfTitle : undefined} onChange={(e) => void update(m, { role: e.target.value })}>{assignable.map(roleOption)}</select>)}</td>
                 <td className="small">{m.role === 'owner' ? t('All branches') : branchText(m)}</td>
@@ -415,7 +425,7 @@ function Staff() {
         <div className="row end"><button className="primary" disabled={inviting}>{inviting ? t('Please wait…') : t('Send invitation')}</button></div>
         <Msg note={invNote} className="span2" />
       </form>
-      {editing && <StaffDialog m={editing} self={editing.user_id === me} hasPin={pins.has(editing.user_id)} roles={assignable} limitText={limitText}
+      {editing && <StaffDialog m={editing} self={editing.user_id === me} hasPin={pins.has(editing.user_id)} hasTwoStep={twoStep.has(editing.user_id)} roles={assignable} limitText={limitText}
         onChanged={() => void load()} onClose={() => setEditing(null)}
         onSaved={async () => { const mine = editing.user_id === me; setEditing(null); setInvNote(null); setNote(okNote(t('Saved'))); await load(); if (mine) await s.reload() }} />}
       {confirm.element}
@@ -424,8 +434,8 @@ function Staff() {
 }
 
 /** Name, role and branch access of one member; the PIN can only be cleared, the member chooses the new one. */
-function StaffDialog({ m, self, hasPin, roles, limitText, onChanged, onClose, onSaved }: {
-  m: Membership; self: boolean; hasPin: boolean; roles: RolePkg[]; limitText: (role: string, perm: LimitPerm) => string
+function StaffDialog({ m, self, hasPin, hasTwoStep, roles, limitText, onChanged, onClose, onSaved }: {
+  m: Membership; self: boolean; hasPin: boolean; hasTwoStep: boolean; roles: RolePkg[]; limitText: (role: string, perm: LimitPerm) => string
   onChanged: () => void; onClose: () => void; onSaved: () => void
 }) {
   const { t } = useT()
@@ -435,6 +445,7 @@ function StaffDialog({ m, self, hasPin, roles, limitText, onChanged, onClose, on
   const [f, setF] = useState({ display_name: m.display_name, role: m.role as string, all: m.branch_ids == null,
     branches: (m.branch_ids ?? []).filter((id) => s.branches.some((b) => b.id === id)) })
   const [pin, setPin] = useState(hasPin)
+  const [twoStep, setTwoStep] = useState(hasTwoStep)
   const [note, setNote] = useState<Note | null>(null)
   const [busy, setBusy] = useState(false)
   const key = { tenant_id: m.tenant_id, user_id: m.user_id }
@@ -462,6 +473,14 @@ function StaffDialog({ m, self, hasPin, roles, limitText, onChanged, onClose, on
     if (bad) { setNote(failNote(t, bad)); return }
     setPin(false); setNote(okNote(t('PIN cleared'))); onChanged()
   }
+  async function twoStepOff() {
+    if (busy) return
+    if (!(await confirm({ title: t('Switch off two-step sign-in for {name}?', { name: m.display_name }), danger: true, confirmLabel: t('Switch off'),
+      body: t('Do this only when they have lost their phone and their recovery codes, and you are sure it is them asking. Their password alone will open their account until they switch it on again.') }))) return
+    setBusy(true); setNote(null)
+    try { await rpc('reset_member_mfa', { p_tenant: m.tenant_id, p_user: m.user_id }); setTwoStep(false); setNote(okNote(t('Two-step sign-in is off for {name}.', { name: m.display_name }))); onChanged() }
+    catch (x) { setNote(failNote(t, x)) } finally { setBusy(false) }
+  }
 
   return (
     <>
@@ -488,6 +507,14 @@ function StaffDialog({ m, self, hasPin, roles, limitText, onChanged, onClose, on
             </div>
             <small className="muted">{t('Nobody can choose a PIN for someone else. Each person sets their own in Settings, This device.')}</small>
           </div>
+          {twoStep && (
+            <div className="field"><span>{t('Two-step sign-in')}</span>
+              <div className="row between wrap">
+                <span className="pill ok">{t('On')}</span>
+                {!self && <button type="button" id="se-2step-off" className="ghost small danger" disabled={busy} onClick={() => void twoStepOff()}>{t('Switch off')}</button>}
+              </div>
+              <small className="muted">{self ? t('Switch it off yourself in Settings, Sign-in and data.') : t('For someone who lost their phone and their recovery codes.')}</small>
+            </div>)}
           <Msg note={note} />
           <div className="row end"><button type="button" className="ghost" onClick={onClose}>{t('Cancel')}</button><button id="se-save" className="primary" disabled={busy}>{t('Save')}</button></div>
         </form>
@@ -796,6 +823,15 @@ function Business() {
     const { error } = await supabase.from('tenants').update({ vat_rate: rate, prices_include_tax: tax.incl, settings: { ...st, ...r, tax_label: tax.label.trim() || 'VAT' } }).eq('id', tn.id)
     setTaxMsg(error ? { ok: false, text: t(friendly(error.message)) } : { ok: true, text: t('Saved') }); if (!error) await s.reload()
   }
+  const [svc, setSvc] = useState({ pct: st.service_charge_pct ? String(st.service_charge_pct) : '', on: st.service_charge_on ?? 'tables', tips: Boolean(st.tips_enabled) })
+  const [svcMsg, setSvcMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  async function saveSvc() {
+    const pct = svc.pct.trim() ? Number(svc.pct.replace(',', '.')) : 0
+    if (!Number.isFinite(pct) || pct < 0 || pct > 30) { setSvcMsg({ ok: false, text: t('Enter a service charge between 0 and 30 percent.') }); return }
+    const res = await supabase.from('tenants').update({ settings: { ...st, ...r, service_charge_pct: pct, service_charge_on: svc.on, tips_enabled: svc.tips } }).eq('id', tn.id).select('id')
+    const bad = refused(res)
+    setSvcMsg(bad ? { ok: false, text: failNote(t, bad).text } : { ok: true, text: t('Saved') }); if (!bad) await s.reload()
+  }
   // one message for the logo and the Save button: they share the receipt card
   const [msg, setMsg] = useState<Note | null>(null)
   const [saving, setSaving] = useState(false)
@@ -829,6 +865,17 @@ function Business() {
         <label className="check span2"><input id="b-tax-incl" type="checkbox" checked={tax.incl} onChange={(e) => setTax({ ...tax, incl: e.target.checked })} />{t('Prices already include the tax')}</label>
         <p className="muted small span2">{t('A new rate applies to sales from now on. Items with their own rate keep it.')} {t('Use 0 if you do not charge a sales tax.')}</p>
         <div className="row end span2">{taxMsg && <span className={taxMsg.ok ? 'muted' : 'error'} role="status">{taxMsg.text}</span>}<button className="primary" id="b-tax-save" onClick={() => void saveTax()}>{t('Save tax settings')}</button></div>
+      </div>
+      <div className="card grid2" id="svc-card">
+        <h2 className="span2">{t('Service charge and tips')}</h2>
+        <label className="field"><span>{t('Service charge %')}</span><input id="b-svc-pct" inputMode="decimal" placeholder="0" value={svc.pct} onChange={(e) => setSvc({ ...svc, pct: e.target.value })} /></label>
+        <label className="field"><span>{t('Added to')}</span>
+          <select id="b-svc-on" value={svc.on} onChange={(e) => setSvc({ ...svc, on: e.target.value as 'tables' | 'all' })}>
+            <option value="tables">{t('Table and dine-in orders')}</option><option value="all">{t('Every sale')}</option></select></label>
+        <p className="muted small span2">{t('The till adds it to the bill as a line of its own, counted on the items after their discounts. Someone allowed to give discounts can take it off a bill; each bill without it is listed in the audit log. Use 0 for no service charge.')}{tn.vat_rate > 0 ? ` ${t('It is taxed like the items.')}` : ''}</p>
+        <label className="check span2"><input id="b-tips" type="checkbox" checked={svc.tips} onChange={(e) => setSvc({ ...svc, tips: e.target.checked })} />{t('Record tips for the staff when taking payment')}</label>
+        <p className="muted small span2">{t('A tip is not income of the business: it is kept apart as money owed to the staff, shown in the shift report, and handed over from the drawer as "Tips paid to staff".')}</p>
+        <div className="row end span2">{svcMsg && <span className={svcMsg.ok ? 'muted' : 'error'} role="status">{svcMsg.text}</span>}<button className="primary" id="b-svc-save" onClick={() => void saveSvc()}>{t('Save')}</button></div>
       </div>
       <div className="receipt-settings">
         <div className="card grid2">
@@ -1088,6 +1135,7 @@ function Device() {
         <Msg note={note} />
       </form>
       <HubPairing />
+      <DevicePrinter />
       <label className="field"><span>{t('Receipt paper width')}</span>
         <select id="paper" value={paper} onChange={(e) => { setPaper(e.target.value); try { localStorage.setItem('zt.paper', e.target.value) } catch { /* ignore */ } }}>
           <option value="80">80 mm</option><option value="58">58 mm</option><option value="a4">A4</option></select></label>
