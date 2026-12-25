@@ -95,10 +95,20 @@ async function collect(root: HTMLElement, inner: number): Promise<Op[]> {
         }
         continue
       }
+      if (node.tagName === 'DL') {
+        // a list of names and values (shift reports): each name with its value on one line
+        const kids = Array.from(node.children)
+        for (let i = 0; i < kids.length; i++) {
+          if (kids[i].tagName !== 'DT') continue
+          const dd = kids[i + 1]?.tagName === 'DD' ? kids[i + 1] : null
+          ops.push({ k: 'row', a: tidy(kids[i].textContent), b: tidy(dd?.textContent), ...face(kids[i], base) })
+        }
+        continue
+      }
       const spans = Array.from(node.children).filter((c) => c.tagName === 'SPAN')
       if (node.classList.contains('r-row') && spans.length === 2) { ops.push({ k: 'row', a: tidy(spans[0].textContent), b: tidy(spans[1].textContent), ...face(node, base) }); continue }
       if (node.classList.contains('r-line') && spans.length === 3) { ops.push({ k: 'line', a: tidy(spans[0].textContent), b: tidy(spans[1].textContent), c: tidy(spans[2].textContent), ...face(node, base) }); continue }
-      if (node.querySelector(':scope > div, :scope > p, :scope > img, :scope > hr, :scope > .r-big, :scope > .r-row, :scope > .r-line')) await walk(node)
+      if (node.querySelector(':scope > div, :scope > p, :scope > dl, :scope > img, :scope > hr, :scope > .r-big, :scope > .r-row, :scope > .r-line')) await walk(node)
       else text(node, node.textContent)
     }
   }

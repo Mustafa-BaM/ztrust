@@ -1,6 +1,6 @@
 import { dateLocale, loc, printLangs } from '../lib/i18n'
 import { Banknote, Plus, Printer, ShoppingBag } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useConfirm } from '../components/Confirm'
@@ -14,6 +14,7 @@ import { PRIORITIES, PRIORITY_LABEL, type Priority } from '../lib/priority'
 import { useSession } from '../lib/session'
 import { getShift, norm } from '../lib/shift'
 import { openDrawer } from '../lib/hub'
+import { useDevicePrint } from '../lib/paperPrint'
 import { allRows, friendly, parseError, rpc, supabase, uuid } from '../lib/supabase'
 import { partsIn, shopTz, zoned } from '../lib/tz'
 import type { CartLine, Customer, Item, Tender, WorkOrder as BaseOrder } from '../lib/types'
@@ -293,15 +294,19 @@ function TicketPrint({ w, customer, onDone }: { w: WorkOrder; customer: Customer
   const tz = shopTz(s.branch?.timezone)
   const st = tn.settings ?? {}
   const L = labeler(printLangs(tn))
+  const root = useRef<HTMLDivElement>(null)
+  // straight to this device's receipt printer when it has one; the print dialog otherwise
+  const { dialog } = useDevicePrint(root, onDone)
   useEffect(() => {
+    if (!dialog) return
     document.documentElement.dataset.paper = '80'
     const after = () => onDone()
     window.addEventListener('afterprint', after)
     const id = window.setTimeout(() => window.print(), 250)
     return () => { clearTimeout(id); window.removeEventListener('afterprint', after) }
-  }, [onDone])
+  }, [onDone, dialog])
   return createPortal(
-    <div id="print-root"><div className="receipt" style={{ fontFamily: fontStack(st.receipt_font) }}>
+    <div id="print-root" ref={root}><div className="receipt" style={{ fontFamily: fontStack(st.receipt_font) }}>
       <div className="r-center">{st.logo_show !== false && (st.logo_mono_url || tn.logo_url) && <img className="r-logo r-logo-s" src={st.logo_mono_url || tn.logo_url!} alt="" />}
         <strong className="r-big">{tn.name_ar || tn.name}</strong>{st.receipt_phones && <div>☎ {st.receipt_phones}</div>}
         <div className="r-big">{w.number}</div>{w.tags && <div className="r-big">TAG # {w.tags}</div>}</div>

@@ -2,11 +2,9 @@ import { ARABIC_COUNTRIES, dateLocale, printLangs, tx, type PrintLangs } from '.
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { askHub, devicePrinter } from '../lib/hub'
+import { useDevicePrint } from '../lib/paperPrint'
 import { useT } from '../lib/i18n'
 import { num } from '../lib/money'
-import { receiptBitmap } from '../lib/receiptCanvas'
-import { uuid } from '../lib/supabase'
 import type { Branch, Tenant, Tender } from '../lib/types'
 
 export interface ReceiptData {
@@ -154,25 +152,9 @@ export function Receipt({ data, tenant, branch }: { data: ReceiptData; tenant: T
  */
 export function PrintReceipt({ data, tenant, branch, onDone }: { data: ReceiptData; tenant: Tenant; branch: Branch | null; onDone: () => void }) {
   const { t } = useT()
-  const [printer] = useState(() => (data.paper === undefined || data.paper === 'hub' ? devicePrinter() : null))
-  const [width] = useState(() => (printer ? String(printer.width) : data.paper && data.paper !== 'hub' ? data.paper : (() => { try { return localStorage.getItem('zt.paper') || '80' } catch { return '80' } })()))
-  const [dialog, setDialog] = useState(!printer)
   const root = useRef<HTMLDivElement>(null)
-  const job = useRef(uuid())
-  useEffect(() => {
-    if (dialog || !printer) return
-    let live = true
-    const id = window.setTimeout(async () => {
-      // wait for the code picture of the receipt; without it after 4 seconds, the dialog shows what would print
-      for (let i = 0; i < 40 && live && root.current?.querySelector('.receipt[data-pending]'); i++) await new Promise((r) => setTimeout(r, 100))
-      const paper = root.current?.querySelector<HTMLElement>('.receipt:not([data-pending])')
-      const picture = paper ? await receiptBitmap(paper, printer.width).catch(() => null) : null
-      const answer = picture ? await askHub({ type: 'receipt.print', job: job.current, printer: printer.id, ...picture }) : { ok: false }
-      if (!live) return
-      if (answer.ok) onDone(); else setDialog(true)
-    }, 250)
-    return () => { live = false; clearTimeout(id) }
-  }, [dialog, printer, onDone])
+  const { dialog, printer } = useDevicePrint(root, onDone, data.paper === undefined || data.paper === 'hub')
+  const [width] = useState(() => (printer ? String(printer.width) : data.paper && data.paper !== 'hub' ? data.paper : (() => { try { return localStorage.getItem('zt.paper') || '80' } catch { return '80' } })()))
   useEffect(() => {
     if (!dialog) return
     document.documentElement.dataset.paper = width

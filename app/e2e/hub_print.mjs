@@ -268,6 +268,15 @@ await p.getByText('Drawer opening logged.').waitFor()
 assert(sql(`select count(*) from audit_log where tenant_id='${T}' and action='drawer.no_sale' and reason='Customer needed change'`) === '1', 'and it is in the audit log')
 log('cash out and an opening without a sale open the drawer; the opening is in the audit log')
 
+// ---------- the X report goes to the same printer, without the print dialog
+n = jobs.length
+const before = await dialogs()
+await p.getByRole('button', { name: 'Print X report' }).click()
+const xr = receipt(await next(n + 1, 'X report'), 576, 'hub-print-x-report')
+assert(xr.height > 300, `the X report is on the paper: ${xr.height} rows`)
+assert(await dialogs() === before, 'and no print dialog opened')
+log(`the X report prints straight on the printer (${xr.height} rows)`)
+
 // ---------- what the hub refuses, asked directly by a device on the shop network
 const talk = (msgs, ms = 2500) => new Promise((ok) => { const got = [], w = new WebSocket(`${HUB.replace('http', 'ws')}/ws`); w.onopen = () => msgs.forEach((m) => w.send(JSON.stringify(m))); w.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === 'print.result') got.push(m) }; w.onclose = () => ok(got); setTimeout(() => w.close(), ms) })
 const hello = { type: 'hello', code, role: 'pos' }

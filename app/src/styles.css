@@ -1068,3 +1068,11 @@ pre.codes { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospac
 .tip-row { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: end; border-top: 1px dashed var(--line); padding-top: 10px }
 .tip-row .span2 { grid-column: 1 / -1; margin: 0 }
 #svc-row .icon { min-height: 0; padding: 0 4px; margin-inline-start: 4px; vertical-align: middle }
+
+/* staff invitation: the link just made, and the page behind it */
+.invite-link { background: var(--bg); border-radius: 10px; padding: 12px }
+.invite-link .row { flex-wrap: wrap; gap: 8px }
+.invite-link input { flex: 1 1 260px; min-width: 0; font-family: ui-monospace, monospace; font-size: .85rem }
+.invite-link a.button { text-decoration: none; display: inline-flex; align-items: center }
+.join-note { display: grid; gap: 4px; padding: 12px 14px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 10%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); margin-bottom: 8px }
+.receipt .dl dt.sub { font-size: 1em; color: inherit }

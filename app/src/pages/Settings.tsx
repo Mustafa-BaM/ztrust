@@ -4,9 +4,9 @@ import { Lock, Pencil, Trash2 } from 'lucide-react'
 import { useConfirm } from '../components/Confirm'
 import { PlanLock } from '../components/PlanLock'
 import { Modal } from '../components/ui'
-import { countryName, currencyName, printLangs, rn, useName, useT, type PrintLangs } from '../lib/i18n'
+import { countryName, currencyName, dateLocale, printLangs, rn, useName, useT, type PrintLangs } from '../lib/i18n'
 import { useSession } from '../lib/session'
-import { friendly, parseError, rpc, supabase, supabaseUrl } from '../lib/supabase'
+import { friendly, parseError, publicAppUrl, rpc, supabase, supabaseUrl } from '../lib/supabase'
 import type { Category, DeliveryChannel, Membership, PermDef, RolePkg, RoleTemplate, Station } from '../lib/types'
 import { Receipt, type ReceiptData } from '../components/Receipt'
 import { fmt, num, toMinor } from '../lib/money'
@@ -307,18 +307,9 @@ function RenameRole({ role, onClose, onSaved }: { role: RolePkg; onClose: () => 
   )
 }
 
-/** The roles the invitation service accepts; other roles are given after the person is added. */
-const INVITE_ROLES = ['manager', 'supervisor', 'cashier', 'accountant', 'staff']
 type LimitPerm = 'sale.discount' | 'sale.refund'
 
-/** The real reason a failed invitation gives is in the response body, not in the error message. */
-async function inviteError(error: unknown): Promise<string> {
-  const ctx = (error as { context?: unknown }).context
-  if (ctx instanceof Response) {
-    try { const b = await ctx.clone().json() as { error?: string }; if (b?.error) return b.error } catch { /* not JSON */ }
-  }
-  return 'The invitation could not be sent. Check the connection and try again.'
-}
+interface OpenInvite { id: string; role: string; display_name: string; email: string | null; expires_at: string }
 
 function Staff() {
   const { t, lang } = useT()
@@ -332,8 +323,11 @@ function Staff() {
   const [twoStep, setTwoStep] = useState<Set<string>>(new Set())
   const [limits, setLimits] = useState<Record<string, Partial<Record<LimitPerm, number | null>>>>({})
   const assignable = s.roles.filter((r) => r.key !== 'owner')
-  const invitable = assignable.filter((r) => INVITE_ROLES.includes(r.key))
   const [inv, setInv] = useState({ email: '', display_name: '', role: 'cashier' })
+  const [open, setOpen] = useState<OpenInvite[]>([])
+  /** the link just made: shown once, with the name it is for */
+  const [link, setLink] = useState<{ url: string; name: string } | null>(null)
+  const [copied, setCopied] = useState(false)
   // one message for the list and one for the invitation: a save never reports in both places
   const [note, setNote] = useState<Note | null>(null)
   const [invNote, setInvNote] = useState<Note | null>(null)
@@ -358,17 +352,30 @@ function Staff() {
     for (const x of l.data ?? []) (lim[x.role as string] ??= {})[x.permission as LimitPerm] = x.limit_value as number | null
     setLimits(lim)
   }, [tn.id, t])
-  useEffect(() => { void load() }, [load])
+  /** invitations not used yet; an older database without them shows none */
+  const loadOpen = useCallback(async () => { setOpen(await rpc<OpenInvite[]>('staff_invites_open', { p_tenant: tn.id }).catch(() => [])) }, [tn.id])
+  useEffect(() => { void load(); void loadOpen() }, [load, loadOpen])
 
   async function invite(e: React.FormEvent) {
     e.preventDefault()
     if (inviting) return
-    const email = inv.email.trim()
-    setInviting(true); setInvNote(null); setNote(null)
-    const { error } = await supabase.functions.invoke('invite-staff', { body: { tenant_id: tn.id, email, display_name: inv.display_name.trim(), role: inv.role } })
-    if (error) { const text = await inviteError(error); setInviting(false); setInvNote(failNote(t, text)); return }
-    setInviting(false); setInvNote(okNote(t('Invitation sent to {email}', { email })))
-    setInv({ email: '', display_name: '', role: inv.role }); await load()
+    const name = inv.display_name.trim()
+    setInviting(true); setInvNote(null); setNote(null); setLink(null); setCopied(false)
+    try {
+      const r = await rpc<{ token: string }>('create_staff_invite', { p_tenant: tn.id, p_role: inv.role, p_display_name: name, p_email: inv.email.trim() || null })
+      setLink({ url: `${publicAppUrl}/join/${r.token}`, name })
+      setInv({ email: '', display_name: '', role: inv.role }); await loadOpen()
+    } catch (x) { setInvNote(failNote(t, x)) }
+    setInviting(false)
+  }
+  async function cancelInvite(i: OpenInvite) {
+    if (!(await confirm({ title: t('Cancel the invitation for {name}?', { name: i.display_name }), body: t('The link stops working at once.'), confirmLabel: t('Cancel invitation'), danger: true }))) return
+    setInvNote(null)
+    try { await rpc('revoke_staff_invite', { p_id: i.id }); setLink(null); await loadOpen() } catch (x) { setInvNote(failNote(t, x)) }
+  }
+  async function copyLink() {
+    if (!link) return
+    try { await navigator.clipboard.writeText(link.url); setCopied(true) } catch { document.querySelector<HTMLInputElement>('#inv-link')?.select() }
   }
   async function update(m: Membership, patch: Partial<Membership>) {
     if (busy) return
@@ -417,13 +424,28 @@ function Staff() {
         <Msg note={note} />
       </div>
       <form className="card grid2" onSubmit={invite}>
-        <h2 className="span2">{t('Invite staff')}</h2>
-        <label className="field"><span>{t('E-mail')}</span><input id="inv-email" type="email" required value={inv.email} onChange={(e) => setInv({ ...inv, email: e.target.value })} /></label>
-        <label className="field"><span>{t('Name')}</span><input id="inv-name" required value={inv.display_name} onChange={(e) => setInv({ ...inv, display_name: e.target.value })} /></label>
-        <label className="field"><span>{t('Role')}</span><select id="inv-role" value={inv.role} onChange={(e) => setInv({ ...inv, role: e.target.value })}>{invitable.map(roleOption)}</select>
-          {invitable.length < assignable.length && <small className="muted">{t('Your own roles can be given in the list above once the person is added.')}</small>}</label>
-        <div className="row end"><button className="primary" disabled={inviting}>{inviting ? t('Please wait…') : t('Send invitation')}</button></div>
+        <h2 className="span2">{t('Add staff with a link')}</h2>
+        <p className="muted span2">{t('Make a link and hand it to the person: by WhatsApp, in a message, or on paper. They open it, sign in or make an account, and join with the role you chose. The link works once, for 7 days.')}</p>
+        <label className="field"><span>{t('Name')}</span><input id="inv-name" required maxLength={80} value={inv.display_name} onChange={(e) => setInv({ ...inv, display_name: e.target.value })} /></label>
+        <label className="field"><span>{t('Role')}</span><select id="inv-role" value={inv.role} onChange={(e) => setInv({ ...inv, role: e.target.value })}>{assignable.map(roleOption)}</select></label>
+        <label className="field span2"><span>{t('E-mail (optional)')}</span><input id="inv-email" type="email" value={inv.email} onChange={(e) => setInv({ ...inv, email: e.target.value })} />
+          <small className="muted">{t('With an address, only that address can use the link, after confirming it. Without one, anyone who holds the link can.')}</small></label>
+        <div className="row end span2"><button className="primary" id="inv-make" disabled={inviting}>{inviting ? t('Please wait…') : t('Make the link')}</button></div>
+        {link && <div className="span2 stack invite-link" id="inv-made">
+          <strong>{t('The link for {name}', { name: link.name })}</strong>
+          <div className="row"><input id="inv-link" readOnly dir="ltr" value={link.url} onFocus={(e) => e.currentTarget.select()} />
+            <button type="button" className="ghost" id="inv-copy" onClick={() => void copyLink()}>{copied ? t('Copied') : t('Copy')}</button>
+            <a className="button" id="inv-wa" target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(t('Join {business} on Z Trust: {url}', { business: tn.name, url: link.url }))}`}>WhatsApp</a></div>
+          <small className="muted">{t('Copy it now: it is not shown again. If it is lost, cancel the invitation and make a new one.')}</small>
+        </div>}
         <Msg note={invNote} className="span2" />
+        {open.length > 0 && <div className="span2 table-wrap"><table className="table" id="inv-open">
+          <thead><tr><th>{t('Waiting to join')}</th><th>{t('Role')}</th><th>{t('E-mail')}</th><th>{t('Link works until')}</th><th /></tr></thead>
+          <tbody>{open.map((i) => { const r = s.roles.find((x) => x.key === i.role); return (
+            <tr key={i.id}><td>{i.display_name}</td><td>{r ? rn(r.name_en, r.name_ar) : i.role}</td><td dir="ltr">{i.email ?? '—'}</td>
+              <td>{new Date(i.expires_at).toLocaleDateString(dateLocale())}</td>
+              <td><button type="button" className="link danger" id={`inv-cancel-${i.id}`} onClick={() => void cancelInvite(i)}>{t('Cancel invitation')}</button></td></tr>) })}</tbody>
+        </table></div>}
       </form>
       {editing && <StaffDialog m={editing} self={editing.user_id === me} hasPin={pins.has(editing.user_id)} hasTwoStep={twoStep.has(editing.user_id)} roles={assignable} limitText={limitText}
         onChanged={() => void load()} onClose={() => setEditing(null)}
