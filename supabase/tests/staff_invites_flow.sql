@@ -43,9 +43,13 @@ do $$ declare r jsonb; begin
   insert into px values ('k1', r->>'token'), ('i1', r->>'id');
   -- a role that manages staff or money needs an address
   begin perform public.create_staff_invite(pg_temp.v('t')::uuid, 'manager', 'Mona', null); raise exception 'a manager link without an address was made';
-  exception when sqlstate 'ZT422' then assert sqlerrm like 'this role manages staff or money%', sqlerrm; end;
+  exception when sqlstate 'ZT422' then assert sqlerrm like 'this role needs the person''s e-mail%', sqlerrm; end;
   begin perform public.create_staff_invite(pg_temp.v('t')::uuid, 'accountant', 'Adel', '  '); raise exception 'an accountant link without an address was made';
-  exception when sqlstate 'ZT422' then assert sqlerrm like 'this role manages staff or money%', sqlerrm; end;
+  exception when sqlstate 'ZT422' then assert sqlerrm like 'this role needs the person''s e-mail%', sqlerrm; end;
+  begin perform public.create_staff_invite(pg_temp.v('t')::uuid, 'supervisor', 'Samir', null); raise exception 'a supervisor link without an address was made';
+  exception when sqlstate 'ZT422' then assert sqlerrm like 'this role needs the person''s e-mail%', sqlerrm; end;
+  begin perform public.create_staff_invite(pg_temp.v('t')::uuid, 'storekeeper', 'Salem', null); raise exception 'a storekeeper link without an address was made';
+  exception when sqlstate 'ZT422' then assert sqlerrm like 'this role needs the person''s e-mail%', sqlerrm; end;
   r := public.create_staff_invite(pg_temp.v('t')::uuid, 'manager', 'Mona', ' Mona@Example.com ', array[pg_temp.v('b')::uuid]);
   insert into px values ('k2', r->>'token');
   r := public.create_staff_invite(pg_temp.v('t')::uuid, 'supervisor', 'Noura again', 'noura@example.com');
