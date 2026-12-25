@@ -88,6 +88,8 @@ export default function Shift() {
       if (waiting.some((e) => !e.error)) return setErr(t('{n} sales are still being sent. Try again in a moment.', { n: waiting.length }))
       if (waiting.length && !(await confirm({ title: t('Close shift'), body: t('{n} sales of this shift were refused and wait for a manager in Sales. If you close now, their cash will show as over. Close anyway?', { n: waiting.length }), confirmLabel: t('Close shift'), danger: true }))) return
       const z = await rpc<Summary>('close_shift', { p_shift: shiftId, p_counted: v }); void openDrawer(`shift-close-${shiftId}`); setShift(branch.id, user, null); setShiftId(null); setSummary(null); setCounted(''); setZReport(z)
+      // the button says it prints: the Z report goes to this device's receipt printer, or to the print dialog
+      setPrint({ kind: 'Z', data: z })
     } catch (e) { setErr(t(keyOf(e))) } finally { setBusy(false) }
   }
   async function noSale() {

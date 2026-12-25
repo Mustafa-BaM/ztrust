@@ -277,6 +277,24 @@ assert(xr.height > 300, `the X report is on the paper: ${xr.height} rows`)
 assert(await dialogs() === before, 'and no print dialog opened')
 log(`the X report prints straight on the printer (${xr.height} rows)`)
 
+// ---------- closing the shift: the drawer opens for the count and the Z report prints on the same printer
+n = jobs.length
+const beforeZ = await dialogs()
+await p.fill('#shift-counted', '56.5'); await p.getByRole('button', { name: 'Close shift and print Z report' }).click()
+await p.locator('.zreport').waitFor()
+await waitFor(() => jobs.length >= n + 1, 15000, 'Z report')
+await sleep(1500)
+const zJobs = jobs.slice(n)
+const zr = receipt(zJobs.find((j) => j.length > 1000), 576, 'hub-print-z-report')
+assert(zr.height > xr.height, `the Z report is on the paper, longer than the X report: ${zr.height} rows`)
+assert(zJobs.filter((j) => j.length > 1000).length === 1, 'the Z report printed once')
+assert(await dialogs() === beforeZ, 'and no print dialog opened')
+log(`closing the shift prints the Z report straight on the printer (${zr.height} rows; ${zJobs.length - 1} drawer opening)`)
+// a new shift for the checks that follow
+n = jobs.length
+await p.fill('#shift-float', '50'); await p.getByRole('button', { name: 'Open shift' }).click(); await p.getByText('Current shift').waitFor()
+await sleep(1500)
+
 // ---------- what the hub refuses, asked directly by a device on the shop network
 const talk = (msgs, ms = 2500) => new Promise((ok) => { const got = [], w = new WebSocket(`${HUB.replace('http', 'ws')}/ws`); w.onopen = () => msgs.forEach((m) => w.send(JSON.stringify(m))); w.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === 'print.result') got.push(m) }; w.onclose = () => ok(got); setTimeout(() => w.close(), ms) })
 const hello = { type: 'hello', code, role: 'pos' }

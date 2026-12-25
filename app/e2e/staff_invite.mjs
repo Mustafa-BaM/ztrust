@@ -88,7 +88,11 @@ assert(await p.locator(`tr:has-text("Noura")`).count() >= 1, 'and Noura is in th
 log('the link works once; the owner sees the new member in the list')
 
 // ---------- a link made for an address is only for that address
-await p.fill('#inv-name', 'Sara'); await p.selectOption('#inv-role', 'manager'); await p.fill('#inv-email', sara.toUpperCase()); await p.click('#inv-make')
+// a role that manages staff or money is not handed out on a bare link
+await p.fill('#inv-name', 'Sara'); await p.selectOption('#inv-role', 'manager'); await p.click('#inv-make')
+await p.getByText('this role manages staff or money', { exact: false }).waitFor()
+assert(await p.locator('#inv-made').count() === 0 && sql(`select count(*) from staff_invites where tenant_id='${T}' and role='manager'`) === '0', 'no manager link without an address')
+await p.fill('#inv-email', sara.toUpperCase()); await p.click('#inv-make')
 await p.locator('#inv-made').waitFor()
 const link2 = await p.inputValue('#inv-link')
 await o.goto(link2); await o.locator('#join-note').waitFor()
@@ -111,6 +115,14 @@ await p.reload(); await p.locator('#inv-make').waitFor()
 await p.fill('#inv-name', 'Wrong person'); await p.selectOption('#inv-role', 'waiter'); await p.click('#inv-make')
 await p.locator('#inv-made').waitFor()
 const link3 = await p.inputValue('#inv-link')
+// someone who does not want it: the device forgets the invitation and the person goes on to open a business of their own
+const d = await person()
+await d.goto(link3); await d.locator('#join-note').waitFor(); await signUp(d, `decline-${Date.now()}@example.com`)
+await d.locator('#join-later').waitFor(); await d.click('#join-later')
+await d.locator('#ob-country').waitFor()
+assert(await d.evaluate(() => localStorage.getItem('zt.join')) === null, 'the invitation is forgotten on that device')
+await d.reload(); await d.locator('#ob-country').waitFor()
+assert(sql(`select count(*) from staff_invites where tenant_id='${T}' and display_name='Wrong person' and accepted_at is null`) === '1', 'and it is still open for the owner to cancel')
 await p.locator('#inv-open button[id^="inv-cancel-"]').click()
 await p.getByRole('dialog').getByRole('button', { name: 'Cancel invitation' }).click()
 await p.locator('#inv-open').waitFor({ state: 'detached' })
