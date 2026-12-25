@@ -968,7 +968,7 @@ table.compare td svg { vertical-align: middle } table.compare td svg.lucide-minu
 .task-check:hover { color: var(--good); border-color: var(--good) } .task-check.on { color: var(--good) }
 .seg .badge { margin-inline-start: 6px }
 .tb-help { width: 36px; height: 36px; min-height: 36px; padding: 0; border-radius: 50%; justify-content: center; color: var(--muted) } .tb-help:hover { color: var(--accent) }
-.help-panel { min-width: min(520px, 82vw) }
+.help-panel { min-width: 0 }
 .help-search { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: var(--r-md); padding: 0 12px; background: var(--surface) }
 .help-search input { border: 0; outline: 0; background: none; flex: 1; min-width: 0; box-shadow: none }
 .help-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 60vh; overflow: auto }
