@@ -33,6 +33,7 @@ import Sales from './pages/Sales'
 import SalesDocs from './pages/SalesDocs'
 import ReceiptLink from './pages/ReceiptLink'
 import Hr from './pages/Hr'
+import Join, { JOIN_KEY } from './pages/Join'
 import Settings from './pages/Settings'
 import Shift from './pages/Shift'
 
@@ -46,6 +47,8 @@ function Guarded() {
   if (!s.tenant && s.unavailable) return (
     <div className="splash stack"><p>{t('No internet, and this device has not loaded your business yet. Connect once to start.')}</p>
       <button className="primary" onClick={() => void probeCloud().then(() => s.reload())}>{t('Try again')}</button></div>)
+  // someone who signed up to answer an invitation (and came back from the confirmation e-mail) joins that business, not a new one
+  if (!s.tenant && /^[0-9a-f]{48}$/.test(localStorage.getItem(JOIN_KEY) ?? '')) return <Navigate to={`/join/${localStorage.getItem(JOIN_KEY)}`} replace />
   if (!s.tenant) return <Onboarding />
   return (
     <Routes>
@@ -87,6 +90,7 @@ export default function App() {
       <Route path="/order/:slug" element={<Order />} />
       <Route path="/quote" element={<Quote />} />
       <Route path="/display" element={<Display />} />
+      <Route path="/join/:token" element={<Join />} />
       <Route path="*" element={<Guarded />} />
     </Routes>
   )

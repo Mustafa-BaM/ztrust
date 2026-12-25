@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { LangPicker } from '../components/LangPicker'
 import AuthHero from '../components/AuthHero'
 import { Logo } from '../components/ui'
@@ -8,9 +8,9 @@ import { authMessage, isConfigured, legalReady, linkFailed, siteUrl, supabase } 
 type Mode = 'signin' | 'signup' | 'forgot'
 interface Msg { ok: boolean; text: string; /** what helps from here: a new password, or the confirmation e-mail again */ next?: 'reset' | 'resend' }
 
-export default function Login() {
+export default function Login({ notice }: { /** shown above the form, e.g. the invitation being answered */ notice?: ReactNode } = {}) {
   const { t, lang } = useT()
-  const [mode, setMode] = useState<Mode>(() => (new URLSearchParams(window.location.search).has('signup') ? 'signup' : 'signin'))
+  const [mode, setMode] = useState<Mode>(() => (notice || new URLSearchParams(window.location.search).has('signup') ? 'signup' : 'signin'))
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -51,9 +51,10 @@ export default function Login() {
         <div className="auth-brand"><Logo size={56} tile /><div><h1 className="wordmark">Z Trust</h1><span className="kufi">زد ترست</span></div></div>
         <p className="muted">{t('Every sale. Every shift. Trusted.')}</p>
         {!isConfigured && <p className="error">{t('Supabase is not configured. Copy .env.example to .env.local and add your project URL and anon key.')}</p>}
+        {notice}
         <div className="tabs">
           <button className={mode !== 'signup' ? 'on' : ''} onClick={() => go('signin')}>{t('Sign in')}</button>
-          <button className={mode === 'signup' ? 'on' : ''} onClick={() => go('signup')}>{t('Start 14-day free trial')}</button>
+          <button className={mode === 'signup' ? 'on' : ''} onClick={() => go('signup')}>{notice ? t('Create account') : t('Start 14-day free trial')}</button>
         </div>
         <form className="stack" onSubmit={submit}>
           <label className="field"><span>{t('E-mail')}</span>

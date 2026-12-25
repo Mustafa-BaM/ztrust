@@ -2,7 +2,7 @@ import { ArrowDownToLine, ArrowUpFromLine, Printer } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { useConfirm } from '../components/Confirm'
 import { PrintDoc } from '../components/PrintDoc'
-import { tenderLabel } from '../components/Receipt'
+import { fontStack, tenderLabel } from '../components/Receipt'
 import { Modal, useApproval } from '../components/ui'
 import { loc, rn, useT } from '../lib/i18n'
 import { fmt, toMinor } from '../lib/money'
@@ -167,7 +167,7 @@ export default function Shift() {
       {move && shiftId && <CashMoveDialog kind={move} shiftId={shiftId} onClose={() => setMove(null)} onDone={(x) => { setSummary(x); setMove(null) }} />}
       {print && (
         <PrintDoc paper="80" onDone={() => setPrint(null)}>{(t) => (
-          <div className="receipt">
+          <div className="receipt" style={{ fontFamily: fontStack(tenant.settings?.receipt_font) }}>
             <div className="r-center"><b>{tenant.name}</b><div>{branch.name}</div>
               <div><b>{print.kind === 'X' ? t('X report') : t('Z report')}</b></div>
               <div>{new Date(print.data.printed_at ?? Date.now()).toLocaleString(when(lang))}</div>
