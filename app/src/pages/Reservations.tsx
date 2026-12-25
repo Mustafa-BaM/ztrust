@@ -77,7 +77,7 @@ export default function Reservations() {
     <div className="page">
       <div className="row between wrap">
         <div className="row"><button className="icon" aria-label={t('Previous day')} onClick={() => shift(-1)}><ChevronLeft size={18} className="flip-rtl" /></button>
-          <input id="res-day" type="date" value={day} onChange={(e) => { if (e.target.value) setDay(e.target.value) }} />
+          <input id="res-day" aria-label={t('Day')} type="date" value={day} onChange={(e) => { if (e.target.value) setDay(e.target.value) }} />
           <button className="icon" aria-label={t('Next day')} onClick={() => shift(1)}><ChevronRight size={18} className="flip-rtl" /></button>
           <button className="ghost" onClick={() => setDay(todayIn(tz))}>{t('Today')}</button></div>
         <button className="primary" onClick={() => setEdit({ party: 2, duration_min: 90, starts_at: zoned(day, '20:00', tz).toISOString() })}><CalendarPlus size={16} />{t('New reservation')}</button>

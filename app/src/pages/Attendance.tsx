@@ -1,5 +1,6 @@
 import { Clock, Download } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
+import { Empty } from '../components/ui'
 import { loc, useT } from '../lib/i18n'
 import { downloadCsv } from '../lib/reports'
 import { useSession } from '../lib/session'
@@ -61,13 +62,13 @@ export default function Attendance() {
         <button onClick={() => downloadCsv(`attendance-${from}.csv`, rows.map((r) => ({ staff: r.display_name, day: r.day, in: r.clock_in, out: r.clock_out ?? '', hours: r.hours })))}><Download size={16} />{t('Export CSV')}</button></div>
       {manager && totals.size > 0 && (
         <div className="kpi-row">{[...totals.values()].map((x) => <div key={x.name} className="kpi2"><span className="kpi2-label">{x.name}</span><b className="kpi2-value">{x.hours.toFixed(1)} {t('h')}</b><span className="kpi2-sub">{t('{n} days', { n: x.days.size })}</span></div>)}</div>)}
-      <div className="table-wrap"><table className="list">
-        <thead><tr><th>{t('Staff')}</th><th>{t('Day')}</th><th>{t('In')}</th><th>{t('Out')}</th><th className="num">{t('Hours')}</th><th className="num">{t('Distance (m)')}</th></tr></thead>
+      {rows.length === 0 && !loadErr ? <Empty title={t('No attendance in this period')} /> : <div className="table-wrap"><table className="list">
+        <thead><tr><th>{t('Staff')}</th><th>{t('Day')}</th><th>{t('Clock-in time')}</th><th>{t('Clock-out time')}</th><th className="num">{t('Hours')}</th><th className="num">{t('Distance (m)')}</th></tr></thead>
         <tbody>{rows.map((r) => (
           <tr key={r.id}><td>{r.display_name}</td><td>{r.day}</td><td>{new Date(r.clock_in).toLocaleTimeString(when(lang), { hour: '2-digit', minute: '2-digit' })}</td>
             <td>{r.clock_out ? new Date(r.clock_out).toLocaleTimeString(when(lang), { hour: '2-digit', minute: '2-digit' }) : <span className="pill">{t('On shift')}</span>}</td>
             <td className="num">{Number(r.hours).toFixed(2)}</td><td className="num">{r.in_distance ?? '—'}</td></tr>))}</tbody>
-      </table></div>
+      </table></div>}
     </div>
   )
 }

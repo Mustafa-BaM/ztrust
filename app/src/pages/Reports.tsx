@@ -2,7 +2,7 @@ import { Download, Printer } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PlanLock } from '../components/PlanLock'
 import { Empty } from '../components/ui'
-import { useT } from '../lib/i18n'
+import { dateSpan, useT } from '../lib/i18n'
 import * as R from '../lib/reports'
 import { useSession } from '../lib/session'
 import { friendly } from '../lib/supabase'
@@ -98,7 +98,7 @@ export default function Reports() {
   const branchRow = s.branches.find((b) => b.id === branch)
   // the period, branch and filters this table was made for: under the title on screen and on the printed page
   const meta = [
-    period ? `${t('Period')}: ${from} → ${to}` : t('As of {date}', { date: today() }),
+    period ? `${t('Period')}: ${dateSpan(from, to, lang)}` : t('As of {date}', { date: today() }),
     `${t('Branch')}: ${byBranch && branchRow ? nameOf(branchRow) : t('All branches')}`,
     ...(fCashier ? [`${t('Cashier')}: ${lists.staff.find((x) => x.user_id === fCashier)?.display_name ?? ''}`] : []),
     ...(fCategory ? [`${t('Category')}: ${nameOf(lists.categories.find((x) => x.id === fCategory) ?? { name: '', name_ar: null })}`] : []),
@@ -114,6 +114,10 @@ export default function Reports() {
   return (
     <div className="page">
       <h1>{t('Reports')}</h1>
+      <label className="field rep-pick"><span>{t('Report')}</span>
+        <select id="rep-pick" value={def.id} onChange={(e) => setTab(e.target.value as typeof def.id)}>
+          {GROUPS.map((g) => { const list = visible.filter((d) => d.group === g.id); return list.length ? <optgroup key={g.id} label={t(g.label)}>{list.map((d) => <option key={d.id} value={d.id}>{t(d.label)}</option>)}</optgroup> : null })}
+        </select></label>
       <div className="rep-groups">
         {GROUPS.map((g) => {
           const list = visible.filter((d) => d.group === g.id)

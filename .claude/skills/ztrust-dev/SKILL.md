@@ -33,7 +33,9 @@ Demo logins: `cafe@demo.ztrust` / `Secret#2026` (others seeded the same way).
 - `cd app && npx tsc -b --noEmit && npm run build`.
 - e2e: `ANON_KEY` from `app/.env.local`, `SERVICE_KEY`/`SERVICE_ROLE_KEY` from `npx supabase status -o env`; run
   `node --experimental-strip-types e2e/<name>.mjs` for smoke, roles_kds, accounting, recipes_delivery, modules_bcd, growth, profiles_integrations;
-  hub_offline needs `npm run build` and `pkill -f hub/src/hub.mjs` first.
+  `phone` sells on a 390 px screen and checks the menu from 390 to 1024 px;
+  hub_offline needs `npm ci` in `hub/`, a build made with `VITE_SUPABASE_URL=http://127.0.0.1:54321`, and `pkill -f hub/src/hub.mjs` first;
+  security needs `[auth.mfa.totp]` on and auth needs `[auth.email] enable_confirmations` on in the local stack.
 - Selectors use visible English labels; when a button label changes, update the e2e files.
 
 ## Database rules (learned the hard way)

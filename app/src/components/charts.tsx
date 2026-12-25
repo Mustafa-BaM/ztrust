@@ -173,7 +173,7 @@ export function Heatmap({ grid, format, dayLabels, hours }: { grid: number[][]; 
         <div key={dl} className="heat-row" style={{ display: 'contents' }}>
           <span className="heat-d">{dl}</span>
           {cols.map((h) => (
-            <i key={h} tabIndex={0} className={`cell q${step(grid[d][h])} ${tip && tip.d === d && tip.h === h ? 'on' : ''}`}
+            <i key={h} role="img" tabIndex={0} className={`cell q${step(grid[d][h])} ${tip && tip.d === d && tip.h === h ? 'on' : ''}`}
                onPointerEnter={() => setTip({ d, h })} onFocus={() => setTip({ d, h })} aria-label={`${dl} ${h}:00 ${format(grid[d][h])}`} />
           ))}
         </div>
