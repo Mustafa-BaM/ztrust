@@ -25,7 +25,7 @@ export interface Sort { key: string; dir: 'asc' | 'desc' }
 export interface Loaded { columns: Col[]; rows: Row[]; sort?: Sort; totals?: boolean; notes?: string[]; kitchen?: R.KitchenRow[] }
 export type FilterId = 'cashier' | 'category' | 'tender'
 export type GroupId = 'sales' | 'products' | 'people' | 'finance' | 'operations'
-export interface Gate { can: (perm: string) => boolean; has: (feature: string) => boolean }
+export interface Gate { can: (perm: string) => boolean; has: (feature: string) => boolean; tenant?: { settings?: { tips_enabled?: boolean } | null } | null }
 export interface Ctx {
   t: (s: string, vars?: Record<string, string | number>) => string
   lang: string
@@ -311,6 +311,10 @@ export const REPORTS: ReportDef[] = [
     load: async (c) => ({ columns: [text('cashier', c.t('Cashier')), int('invoices', c.t('Invoices')), money('sales', c.t('Sales')), money('discounts', c.t('Discounts')), money('refunds', c.t('Refunds'))],
       rows: (await R.cashiers(c.range, c.opts)).map((x) => ({ cashier: x.cashier, invoices: n(x.invoices), sales: n(x.sales), discounts: n(x.discounts), refunds: n(x.refunds) })),
       notes: [c.t(VOUCHERS_IN)] }) },
+  { id: 'tips', label: 'Tips', group: 'people', show: (s) => Boolean(s.tenant?.settings?.tips_enabled),
+    load: async (c) => ({ columns: [text('staff', c.t('Taken by')), int('tips', c.t('Tips')), money('cash', c.t('Cash')), money('card', c.t('Card')), money('total', c.t('Total'))],
+      rows: (await R.tips(c.range, c.opts)).map((x) => ({ ...x })),
+      notes: [c.t('Tips are money owed to the staff, not sales. The row is the person who took the payment.')] }) },
   { id: 'cashier_discounts', label: 'Discounts and refunds by cashier', group: 'people', show: () => true,
     load: async (c) => {
       const data = R.rollup(await R.salesSlices(c.range, '', c.opts), (x) => x.created_by, ['invoices', 'credit_notes', 'discounted', 'gross_sales', 'refunds', 'net_sales', 'discounts', 'prepaid_sold'])

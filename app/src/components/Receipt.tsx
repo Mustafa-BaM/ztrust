@@ -1,9 +1,12 @@
-import { dateLocale, printLangs, tx, type PrintLangs } from '../lib/i18n'
+import { ARABIC_COUNTRIES, dateLocale, printLangs, tx, type PrintLangs } from '../lib/i18n'
 import QRCode from 'qrcode'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { askHub, devicePrinter } from '../lib/hub'
 import { useT } from '../lib/i18n'
 import { num } from '../lib/money'
+import { receiptBitmap } from '../lib/receiptCanvas'
+import { uuid } from '../lib/supabase'
 import type { Branch, Tenant, Tender } from '../lib/types'
 
 export interface ReceiptData {
@@ -14,6 +17,8 @@ export interface ReceiptData {
   subtotal: number; tax_total: number; total: number; discount_total: number
   payments: { tender: Tender; amount: number; status?: string; method?: string }[]
   change?: number
+  /** what the guest left for the staff: not part of the invoice total */
+  tip?: { amount: number; tender: string } | null
   note?: string | null
   customer?: { name: string; phone?: string | null } | null
   cashier?: string
@@ -22,8 +27,8 @@ export interface ReceiptData {
   links?: { token: string; amount: number }[]
   original_number?: string
   reason?: string | null
-  /** paper chosen at print time; default = this device's setting */
-  paper?: '80' | '58' | 'a4'
+  /** paper chosen at print time; default = this device's setting. 'hub' = this device's own receipt printer, through the Branch Hub */
+  paper?: '80' | '58' | 'a4' | 'hub'
 }
 
 /** ZATCA simplified-invoice QR payload (TLV, base64): seller, VAT no., timestamp, total, VAT. Phase 2 signing is server-side and not in this MVP. */
@@ -56,6 +61,18 @@ const heading = (langs: PrintLangs, en: string, ar: string) => {
   if (langs === 'both') return `${up(en)} · ${ar}`
   return langs === 'ui' || tx(en) === en ? up(tx(en)) : `${up(tx(en))} · ${up(en)}`
 }
+/** Does the receipt print Arabic? Its own languages say so. */
+const printsArabic = (langs: PrintLangs) => langs === 'both' || langs === 'ar' || ((langs === 'ui' || langs === 'ui_en') && document.documentElement.lang === 'ar')
+/**
+ * The shop's two names on paper. A receipt that prints Arabic leads with the Arabic name, as always.
+ * One printed in other languages leads with the other name; the Arabic name stays under it for a business in an
+ * Arabic-speaking country (the careful choice for tax invoices there, as it always printed), and is left out elsewhere.
+ */
+const paperNames = (langs: PrintLangs, tenant: Tenant): [string, string | null] => {
+  if (!tenant.name_ar) return [tenant.name, null]
+  if (printsArabic(langs)) return [tenant.name_ar, tenant.name]
+  return [tenant.name, ARABIC_COUNTRIES.has(tenant.country_code) ? tenant.name_ar : null]
+}
 const thanks = (langs: PrintLangs) => {
   if (langs === 'en') return 'Thank you'
   if (langs === 'ar') return 'شكراً لزيارتكم'
@@ -72,22 +89,26 @@ export function Receipt({ data, tenant, branch }: { data: ReceiptData; tenant: T
   const L = labeler(langs)
   const TX = taxNames(tenant)
   const [qr, setQr] = useState<string | null>(null)
+  /** false while the code picture is still being drawn: a printer must not get the receipt without it */
+  const [ready, setReady] = useState(false)
   useEffect(() => {
-    if (tenant.country_code !== 'SA' || !tenant.tax_number || data.offline) { setQr(null); return }
+    if (tenant.country_code !== 'SA' || !tenant.tax_number || data.offline) { setQr(null); setReady(true); return }
+    setReady(false)
     const payload = zatcaTlv(tenant.name_ar || tenant.name, tenant.tax_number, new Date(data.created_at).toISOString(), num(data.total, d), num(data.tax_total, d))
-    QRCode.toDataURL(payload, { margin: 0, width: 160 }).then(setQr).catch(() => setQr(null))
+    QRCode.toDataURL(payload, { margin: 0, width: 160 }).then(setQr).catch(() => setQr(null)).finally(() => setReady(true))
   }, [tenant, data, d])
   const isCn = data.doc_type === 'credit_note'
+  const shop = paperNames(langs, tenant)
   if (data.paper === 'a4') return <A4Invoice data={data} tenant={tenant} branch={branch} qr={qr} />
   return (
-    <div className={`receipt rf-${st.receipt_font_size ?? 'm'}`} style={{ fontFamily: fontStack(st.receipt_font) }}>
+    <div className={`receipt rf-${st.receipt_font_size ?? 'm'}`} data-pending={ready ? undefined : ''} style={{ fontFamily: fontStack(st.receipt_font) }}>
       <div className="r-center">
         {st.logo_show !== false && (st.logo_mono_url || tenant.logo_url) && (
-          <img className={`r-logo r-logo-${st.logo_size ?? 'm'}`} src={st.logo_mono_url || tenant.logo_url!} alt="" />
+          <img className={`r-logo r-logo-${st.logo_size ?? 'm'}`} src={st.logo_mono_url || tenant.logo_url!} data-full={tenant.logo_url ?? undefined} alt="" />
         )}
-        <strong className="r-big">{tenant.name_ar || tenant.name}</strong>
-        {tenant.name_ar && <div>{tenant.name}</div>}
-        {branch && <div>{branch.name_ar || branch.name}</div>}
+        <strong className="r-big">{shop[0]}</strong>
+        {shop[1] && <div>{shop[1]}</div>}
+        {branch && <div>{(printsArabic(langs) && branch.name_ar) || branch.name}</div>}
         {st.receipt_address && <div className="r-pre">{st.receipt_address}</div>}
         {st.receipt_phones && <div>☎ {st.receipt_phones}</div>}
         {st.receipt_cr && <div>{L('CR', 'س.ت')}: {st.receipt_cr}</div>}
@@ -105,7 +126,7 @@ export function Receipt({ data, tenant, branch }: { data: ReceiptData; tenant: T
       {data.note && <div className="r-note">{data.note}</div>}
       <hr />
       {data.lines.map((l, i) => (
-        <div key={i} className="r-line"><span>{l.name}{l.promo && <small className="r-promo"> · {l.promo}</small>}</span><span>{Number(l.qty)} ×</span><span>{num(l.line_total, d)}</span></div>
+        <div key={i} className="r-line"><span>{l.name === 'Service charge' ? L('Service charge', 'رسوم الخدمة') : l.name}{l.promo && <small className="r-promo"> · {l.promo}</small>}</span><span>{Number(l.qty)} ×</span><span>{num(l.line_total, d)}</span></div>
       ))}
       <hr />
       {data.discount_total > 0 && <div className="r-row"><span>{L('Discount', 'الخصم')}</span><span>{num(data.discount_total, d)}</span></div>}
@@ -116,6 +137,7 @@ export function Receipt({ data, tenant, branch }: { data: ReceiptData; tenant: T
       {data.payments.map((p, i) => (
         <div key={i} className="r-row"><span>{p.method ? p.method : L(TENDER_EN[p.tender] ?? p.tender, TENDER_AR[p.tender] ?? p.tender)}{p.status === 'pending' ? ` (${L('pending', 'معلّق')})` : ''}</span><span>{num(Math.abs(p.amount), d)}</span></div>
       ))}
+      {!!data.tip && data.tip.amount > 0 && <div className="r-row" id="r-tip"><span>{L('Tip', 'إكرامية')} · {L(TENDER_EN[data.tip.tender as Tender] ?? data.tip.tender, TENDER_AR[data.tip.tender as Tender] ?? data.tip.tender)}</span><span>{num(data.tip.amount, d)}</span></div>}
       {!!data.change && data.change > 0 && <div className="r-row r-big"><span>{L('Change', 'الباقي')}</span><span>{num(data.change, d)}</span></div>}
       {qr && <div className="r-center"><img src={qr} alt="ZATCA QR" width={140} height={140} /></div>}
       {st.receipt_terms && <><hr /><div className="r-pre r-terms">{st.receipt_terms}</div></>}
@@ -126,11 +148,33 @@ export function Receipt({ data, tenant, branch }: { data: ReceiptData; tenant: T
   )
 }
 
-/** Prints a receipt by rendering it into the print-only container and opening the system print dialog. */
+/**
+ * Prints a receipt. With a receipt printer chosen for this device and the Branch Hub connected, it goes straight to that printer;
+ * otherwise, and whenever the printer does not answer, it opens the system print dialog as before.
+ */
 export function PrintReceipt({ data, tenant, branch, onDone }: { data: ReceiptData; tenant: Tenant; branch: Branch | null; onDone: () => void }) {
   const { t } = useT()
-  const [width] = useState(() => data.paper ?? (() => { try { return localStorage.getItem('zt.paper') || '80' } catch { return '80' } })())
+  const [printer] = useState(() => (data.paper === undefined || data.paper === 'hub' ? devicePrinter() : null))
+  const [width] = useState(() => (printer ? String(printer.width) : data.paper && data.paper !== 'hub' ? data.paper : (() => { try { return localStorage.getItem('zt.paper') || '80' } catch { return '80' } })()))
+  const [dialog, setDialog] = useState(!printer)
+  const root = useRef<HTMLDivElement>(null)
+  const job = useRef(uuid())
   useEffect(() => {
+    if (dialog || !printer) return
+    let live = true
+    const id = window.setTimeout(async () => {
+      // wait for the code picture of the receipt; without it after 4 seconds, the dialog shows what would print
+      for (let i = 0; i < 40 && live && root.current?.querySelector('.receipt[data-pending]'); i++) await new Promise((r) => setTimeout(r, 100))
+      const paper = root.current?.querySelector<HTMLElement>('.receipt:not([data-pending])')
+      const picture = paper ? await receiptBitmap(paper, printer.width).catch(() => null) : null
+      const answer = picture ? await askHub({ type: 'receipt.print', job: job.current, printer: printer.id, ...picture }) : { ok: false }
+      if (!live) return
+      if (answer.ok) onDone(); else setDialog(true)
+    }, 250)
+    return () => { live = false; clearTimeout(id) }
+  }, [dialog, printer, onDone])
+  useEffect(() => {
+    if (!dialog) return
     document.documentElement.dataset.paper = width
     // the page size follows the chosen paper (Chrome, Edge and Firefox use it; Safari prints with its own page setup)
     const style = document.createElement('style')
@@ -140,8 +184,8 @@ export function PrintReceipt({ data, tenant, branch, onDone }: { data: ReceiptDa
     window.addEventListener('afterprint', after)
     const id = window.setTimeout(() => window.print(), 250)
     return () => { clearTimeout(id); window.removeEventListener('afterprint', after); style.remove() }
-  }, [onDone, width])
-  return createPortal(<div id="print-root" aria-label={t('Receipt')}><Receipt data={data} tenant={tenant} branch={branch} /></div>, document.body)
+  }, [onDone, width, dialog])
+  return createPortal(<div id="print-root" ref={root} aria-label={t('Receipt')}><Receipt data={data} tenant={tenant} branch={branch} /></div>, document.body)
 }
 
 export const tenderLabel = (tender: string, lang: string) => (lang === 'ar' ? TENDER_AR[tender] : TENDER_EN[tender] ? tx(TENDER_EN[tender]) : undefined) ?? tender
@@ -170,7 +214,7 @@ function A4Invoice({ data, tenant, branch, qr }: { data: ReceiptData; tenant: Te
       <header className="a4-head">
         <div className="a4-from">
           {st.logo_show !== false && tenant.logo_url && <img className="a4-logo" src={tenant.logo_url} alt="" />}
-          <div><strong>{tenant.name}</strong>{tenant.name_ar && <div dir="rtl">{tenant.name_ar}</div>}
+          <div><strong>{tenant.name}</strong>{tenant.name_ar && (printsArabic(langs) || ARABIC_COUNTRIES.has(tenant.country_code)) && <div dir="rtl">{tenant.name_ar}</div>}
             {branch && <div>{branch.name}</div>}{st.receipt_address && <div className="r-pre">{st.receipt_address}</div>}
             {st.receipt_phones && <div>☎ {st.receipt_phones}</div>}{st.receipt_cr && <div>{L('CR', 'س.ت')}: {st.receipt_cr}</div>}
             {tenant.tax_number && <div>{L('Tax no.', 'الرقم الضريبي')}: {tenant.tax_number}</div>}</div>
@@ -189,7 +233,7 @@ function A4Invoice({ data, tenant, branch, qr }: { data: ReceiptData; tenant: Te
       {data.customer && <section className="a4-to"><b>{L('Bill to', 'العميل')}</b><div>{data.customer.name}</div>{data.customer.phone && <div>{data.customer.phone}</div>}</section>}
       <table className="a4-lines">
         <thead><tr><th>#</th><th>{L('Item', 'الصنف')}</th><th className="num">{L('Qty', 'الكمية')}</th><th className="num">{L('Amount', 'المبلغ')} ({tenant.currency})</th></tr></thead>
-        <tbody>{data.lines.map((l, i) => <tr key={i}><td>{i + 1}</td><td>{l.name}{l.promo && <small className="r-promo"> · {l.promo}</small>}</td><td className="num">{Number(l.qty)}</td><td className="num">{num(l.line_total, d)}</td></tr>)}</tbody>
+        <tbody>{data.lines.map((l, i) => <tr key={i}><td>{i + 1}</td><td>{l.name === 'Service charge' ? L('Service charge', 'رسوم الخدمة') : l.name}{l.promo && <small className="r-promo"> · {l.promo}</small>}</td><td className="num">{Number(l.qty)}</td><td className="num">{num(l.line_total, d)}</td></tr>)}</tbody>
       </table>
       <div className="a4-bottom">
         <div>{qr && <img src={qr} alt="ZATCA QR" width={120} height={120} />}

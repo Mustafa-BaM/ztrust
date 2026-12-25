@@ -6,7 +6,8 @@ import { useT } from '../lib/i18n'
 import { fmt } from '../lib/money'
 import { useSession } from '../lib/session'
 import { getShift } from '../lib/shift'
-import { parseError, rpc, supabase } from '../lib/supabase'
+import { openDrawer } from '../lib/hub'
+import { parseError, rpc, supabase, uuid } from '../lib/supabase'
 import { partsIn, shopTz, today } from '../lib/tz'
 import type { DeliveryRow } from '../lib/types'
 
@@ -54,7 +55,7 @@ export default function Deliveries() {
   async function settle(driver: string, amount: number) {
     if (!(await confirm({ title: t('Receive the cash from {name}?', { name: name(driver) }), confirmLabel: t('Receive cash'),
       body: t('{v} goes into the cash drawer and the invoices are marked as paid. This cannot be undone here.', { v: fmt(amount, tn, lang) }) }))) return
-    await run(() => rpc('settle_driver_cash', { p_branch: s.branch!.id, p_driver: driver, p_shift: getShift(s.branch?.id, me) }), t('Cash received into the drawer'))
+    await run(async () => { await rpc('settle_driver_cash', { p_branch: s.branch!.id, p_driver: driver, p_shift: getShift(s.branch?.id, me) }); void openDrawer(uuid()) }, t('Cash received into the drawer'))
   }
   const open = rows.filter((r) => !['delivered', 'failed'].includes(r.status))
   const cashByDriver = useMemo(() => {

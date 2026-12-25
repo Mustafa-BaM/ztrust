@@ -2,7 +2,7 @@ import type { Session } from '@supabase/supabase-js'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { tx } from './i18n'
 import { isCloudUp, useOnline } from './net'
-import { forgetSession, linkType, savedSession, supabase } from './supabase'
+import { forgetSession, linkType, savedSession, secondStepPending, secondStepState, supabase } from './supabase'
 import { setShopTz } from './tz'
 import type { Branch, Membership, Role, RolePkg, Tenant } from './types'
 
@@ -32,6 +32,8 @@ interface SessionCtx {
   signOut: () => Promise<void>
   /** opened from a reset or invitation link: a password is set before anything else */
   settingPassword: boolean
+  /** signed in with the password, the code from the authenticator app still to come */
+  secondStep: boolean
   passwordSet: () => void
 }
 
@@ -64,6 +66,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [roles, setRoles] = useState<RolePkg[]>([])
   const [gates, setGates] = useState<Gates>(EMPTY_GATES)
   const [settingPassword, setSettingPassword] = useState(linkType === 'recovery' || linkType === 'invite')
+  const [secondStep, setSecondStep] = useState(false)
   const loadedOnce = useRef(false)
 
   useEffect(() => {
@@ -77,7 +80,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const load = useCallback(async () => {
-    if (!session) { setMemberships([]); return }
+    if (!session) { setMemberships([]); setSecondStep(false); return }
+    // two-step sign-in: with the password alone the database answers as if the person belonged nowhere,
+    // so nothing is loaded (and nothing remembered on this device is thrown away) until the second step is done
+    // (remembered on the device, so going offline between the password and the code does not open what is saved here)
+    if (!isCloudUp() && store.get('zt.step2') === session.user.id) { setSecondStep(true); setLoading(false); return }
+    const aal = isCloudUp() ? await supabase.auth.mfa.getAuthenticatorAssuranceLevel().catch(() => null) : null
+    // the session kept on this device can be behind (a manager switched two-step sign-in off for this person): the server decides
+    if (aal?.data && aal.data.nextLevel === 'aal2' && aal.data.currentLevel !== 'aal2' && (await secondStepState()) !== false) {
+      store.set('zt.step2', session.user.id); setSecondStep(true); setLoading(false); return
+    }
+    if (aal?.data) store.remove('zt.step2')
+    setSecondStep(false)
     // only the first load shows the splash; later reloads refresh in place so open screens keep their state
     const useSaved = () => {
       if (loadedOnce.current) return true
@@ -97,6 +111,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (msErr) { clearTimeout(slow); fromDevice(); return }
     setUnavailable(false)
     const list = (ms ?? []) as unknown as Membership[]
+    // "belongs nowhere" can also mean two-step sign-in was switched on from another device while this one stayed signed in
+    // with the password alone: ask the server before forgetting what this device remembers
+    if (!list.length && await secondStepPending()) { clearTimeout(slow); store.set('zt.step2', session.user.id); setSecondStep(true); setLoading(false); return }
     setMemberships(list)
     const tid = list.find((m) => m.tenant_id === tenantId)?.tenant_id ?? list[0]?.tenant_id ?? null
     setTenantId(tid)
@@ -138,6 +155,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [session, tenantId])
 
   useEffect(() => { void load() }, [load, online])
+  // a refusal while working turned out to be the second step waiting (see parseError)
+  useEffect(() => {
+    const on = () => { if (session) { store.set('zt.step2', session.user.id); setSecondStep(true) } }
+    window.addEventListener('zt:second-step', on)
+    return () => window.removeEventListener('zt:second-step', on)
+  }, [session])
   useEffect(() => { if (branchId) store.set('zt.branch', branchId) }, [branchId])
 
   const member = memberships.find((m) => m.tenant_id === tenantId) ?? null
@@ -166,7 +189,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     selectTenant: (id) => { store.set('zt.tenant', id); setTenantId(id) },
     selectBranch: (id) => setBranchId(id),
     reload: load,
-    settingPassword, passwordSet: () => setSettingPassword(false),
+    settingPassword, passwordSet: () => setSettingPassword(false), secondStep,
     signOut: async () => {
       // This device only. Without internet the library keeps trying to renew the old sign-in and would later overwrite
       // or remove the next person's, so then the saved session is removed directly and the app starts clean.
@@ -174,7 +197,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (!done) { forgetSession(); location.reload(); return }
       loadedOnce.current = false; setSession(null); setMemberships([])
     },
-  }), [session, loading, unavailable, memberships, member, role, branches, branchId, perms, roles, load, gates, rank, settingPassword])   // eslint-disable-line react-hooks/exhaustive-deps
+  }), [session, loading, unavailable, memberships, member, role, branches, branchId, perms, roles, load, gates, rank, settingPassword, secondStep])   // eslint-disable-line react-hooks/exhaustive-deps
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

@@ -27,6 +27,27 @@ an item outside the catalogue needs approval; expenses and supplier payments can
 and `part52.sql` (migration 0052: the tax return by rate, zero-rated and exempt apart) need every part up to 50, in this order, and go in before the app that goes with them.
 What staff will notice: a cash sale, refund or collection asks for an open shift, and an expense paid from the drawer lowers the cash expected at closing.
 
+`part60.sql` (migration 0060, numbered apart again: the service charge and staff tips, moving a table's order and putting two tables on one bill,
+the owner's download of all data, two-step sign-in) needs every part up to 52 and goes in before the app that goes with it. Run it as one transaction.
+It starts by checking that it may read and delete `auth.mfa_factors` and stops before changing anything if not, because every screen asks that table
+whether a second step is waiting. It changes `complete_sale`, `cash_move`, `shift_summary`, `_kitchen_from_sale`, `is_member`, `my_role`,
+`can_see_branch`, `set_my_pin` and `create_tenant` in place, and the policies `at_read` (attendance) and `dl_read` (deliveries), and stops with a
+clear message if one of them no longer has the text it looks for.
+Nothing changes for a business until it uses the new settings. Two-step sign-in also needs TOTP switched on in the dashboard:
+Authentication → Multi-Factor → Authenticator app (TOTP): enabled. Without it the app's "Switch on" button reports an error and nothing else is affected.
+When someone switches it on, the sign-in service ends their sessions on other devices: those ask for the password and then the code; sales waiting
+on a device stay there and are sent after the code.
+After it: `select count(*) from accounts where system_key = 'tips_payable'` equals the number of businesses;
+`select proname from pg_proc where pronamespace = 'public'::regnamespace and proname in ('is_member','my_role','can_see_branch','set_my_pin','create_tenant') and prosrc not like '%_mfa_ok()%'`
+returns no rows; and, signed in as an existing member, the app still lists the business (a quick read of `memberships` is enough).
+
+`part61.sql` (migration 0061: receipt printers on the shop network, for printing through the Branch Hub and opening the cash drawer) needs
+part 60 and goes in before the app that goes with it. Run it as one transaction. It adds the table `receipt_printers` with its policies and
+changes `hub_config` in place so the hub is told the printers; it stops with a clear message if `hub_config` no longer has the text it looks for.
+Running it twice changes nothing. A hub older than 0.3.0 ignores the new list and keeps working.
+After it: `select count(*) from pg_policy where polrelid = 'public.receipt_printers'::regclass` is 2, and
+`select position('receipt_printers' in pg_get_functiondef('public.hub_config(text, text)'::regprocedure)) > 0` is true.
+
 After part 50, and after every part applied later, this must return no rows. A row means a later change brought back a function
 that checks approval PINs against the staff table, where the hash no longer is, and approvals by PIN would be refused:
 `select proname from pg_proc where pronamespace = 'public'::regnamespace and prosrc ~ 'crypt\(p_pin, m\.pin_hash\)';`

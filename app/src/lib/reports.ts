@@ -101,6 +101,19 @@ export async function cashiers(r: Range, o?: LoadOpts) {
   const data = await fetchAll<CashierRow>('v_cashier_sales', '*', scope(r), ['day', 'tenant_id', 'branch_id', 'created_by'], o)
   return rollup(data, (x) => x.created_by, ['invoices', 'sales', 'discounts', 'refunds']).sort((a, b) => b.sales - a.sales)
 }
+export interface TipRow { staff: string; tips: number; cash: number; card: number; total: number }
+/** Tips by the person who took the payment. */
+export async function tips(r: Range, o?: LoadOpts): Promise<TipRow[]> {
+  const data = await fetchAll<{ staff_id: string | null; staff_name: string | null; tender: string; tips: number; amount: number }>('v_rep_tips', '*', scope(r), ['day', 'tenant_id', 'branch_id', 'tender', 'staff_id'], o)
+  const by = new Map<string, TipRow>()
+  for (const x of data) {
+    const row = by.get(x.staff_id ?? '') ?? { staff: x.staff_name ?? '—', tips: 0, cash: 0, card: 0, total: 0 }
+    row.tips += Number(x.tips); row.total += Number(x.amount)
+    if (x.tender === 'cash') row.cash += Number(x.amount); else row.card += Number(x.amount)
+    by.set(x.staff_id ?? '', row)
+  }
+  return [...by.values()].sort((a, b) => b.total - a.total)
+}
 /** The exceptions log has no day column: the range is turned into instants of the shop's days. Without options: the latest 200, for the dashboard feed. */
 export async function exceptions(r: Range, o?: LoadOpts) {
   const tz = shopTz(r.tz)
@@ -167,6 +180,8 @@ export const ACTION_LABEL: Record<string, string> = {
   'delivery.order': 'Delivery app order', 'delivery.settlement': 'Delivery app payout', 'hub.create': 'Branch added',
   'sale.open_item': 'Item not in catalogue', 'sale.old_price': 'Sold offline at the old price', 'sale.offline_discard': 'Offline sale removed',
   'sale.no_shift': 'Offline cash after the shift closed', 'payment_link.late': 'Paid after the link was withdrawn',
+  'sale.no_service_charge': 'Bill without the service charge', 'sale.service_charge_differs': 'Offline sale with another service charge',
+  'order.move': 'Table order moved', 'order.merge': 'Two table orders put on one bill', 'data.export': 'All data downloaded', 'staff.mfa_off': 'Two-step sign-in switched off',
 }
 
 /** Fills empty hours so the chart keeps a readable time axis (at least 8 hours wide). */

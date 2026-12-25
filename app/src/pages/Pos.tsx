@@ -13,7 +13,7 @@ import { PrintReceipt, Receipt, type ReceiptData } from '../components/Receipt'
 import { ApprovalDialog, Empty, Modal, modalOpen, useApproval } from '../components/ui'
 import { loc, useName, useT } from '../lib/i18n'
 import { calcCart, calcLine, fmt, num, pgRound, toMinor } from '../lib/money'
-import { hubConnected, hubPaired, sendTickets, useHub } from '../lib/hub'
+import { autoPrint, devicePrinter, hubConnected, hubPaired, openDrawer, sendTickets, useHub } from '../lib/hub'
 import { isCloudUp, isNetworkError, reportCloud, useOnline } from '../lib/net'
 import { enqueueSale, loadCatalog, saveCatalog, type Catalog } from '../lib/offline'
 import { applyPromotions } from '../lib/promotions'
@@ -317,7 +317,27 @@ export default function Pos() {
 
   // promotions are recalculated on every change; the server applies the same rules and caps the claim
   const priced = useMemo(() => wantsPromos ? applyPromotions(lines, catalog?.promos ?? [], items, coupon) : lines, [lines, catalog?.promos, items, coupon, wantsPromos])
-  const payLines = useMemo(() => (splitKeys ? priced.filter((l) => splitKeys.includes(l.key)) : priced), [priced, splitKeys])
+  // the service charge (Settings → Business): a percentage of the items being paid, added as a line of its own. The server checks the amount.
+  const svcPct = Math.min(100, Math.max(0, Number(st.service_charge_pct ?? 0)))
+  const [svcOff, setSvcOff] = useState(false)
+  const tableLike = Boolean(ctx?.open_order_id || ctx?.table || (ctx?.label && !ctx.appointment_id && !ctx.work_order_id && !ctx.online_order_id && !ctx.exchange && !ctx.sales_doc_id))
+  const svcOn = svcPct > 0 && !ctx?.exchange && (st.service_charge_on === 'all' || tableLike || (s.has('kitchen') && (catalog?.stations ?? 0) > 0 && orderType === 'dine_in'))
+  const payLines = useMemo(() => {
+    const picked = splitKeys ? priced.filter((l) => splitKeys.includes(l.key)) : priced
+    if (!svcOn || svcOff) return picked
+    // counted on the items after their discounts; not on a delivery fee, a voucher, a package or a prepaid session
+    const base = picked.reduce((a, l) => {
+      const type = items.find((i) => i.id === l.item_id)?.item_type
+      if (l.key === 'delivery-fee' || l.customer_package_id || type === 'gift_card' || type === 'package') return a
+      const c = calcLine(l, tenant.prices_include_tax)
+      return a + (tenant.prices_include_tax ? c.total : c.net)
+    }, 0)
+    const amount = Math.round((base * Math.round(svcPct * 100)) / 10000)
+    return amount > 0 ? [...picked, { key: 'service-charge', kind: 'service_charge' as const, item_id: null, name: 'Service charge', name_ar: 'رسوم الخدمة', qty: 1, unit_price: amount, list_price: amount, discount: 0, tax_rate: tenant.vat_rate }] : picked
+  }, [priced, splitKeys, svcOn, svcOff, svcPct, items, tenant.prices_include_tax, tenant.vat_rate])
+  const svcLine = payLines.find((l) => l.kind === 'service_charge')
+  /** the tip keyed in the payment window, sent with the sale */
+  const tipRef = useRef<{ amount: number; tender: 'cash' | 'card' } | null>(null)
   const totals = useMemo(() => calcCart(payLines, tenant.prices_include_tax), [payLines, tenant.prices_include_tax])
   const deposit = ctx?.deposit ? Math.min(ctx.deposit, totals.total - totals.packages) : 0
   const exchangeUse = ctx?.exchange ? Math.min(ctx.exchange.credit, Math.max(totals.total - totals.packages - deposit, 0)) : 0
@@ -415,17 +435,20 @@ export default function Pos() {
   const hub = useHub()
   const showImages = Boolean(st.pos_show_images)
   // a table or a tab; an exchange, a quotation, a booking or a job card are counter sales that carry a context
-  const isTable = Boolean(ctx?.open_order_id || ctx?.table || (ctx?.label && !ctx.appointment_id && !ctx.work_order_id && !ctx.online_order_id && !ctx.exchange && !ctx.sales_doc_id))
+  const isTable = tableLike
   const usesStaff = s.has('commissions') || s.has('appointments')
   const tableDirty = isTable && sigOf(lines) !== savedSig
   const canPark = !isTable && (lines.length > 0 || Boolean(ctx?.exchange))
   const canAddItem = online && s.can('catalog.manage')
 
   /** back to an empty till, without asking (after a sale, a park, or once the cashier has confirmed) */
+  /** the order type that was chosen before a table was opened: it comes back when the table is left */
+  const typeBeforeTable = useRef<OrderType | null>(null)
   const reset = () => {
     attempt.current = { sig: '', id: '', refund: '' }
+    if (typeBeforeTable.current) { setOrderType(typeBeforeTable.current); typeBeforeTable.current = null }
     setLines([]); setCustomer(null); setSaleNote(''); setSel(0); setTable(''); setCtx(null); setCoupon(null); setSplitKeys(null); setMsg(null); setDelivery(null)
-    setKept(null); setPlanErr(null); setWarn(null); setSavedSig(sigOf([])); approval.setError(null)
+    setKept(null); setPlanErr(null); setWarn(null); setSavedSig(sigOf([])); approval.setError(null); setSvcOff(false); tipRef.current = null
   }
   const snapshot = (): Held => ({ id: uuid(), at: new Date().toISOString(), lines, customer, note: saleNote || undefined, ctx, delivery, coupon, orderType, table })
   const park = () => { if (!canPark) return; saveHeld([...held, snapshot()]); reset() }
@@ -580,8 +603,10 @@ export default function Pos() {
                discount: 0, tax_rate: it?.tax_rate ?? tenant.vat_rate, note: l.note ?? undefined, fired: Boolean(l.fired),
                modifiers: mods.map((m) => ({ id: m.id, name: m.name, name_ar: m.name_ar, price: m.price })), staff_id: (l.staff_id as string | null) ?? null }
     })
+    const typeBefore = typeBeforeTable.current ?? orderType
     // what was parked took its customer, note and delivery with it; another table's leftovers do not carry over either
     if (parked || isTable) reset()
+    typeBeforeTable.current = typeBefore
     setCtx({ lines: cl, customer: null, open_order_id: o?.id, table: tb, label: o?.label ?? tb?.name ?? label })
     setLines(cl); setSel(0); setOrderType('dine_in'); setTable(tb?.name ?? ''); setSavedSig(sigOf(cl)); setSplitKeys(null)
     if (parked) setMsg(t('The sale that was on screen is parked.'))
@@ -591,19 +616,21 @@ export default function Pos() {
   // the same cart paid the same way keeps its id, so trying again after a lost answer cannot create a second sale
   const attempt = useRef({ sig: '', id: '', refund: '' })
   function buildPayload(tenders: TenderEntry[]) {
-    const sig = JSON.stringify([payLines, customer?.id, tenders, delivery, ctx, coupon])
+    const sig = JSON.stringify([payLines, customer?.id, tenders, delivery, ctx, coupon, tipRef.current])
     if (attempt.current.sig !== sig) attempt.current = { sig, id: uuid(), refund: uuid() }
     return {
       tenant_id: tenant.id, branch_id: s.branch!.id, shift_id: shiftId, client_id: attempt.current.id, customer_id: customer?.id ?? null,
       device_created_at: new Date().toISOString(), catalog_at: catalog?.savedAt ?? null, coupon, note: saleNote.trim() || null,
-      lines: payLines.map((l) => ({ item_id: l.item_id, name: l.item_id ? null : l.name, qty: l.qty, unit_price: l.unit_price, discount: l.discount, note: l.note ?? null,
+      tip: tipRef.current && tipRef.current.amount > 0 ? tipRef.current : undefined,
+      no_service_charge: svcOn && svcOff ? true : undefined,
+      lines: payLines.map((l) => ({ item_id: l.item_id, name: l.item_id ? null : l.name, kind: l.kind, qty: l.qty, unit_price: l.unit_price, discount: l.discount, note: l.note ?? null,
         modifiers: (l.modifiers ?? []).map((m) => m.id), staff_id: l.staff_id ?? null, promo_discount: l.promo_discount ?? 0, customer_package_id: l.customer_package_id ?? null, gift_code: l.gift_code ?? null, serials: l.serials ?? undefined, punch_program_id: l.punch_program_id ?? undefined })),
       kitchen: hasKitchen && !ctx?.open_order_id ? { order_type: tenders.some((x) => x.tender === 'platform') ? 'delivery' : orderType, table_no: orderType === 'dine_in' ? table : null, hub: hubConnected() } : null,
       payments: tenders.map((x) => ({ tender: x.tender, amount: x.amount, reference: x.reference ?? null, method: x.method ?? null })),
       channel_id: tenders.find((x) => x.tender === 'platform')?.channel_id ?? null,
       external_ref: tenders.find((x) => x.tender === 'platform')?.reference ?? null,
       appointment_id: ctx?.appointment_id ?? null, work_order_id: ctx?.work_order_id ?? null,
-      open_order_id: ctx?.open_order_id ?? null, open_order_keys: ctx?.open_order_id ? payLines.map((l) => l.key) : undefined,
+      open_order_id: ctx?.open_order_id ?? null, open_order_keys: ctx?.open_order_id ? payLines.filter((l) => !l.kind).map((l) => l.key) : undefined,
       online_order_id: ctx?.online_order_id ?? null, sales_doc_id: ctx?.sales_doc_id ?? null,
       delivery: delivery ? { address: delivery.address, phone: delivery.phone, note: delivery.note, driver_id: delivery.driver_id, zone_id: delivery.zone_id ?? null } : undefined,
     }
@@ -617,8 +644,14 @@ export default function Pos() {
       lines: payLines.map((l) => ({ name: lineName(l), qty: l.qty, line_total: calcLine(l, tenant.prices_include_tax).total, promo: l.promo_discount ? l.promo_name : undefined })),
       subtotal: totals.net, tax_total: totals.tax, total: totals.total, discount_total: totals.discount + totals.promo,
       payments: [...auto, ...tenders].map((x) => ({ tender: x.tender, amount: x.amount, method: x.method, status: x.tender === 'payment_link' ? 'pending' : 'captured' })),
-      change, customer, note: saleNote.trim() || null, cashier: s.member?.display_name,
+      change, tip: tipRef.current, customer, note: saleNote.trim() || null, cashier: s.member?.display_name,
     }
+  }
+
+  /** Cash changed hands: the drawer on this device's printer opens. With "print after each sale", the receipt goes to that printer too. */
+  function atTheDrawer(receipt: ReceiptData, clientId: string, cashBack = 0) {
+    if (cashBack > 0 || receipt.payments.some((p) => p.tender === 'cash' && p.amount !== 0) || receipt.tip?.tender === 'cash') void openDrawer(clientId)
+    if (autoPrint() && devicePrinter()) setPrinting({ ...receipt, paper: 'hub' })
   }
 
   /** Builds one kitchen ticket per station from the cart (same routing as the cloud) and sends it to the branch hub. */
@@ -632,7 +665,7 @@ export default function Pos() {
       return stations.some((x) => x.id === c?.station_id) ? c!.station_id! : fallback.id
     }
     const groups = new Map<string, CartLine[]>()
-    for (const l of payLines) { if (l.key === 'delivery-fee') continue; const sid = routeOf(l.item_id); groups.set(sid, [...(groups.get(sid) ?? []), l]) }
+    for (const l of payLines) { if (l.key === 'delivery-fee' || l.kind) continue; const sid = routeOf(l.item_id); groups.set(sid, [...(groups.get(sid) ?? []), l]) }
     const tickets = [...groups.entries()].map(([station_id, gl]) => ({
       id: uuid(), station_id, sale_client_id: clientId, order_ref: ref, order_type: orderType, table_no: orderType === 'dine_in' ? table || null : null,
       customer_name: customer?.name ?? null, created_at: new Date().toISOString(),
@@ -645,6 +678,7 @@ export default function Pos() {
   async function finish(tenders: TenderEntry[], change: number, pin?: string, viaDialog = false) {
     setDialog(null); setPickOver(false); setCashBack(0); setPlanErr(null)
     approval.setError(null)
+    if (!viaDialog) tipRef.current = null          // the one-tap buttons take no tip
     setKept(viaDialog && tenders.length ? { tenders, change, due, customerId: customer?.id ?? null } : null)
     // discount above my own limit: ask for a PIN before sending
     const lim = s.limit('sale.discount')
@@ -676,13 +710,15 @@ export default function Pos() {
       catch { approval.setError(t('This sale could not be saved on this device. Nothing was recorded: try again before handing over the goods.')); return }
       const ref = `OFF-${payload.client_id.slice(0, 8).toUpperCase()}`
       sendToHub(payload.client_id, ref)
-      setDone({ receipt: receiptFromCart(tenders, change, ref, true), links: [] })
+      const receipt = receiptFromCart(tenders, change, ref, true)
+      setDone({ receipt, links: [] })
+      atTheDrawer(receipt, payload.client_id)
       afterSale()
     }
     try {
       if (!isCloudUp()) { await offlineSale(); return }
       // the connection can also drop right here: a request without an answer falls back to the offline queue
-      let networkDown = false
+      let networkDown = false, back = 0
       const sale = await approval.run(async (p) => {
         if (p) usedPin = true
         const approver_pin = p ?? pin ?? null
@@ -699,13 +735,15 @@ export default function Pos() {
         }
         if (!ex) return data as Sale
         const r = data as { sale: Sale; cash_back: number }
-        setCashBack(r.cash_back)
+        setCashBack(r.cash_back); back = r.cash_back
         return r.sale
       }).catch((e: unknown) => { approval.setError(t(posError(e))); return null })
       if (networkDown) { reportCloud(false); await offlineSale(); return }
       if (sale) {
         if (payload.kitchen?.hub) sendToHub(payload.client_id, sale.number)
-        setDone({ receipt: { ...receiptFromCart(tenders, change, sale.number, false), created_at: sale.created_at, subtotal: sale.subtotal, tax_total: sale.tax_total, total: sale.total }, links: sale.links ?? [], token: (sale as Sale & { public_token?: string }).public_token })
+        const receipt = { ...receiptFromCart(tenders, change, sale.number, false), created_at: sale.created_at, subtotal: sale.subtotal, tax_total: sale.tax_total, total: sale.total }
+        setDone({ receipt, links: sale.links ?? [], token: (sale as Sale & { public_token?: string }).public_token })
+        atTheDrawer(receipt, payload.client_id, back)
         afterSale()
       }
     } finally { setBusy(false) }
@@ -917,6 +955,8 @@ export default function Pos() {
           <div className="paper-totals">
             {totals.promo > 0 && <div className="promo"><span>{t('Promotions')}</span><span>−{num(totals.promo, d)}</span></div>}
             {totals.discount > 0 && <div><span>{t('Discount')}</span><span>−{num(totals.discount, d)} ({totals.discountPct}%)</span></div>}
+            {svcLine && <div id="svc-row"><span>{t('Service charge')} {svcPct}%{s.can('sale.discount') && <button type="button" className="icon" id="svc-remove" title={t('Remove the service charge from this bill')} aria-label={t('Remove the service charge from this bill')} onClick={() => setSvcOff(true)}><X size={13} /></button>}</span><span>{num(calcLine(svcLine, tenant.prices_include_tax).total, d)}</span></div>}
+            {svcOn && svcOff && <div id="svc-off-row" className="muted"><span>{t('No service charge on this bill')}</span><span><button type="button" className="link" onClick={() => setSvcOff(false)}>{t('Put it back')}</button></span></div>}
             <div><span>{taxLabel(tenant)}</span><span>{num(totals.tax, d)}</span></div>
             {(totals.packages > 0 || deposit > 0) && <div><span>{t('Total')}</span><span>{fmt(totals.total, tenant, lang)}</span></div>}
             {totals.packages > 0 && <div><span>{t('Paid by package')}</span><span>−{num(totals.packages, d)}</span></div>}
@@ -964,7 +1004,8 @@ export default function Pos() {
       {dialog === 'pay' && (
         <PayDialog total={due} tenant={tenant} customer={customer} online={online} creditOffline={s.can('sale.over_credit')} channels={catalog?.channels ?? []} cod={Boolean(delivery)} giftCards={s.has('gift_cards')}
                    points={wantsLoyalty ? points : null} initial={keptFor} covered={pickOver}
-                   onClose={() => setDialog(null)} onConfirm={(tn, ch) => void finish(tn, ch, undefined, true)} onPickCustomer={() => setPickOver(true)} />
+                   tips={Boolean(st.tips_enabled) && !ctx?.exchange} initialTip={tipRef.current}
+                   onClose={() => setDialog(null)} onConfirm={(tn, ch, tip) => { tipRef.current = tip ?? null; void finish(tn, ch, undefined, true) }} onPickCustomer={() => setPickOver(true)} />
       )}
       {dialog === 'qty' && line && (
         <NumberDialog title={t('Quantity')} initial={showQty(line.qty)} onClose={() => setDialog(null)}
@@ -1017,7 +1058,8 @@ export default function Pos() {
           onCreated={(c) => patchCatalog((cur) => ({ ...cur, customers: [...cur.customers.filter((x) => x.id !== c.id), c] }))} />
       )}
       {dialog === 'incoming' && <IncomingOrders orders={incoming} tenant={tenant} onClose={() => setDialog(null)} onChanged={() => void loadIncoming()} onPay={(o) => void payKiosk(o)} />}
-      {dialog === 'tables' && <TablesDialog branchId={s.branch.id} tenant={tenant} onClose={() => setDialog(null)} onOpen={(o, tb, label) => void openTable(o, tb, label)} />}
+      {dialog === 'tables' && <TablesDialog branchId={s.branch.id} tenant={tenant} onClose={() => setDialog(null)} onOpen={(o, tb, label) => void openTable(o, tb, label)}
+        currentId={ctx?.open_order_id} currentDirty={tableDirty} onCurrentChanged={() => { reset(); setMsg(t('That order was moved. Open its table again to carry on.')) }} />}
       {dialog === 'held' && (
         <Modal title={t('Held sales')} onClose={() => setDialog(null)}>
           <div className="stack">
@@ -1077,15 +1119,18 @@ export default function Pos() {
   )
 }
 
-/** Print on the paper the customer asks for: 80 mm, 58 mm or an A4 invoice. The device's usual paper is first. */
-export function PrintButtons({ onPrint }: { onPrint: (paper: '80' | '58' | 'a4') => void }) {
+/** Print on the paper the customer asks for: 80 mm, 58 mm or an A4 invoice. This device's own receipt printer is first when it has one; otherwise its usual paper. */
+export function PrintButtons({ onPrint }: { onPrint: (paper: '80' | '58' | 'a4' | 'hub') => void }) {
   const { t } = useT()
+  useHub()
+  const printer = devicePrinter()
   const def = (() => { try { return (localStorage.getItem('zt.paper') as '80' | '58' | 'a4' | null) ?? '80' } catch { return '80' } })()
   const order = [def, ...(['80', '58', 'a4'] as const).filter((x) => x !== def)]
   return (
     <div className="print-row" role="group" aria-label={t('Print receipt')}>
       <span className="muted small">{t('Print')}</span>
-      {order.map((p, i) => <button key={p} className={i === 0 ? 'primary-outline' : 'ghost'} onClick={() => onPrint(p)}>{p === 'a4' ? t('A4 invoice') : `${p} mm`}</button>)}
+      {printer && <button id="print-hub" className="primary-outline" onClick={() => onPrint('hub')}>{printer.name}</button>}
+      {order.map((p, i) => <button key={p} className={i === 0 && !printer ? 'primary-outline' : 'ghost'} onClick={() => onPrint(p)}>{p === 'a4' ? t('A4 invoice') : `${p} mm`}</button>)}
     </div>
   )
 }
