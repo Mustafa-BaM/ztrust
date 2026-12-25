@@ -88,9 +88,9 @@ assert(await p.locator(`tr:has-text("Noura")`).count() >= 1, 'and Noura is in th
 log('the link works once; the owner sees the new member in the list')
 
 // ---------- a link made for an address is only for that address
-// a role that manages staff or money is not handed out on a bare link
+// only roles that sell, serve or cook are handed out on a bare link
 await p.fill('#inv-name', 'Sara'); await p.selectOption('#inv-role', 'manager'); await p.click('#inv-make')
-await p.getByText('this role manages staff or money', { exact: false }).waitFor()
+await p.getByText("this role needs the person's e-mail", { exact: false }).waitFor()
 assert(await p.locator('#inv-made').count() === 0 && sql(`select count(*) from staff_invites where tenant_id='${T}' and role='manager'`) === '0', 'no manager link without an address')
 await p.fill('#inv-email', sara.toUpperCase()); await p.click('#inv-make')
 await p.locator('#inv-made').waitFor()
