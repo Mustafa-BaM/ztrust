@@ -843,6 +843,7 @@ export const ar: Record<string, string> = {
   'Own delivery': 'توصيل خاص',
   'Customer display': 'شاشة العميل',
   'Gift card': 'بطاقة هدية',
+  'Gift card (amount chosen at sale)': 'بطاقة هدية (المبلغ يُحدَّد عند البيع)',
   'Card code (scan a pre-printed card, or leave empty for a new code)': 'رمز البطاقة (امسح بطاقة مطبوعة، أو اتركه فارغاً لرمز جديد)',
   'No VAT is charged on a gift card; VAT applies when it is spent.': 'لا ضريبة على بيع بطاقة الهدية؛ الضريبة عند استخدامها.',
   'Area, block, street, house, floor': 'المنطقة، القطعة، الشارع، المنزل، الدور',
