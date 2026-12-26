@@ -1,7 +1,7 @@
 import { ArrowRight, CornerDownLeft, FileText, Languages, Package, Palette, PanelLeft, Plus, Search, User, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { LANGS, useT } from '../lib/i18n'
+import { dateLocale, LANGS, useT } from '../lib/i18n'
 import { fmt } from '../lib/money'
 import type { NavItem } from '../lib/nav'
 import { THEMES, usePrefs } from '../lib/prefs'
@@ -61,7 +61,7 @@ export function CommandPalette({ nav, onClose }: { nav: NavItem[]; onClose: () =
       setFound([
         ...((c.data ?? []) as { id: string; name: string; phone: string | null }[]).map((x) => ({ id: `c-${x.id}`, label: x.name, hint: x.phone ?? '', group: t('Customers'), icon: User, run: () => navTo(`/customers?c=${x.id}`) })),
         ...((i.data ?? []) as { id: string; name: string; name_ar: string | null; barcode: string | null; price: number }[]).map((x) => ({ id: `i-${x.id}`, label: lang === 'ar' && x.name_ar ? x.name_ar : x.name, hint: `${x.barcode ?? ''} · ${fmt(x.price, tn, lang)}`, group: t('Products'), icon: Package, run: () => navTo(`/products?q=${encodeURIComponent(x.name)}`) })),
-        ...((sa.data ?? []) as { id: string; number: string; total: number; created_at: string }[]).map((x) => ({ id: `v-${x.id}`, label: x.number, hint: `${fmt(x.total, tn, lang)} · ${new Date(x.created_at).toLocaleDateString()}`, group: t('Invoices'), icon: FileText, run: () => navTo(`/sales?q=${encodeURIComponent(x.number)}`) })),
+        ...((sa.data ?? []) as { id: string; number: string; total: number; created_at: string }[]).map((x) => ({ id: `v-${x.id}`, label: x.number, hint: `${fmt(x.total, tn, lang)} · ${new Date(x.created_at).toLocaleDateString(dateLocale())}`, group: t('Invoices'), icon: FileText, run: () => navTo(`/sales?q=${encodeURIComponent(x.number)}`) })),
         ...((w.data ?? []) as { id: string; number: string; reference: string | null }[]).map((x) => ({ id: `w-${x.id}`, label: x.number, hint: x.reference ?? '', group: t('Orders'), icon: FileText, run: () => navTo(`/orders?q=${encodeURIComponent(x.number)}`) })),
       ])
     }, 180)

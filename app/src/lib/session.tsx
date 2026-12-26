@@ -2,6 +2,7 @@ import type { Session } from '@supabase/supabase-js'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { tx } from './i18n'
 import { isCloudUp, useOnline } from './net'
+import { setServerMoney } from './serverText'
 import { forgetSession, linkType, savedSession, secondStepPending, secondStepState, supabase } from './supabase'
 import { setShopTz } from './tz'
 import type { Branch, Membership, Role, RolePkg, Tenant } from './types'
@@ -164,6 +165,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => { if (branchId) store.set('zt.branch', branchId) }, [branchId])
 
   const member = memberships.find((m) => m.tenant_id === tenantId) ?? null
+  setServerMoney(member?.tenants ?? null)
   const role = member?.role ?? null
   const curBranch = branches.find((b) => b.id === branchId) ?? null
   setShopTz(curBranch?.timezone)

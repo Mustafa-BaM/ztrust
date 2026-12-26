@@ -57,6 +57,15 @@ and `select public.staff_invite_info(repeat('0', 48))->>'status'` is `unknown`.
 With e-mail confirmation on, add `<app address>/join/*` to Authentication → URL configuration → Redirect URLs, so that an invitation
 confirmed on another device ends at the invitation.
 
+`part63.sql` (migration 0063: speed as data grows, deposits in the payment reports, and rights) needs part 62. Run it as one transaction, outside
+busy hours: it adds indexes, and a table cannot be written while its index is built (seconds on a small database). Running it twice changes
+nothing. The app that goes with it also works without it. It adds indexes on links between records; rewrites the read rules so that rights are looked
+up once per query (who reads what stays the same, except that a deposit on a work order can now be read by whoever may read the work order, so the
+payment reports count it); recreates four report views; closes `promo_allowance`, `role_has` and `role_limit` to the app; and checks a staff link
+without an address again when it is used.
+After it: `select count(*) from pg_policy where polcmd = 'r' and polrelid = 'public.sales'::regclass and pg_get_expr(polqual, polrelid) ~ 'my_branch_ids'` is 1,
+and `select reloptions from pg_class where relname in ('v_daily_sales','v_hourly_sales','v_rep_sales','v_rep_customer_sales')` shows `security_invoker=true` four times.
+
 After part 50, and after every part applied later, this must return no rows. A row means a later change brought back a function
 that checks approval PINs against the staff table, where the hash no longer is, and approvals by PIN would be refused:
 `select proname from pg_proc where pronamespace = 'public'::regnamespace and prosrc ~ 'crypt\(p_pin, m\.pin_hash\)';`

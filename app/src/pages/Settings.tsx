@@ -21,7 +21,7 @@ import { DevicePrinter, ReceiptPrinters } from './settings/Printers'
 import { ModuleSettings, StaffExtras, TablesSetup } from './settings/ModuleSettings'
 import { RulesSettings } from './settings/Rules'
 import { ZonesAndChecklists } from './settings/Zones'
-import { Msg, badNote, copyText, failNote, okNote, refused, type Note } from './settings/shared'
+import { Msg, ServiceOff, badNote, copyText, failNote, okNote, refused, type Note } from './settings/shared'
 import { RECEIPT_FONTS } from '../components/Receipt'
 
 const MODULES: Record<string, string> = {
@@ -766,7 +766,7 @@ function BranchHub() {
             onBlur={(e) => { const v = e.target.value.trim(); if (!v) setNote(badNote(t('Enter the hub name.'))); else if (v !== h.name) void patch(h, { name: v }) }} />
             <span className="muted small">{h.version ? `v${h.version}` : ''}</span></span>
           <span className="row">
-            <span className={`pill ${h.is_active && online(h) ? '' : 'warn'}`}>{!h.is_active ? t('Switched off') : online(h) ? t('Online') : h.last_seen_at ? `${t('Last seen')} ${new Date(h.last_seen_at).toLocaleString()}` : t('Not started yet')}</span>
+            <span className={`pill ${h.is_active && online(h) ? '' : 'warn'}`}>{!h.is_active ? t('Switched off') : online(h) ? t('Online') : h.last_seen_at ? `${t('Last seen')} ${new Date(h.last_seen_at).toLocaleString(dateLocale())}` : t('Not started yet')}</span>
             <button type="button" id={`hub-act-${h.id}`} className={`ghost small ${h.is_active ? 'danger' : ''}`} onClick={() => void setActive(h, !h.is_active)}>{h.is_active ? t('Switch off') : t('Switch on')}</button>
           </span>
         </li>))}</ul>}
@@ -1020,6 +1020,7 @@ function Delivery() {
     <section className="stack">
       <div className="card">
         <h2>{t('Delivery platforms')}</h2>
+        <ServiceOff fn="delivery-webhook" text={t('Orders from delivery platforms do not arrive by themselves yet. Until this is switched on, enter them at the till with the platform as the channel.')} />
         <p className="muted small">{t('Each platform gets its own receivable: orders post to it, and the platform payout clears it with the commission booked as an expense. Orders can arrive automatically by webhook or be keyed at the POS with the platform as the payment method.')}</p>
         {rows.length > 0 && (
           <div className="table-wrap"><table className="list">

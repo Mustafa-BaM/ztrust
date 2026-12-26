@@ -261,6 +261,12 @@ select pg_temp.as_user('C');
 insert into mx select 'job', (public.save_work_order(jsonb_build_object('branch_id', pg_temp.v('b'), 'kind', 'job', 'customer_id', pg_temp.v('cust'), 'tags', '101-106',
   'lines', jsonb_build_array(jsonb_build_object('item_id', pg_temp.v('shirt'), 'qty', 5), jsonb_build_object('item_id', pg_temp.v('suit'), 'qty', 1)))))->>'id';
 select public.take_deposit(pg_temp.v('job')::uuid, 'cash', 2000, null, public.open_shift(pg_temp.v('b')::uuid, 0));
+-- the deposit is money in the drawer: the person who may read the job reads its payment, and the payment reports count it
+do $$ begin
+  assert (select sum(amount) from payments where work_order_id = pg_temp.v('job')::uuid) = 2000, 'the deposit can be read';
+  assert (select sum(amount) from v_rep_payments where tenant_id = pg_temp.v('t')::uuid and tender = 'cash')
+       = (select sum(p.amount) from payments p where p.tenant_id = pg_temp.v('t')::uuid and p.tender = 'cash'), 'the payments report has every cash payment';
+end $$;
 select public.set_work_order_status(pg_temp.v('job')::uuid, 'ready');
 -- collected: 5.500 total, 2.000 deposit applied automatically, 3.500 card
 select pg_temp.sell(jsonb_build_array(jsonb_build_object('item_id', pg_temp.v('shirt'), 'qty', 5), jsonb_build_object('item_id', pg_temp.v('suit'), 'qty', 1)),

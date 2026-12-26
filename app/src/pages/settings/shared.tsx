@@ -1,7 +1,8 @@
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useT } from '../../lib/i18n'
 import { useSession } from '../../lib/session'
-import { friendly } from '../../lib/supabase'
+import { friendly, supabaseUrl } from '../../lib/supabase'
 
 /** A message shown beside the control that caused it. `upgrade` adds the way to the packages. */
 export interface Note { ok: boolean; text: string; upgrade?: boolean }
@@ -55,3 +56,21 @@ export function Msg({ note, className }: { note: Note | null; className?: string
 }
 
 export { copyText } from '../../lib/supabase'
+
+/**
+ * Says so when the server function a panel depends on is not published on this installation: what is set up is kept, but nothing moves yet.
+ * The gateway itself answers for a missing function; a published one refuses a call without its key, which also means it is there.
+ */
+export function ServiceOff({ fn, text }: { fn: string; text: string }) {
+  const [off, setOff] = useState(false)
+  useEffect(() => {
+    let live = true
+    fetch(`${supabaseUrl}/functions/v1/${fn}`).then(async (r) => {
+      if (r.status !== 404) return
+      const b = await r.json().catch(() => null) as { message?: string } | null
+      if (live && /function was not found/i.test(b?.message ?? '')) setOff(true)
+    }).catch(() => { /* offline: nothing to say */ })
+    return () => { live = false }
+  }, [fn])
+  return off ? <p className="amber-note" role="status" data-service-off={fn}>{text}</p> : null
+}

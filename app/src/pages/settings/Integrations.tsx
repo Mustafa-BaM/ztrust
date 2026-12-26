@@ -2,10 +2,10 @@ import { Copy, KeyRound, Pencil, Plus, Send, Trash2, Webhook } from 'lucide-reac
 import { useCallback, useEffect, useState } from 'react'
 import { useConfirm } from '../../components/Confirm'
 import { Empty, Modal } from '../../components/ui'
-import { rn, useT } from '../../lib/i18n'
+import { dateLocale, rn, useT } from '../../lib/i18n'
 import { useSession } from '../../lib/session'
 import { rpc, supabase, supabaseUrl } from '../../lib/supabase'
-import { Msg, copyText, failNote, okNote, type Note } from './shared'
+import { Msg, ServiceOff, copyText, failNote, okNote, type Note } from './shared'
 
 interface EventType { key: string; name_en: string; name_ar: string }
 interface Endpoint { id: string; name: string; url: string; events: string[]; is_active: boolean; created_at: string; last_status: number | null; last_at: string | null; failures: number }
@@ -111,6 +111,7 @@ function Webhooks() {
       <div className="row between wrap"><h2><Webhook size={18} aria-hidden="true" /> {t('Webhooks')}</h2>
         <button className="primary" onClick={() => setForm('new')}><Plus size={16} />{t('Add webhook')}</button></div>
       <p className="muted small">{t('Z Trust sends each event as a signed POST request, and retries for about 15 hours if your system is down.')}</p>
+      <ServiceOff fn="dispatch-events" text={t('This connection is not switched on for this installation yet, so nothing is sent or received. What you set up here is kept and starts working once it is on.')} />
       <Msg note={msg} />
       {list.length === 0 ? <Empty title={t('No webhooks yet')} hint={t('Add the webhook URL from your n8n workflow to start receiving events.')} /> : (
         <div className="table-wrap"><table className="list">
@@ -119,7 +120,7 @@ function Webhooks() {
             <tr key={e.id} className={sel === e.id ? 'sel' : ''} onClick={() => setSel(e.id)}>
               <td><b>{e.name}</b></td><td className="small mono wrap-any">{e.url}</td>
               <td className="small">{e.events.map((k) => types.find((x) => x.key === k)).filter(Boolean).map((x) => nm(x!)).join(' · ')}</td>
-              <td className="small">{e.last_at ? <>{e.last_status ?? '—'} · {new Date(e.last_at).toLocaleString()}</> : '—'}{e.failures > 0 && <span className="pill warn">{t('{n} failed in a row', { n: e.failures })}</span>}</td>
+              <td className="small">{e.last_at ? <>{e.last_status ?? '—'} · {new Date(e.last_at).toLocaleString(dateLocale())}</> : '—'}{e.failures > 0 && <span className="pill warn">{t('{n} failed in a row', { n: e.failures })}</span>}</td>
               <td><button role="switch" aria-checked={e.is_active} aria-label={t('Active')} className={`switch ${e.is_active ? 'on' : ''}`}
                 onClick={(ev) => { ev.stopPropagation(); void run(() => rpc('save_webhook', { p_tenant: tn.id, p: { id: e.id, url: e.url, events: e.events, is_active: !e.is_active } }), e.is_active ? t('Webhook paused') : t('Webhook active')) }}><i /></button></td>
               <td><div className="row end nowrap">
@@ -141,7 +142,7 @@ function Webhooks() {
                 <tr key={d.id}><td className="mono small">{d.id}</td><td className="mono small">{d.event}</td>
                   <td><span className={`pill dl-${d.status}`}>{t({ pending: d.attempts ? 'Retrying' : 'Queued', sending: 'Sending', sent: 'Delivered', dead: 'Gave up' }[d.status] ?? d.status)}</span></td>
                   <td className="num">{d.attempts}</td><td className="small">{d.response_code ?? ''} {d.last_error && <span className="muted">{d.last_error}</span>}</td>
-                  <td className="small">{new Date(d.sent_at ?? d.created_at).toLocaleString()}</td></tr>))}</tbody>
+                  <td className="small">{new Date(d.sent_at ?? d.created_at).toLocaleString(dateLocale())}</td></tr>))}</tbody>
             </table></div>)}
         </>
       )}
@@ -237,6 +238,7 @@ function ApiKeys() {
     <div className="card">
       <h2><KeyRound size={18} aria-hidden="true" /> {t('API keys')}</h2>
       <p className="muted small">{t('Read-only access for n8n, Power BI, your ERP or a website. Each key sees only this business.')}</p>
+      <ServiceOff fn="public-api" text={t('This connection is not switched on for this installation yet, so nothing is sent or received. What you set up here is kept and starts working once it is on.')} />
       <form className="row wrap" onSubmit={create}>
         <input id="key-name" aria-label={t('Name')} placeholder={t('Key name, e.g. n8n reports')} value={name} onChange={(e) => setName(e.target.value)} />
         {SCOPES.map((sc) => <label key={sc} className="check"><input type="checkbox" checked={scopes.includes(sc)} onChange={(e) => setScopes(e.target.checked ? [...scopes, sc] : scopes.filter((x) => x !== sc))} />{t(SCOPE_LABEL[sc])}</label>)}
@@ -249,7 +251,7 @@ function ApiKeys() {
           <tbody>{keys.map((k) => (
             <tr key={k.id} className={k.revoked_at ? 'muted' : ''}><td>{k.name}</td><td className="mono small">{k.prefix}_…</td>
               <td className="small">{k.scopes.map((x) => t(SCOPE_LABEL[x] ?? x)).join(' · ')}</td>
-              <td className="small">{k.last_used_at ? new Date(k.last_used_at).toLocaleString() : '—'}</td>
+              <td className="small">{k.last_used_at ? new Date(k.last_used_at).toLocaleString(dateLocale()) : '—'}</td>
               <td><div className="row end">{k.revoked_at ? <span className="pill cancelled">{t('Revoked')}</span>
                 : <button id={`key-revoke-${k.id}`} className="ghost small danger" onClick={() => void revoke(k)}>{t('Revoke')}</button>}</div></td></tr>))}</tbody>
         </table></div>)}

@@ -42,7 +42,9 @@ Demo logins: `cafe@demo.ztrust` / `Secret#2026` (others seeded the same way).
 - Money is integer minor units (`bigint`); KWD has 3 decimals. Front-end rounding (`pgRound`) must match Postgres `round`.
 - New enum values go in their **own** migration file.
 - Default privileges revoke EXECUTE: every new RPC needs `grant execute … to authenticated`.
-- RLS on every table; reads via `can_see_branch(tenant_id, branch_id)` / `is_member`. Writes go through `security definer` RPCs that call `_require(tenant, perm, value, pin)`.
+- RLS on every table; read rules use the set form, looked up once per query: `(tenant_id, branch_id) in (select b.tenant_id, b.branch_id from my_branch_ids() b)`, `tenant_id in (select my_tenant_ids())`, `tenant_id in (select my_tenants_with('perm'))`. Never `has_perm`/`can_see_branch` per row on a table that grows.
+- Every foreign key to a table that grows needs an index starting with that column.
+- Writes go through `security definer` RPCs that call `_require(tenant, perm, value, pin)`.
 - Errors: `ZT401` approval needed (POS shows a PIN prompt), `ZT403` denied, `ZT422` validation, `ZT423` period closed.
 - Accounting: post with `_post` / `_post_ex` (balanced or it raises); journal entries are hash-chained and sealed — never update journal lines. New system accounts: insert into `coa_template` **and** into `accounts` for existing tenants.
 - New permissions: `permission_catalog` + `role_templates.perms` + `role_permissions` for existing roles (only the new ones).

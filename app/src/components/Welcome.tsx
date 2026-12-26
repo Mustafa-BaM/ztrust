@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { PROFILE_FAMILY, PROFILE_PITCH, profileIcon, welcomeSteps } from '../lib/business'
 import { useT } from '../lib/i18n'
 import { useSession } from '../lib/session'
-import { rpc, supabase } from '../lib/supabase'
+import { friendly, rpc, supabase } from '../lib/supabase'
 
 const read = (k: string) => { try { return JSON.parse(localStorage.getItem(k) ?? 'null') } catch { return null } }
 const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* private mode */ } }
@@ -44,7 +44,7 @@ export default function Welcome() {
       if (load) { const r = await rpc<{ items: number }>('load_demo_data', { p_tenant: tn.id }); setMsg(t('{n} sample items added.').replace('{n}', String(r.items))) }
       else { const r = await rpc<number>('clear_demo_data', { p_tenant: tn.id }); setMsg(t('{n} sample items hidden.').replace('{n}', String(r))) }
       await s.reload()
-    } catch (e) { setMsg((e as Error).message) } finally { setBusy(false) }
+    } catch (e) { setMsg(t(friendly((e as Error).message ?? ''))) } finally { setBusy(false) }
   }
 
   return (

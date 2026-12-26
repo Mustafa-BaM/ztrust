@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ar } from './ar'
+import { fillServer, serverText } from './serverText'
 
 /** The languages the app ships in. English is the source text; Arabic is bundled; the rest load on demand. */
 export const LANGS = [
@@ -58,8 +59,19 @@ export const printLabel = (mode: PrintLangs, en: string, native: string, arabic:
 let cur: { lang: Lang; dict: Dict } = { lang: 'en', dict: {} }
 /** Development only: strings asked for that the loaded dictionary does not have, read by the translation check. */
 const miss = (s: string, d: Dict) => { if (import.meta.env.DEV && s && !(s in d) && Object.keys(d).length) { const w = window as unknown as { __ztMiss?: Set<string> }; (w.__ztMiss ??= new Set()).add(s) } }
+/** A refusal of the database in words, in the language on screen; null when the text is not one of its own. */
+const said = (s: string, lang: Lang, d: Dict): string | null => {
+  const hit = s ? serverText(s) : null
+  return hit && fillServer(d[hit.said] ?? hit.said, hit.vars, lang, (v) => d[v] ?? v)
+}
 /** Translate outside a component (label maps, helpers). Follows the language on screen. */
-export const tx = (s: string): string => { if (cur.lang === 'en') return s; miss(s, cur.dict); return cur.dict[s] ?? s }
+export const tx = (s: string): string => {
+  const own = cur.dict[s]
+  if (own !== undefined) return own
+  const sv = said(s, cur.lang, cur.dict)
+  if (sv === null && cur.lang !== 'en') miss(s, cur.dict)
+  return sv ?? s
+}
 /** Reference data that ships in English and Arabic (accounts, modules, roles, plans): Arabic uses its own column, other languages the dictionary. */
 export const rn = (en: string | null | undefined, arName?: string | null): string => (cur.lang === 'ar' ? arName || en || '' : tx(en ?? ''))
 export const countryName = (code: string, lang: string): string => {
@@ -92,11 +104,11 @@ export function LangProvider({ children }: { children: ReactNode }) {
   const setLang = useCallback((l: Lang) => { setLangState(l); try { localStorage.setItem('zt.lang', l) } catch { /* private mode */ } }, [])
   cur = { lang: loaded, dict }
   const t = useCallback((s: string, vars?: Record<string, string | number>) => {
-    miss(s, dict)
-    let out = dict[s] ?? s
+    let out = dict[s] ?? said(s, loaded, dict)
+    if (out === null) { miss(s, dict); out = s }
     if (vars) for (const [k, v] of Object.entries(vars)) out = out.replaceAll(`{${k}}`, String(v))
     return out
-  }, [dict])
+  }, [dict, loaded])
   const value = useMemo(() => ({ lang, dir: dir as 'ltr' | 'rtl', setLang, t }), [lang, dir, setLang, t])
   return <LangCtx.Provider value={value}>{children}</LangCtx.Provider>
 }

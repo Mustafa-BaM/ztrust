@@ -4,7 +4,7 @@ import { CheckCircle2, Download, FilePlus2, Lock, LockOpen, RotateCcw, ShieldAle
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { QuickAdd } from '../components/QuickAdd'
 import { Empty, Modal, useApproval } from '../components/ui'
-import { dateSpan, loc, rn, useName, useT } from '../lib/i18n'
+import { dateLocale, dateSpan, loc, rn, useName, useT } from '../lib/i18n'
 import { fmt, num as plain, toMinor } from '../lib/money'
 
 /** Display figures with thousands separators; CSV exports use plain() so Excel reads them as numbers. */
@@ -325,7 +325,7 @@ function Journal() {
                     <table className="list compact"><tbody>{[...e.journal_lines].sort((a, b) => a.id - b.id).map((l) => (
                       <tr key={l.id}><td className={l.credit ? 'indent' : ''}>{aname(l.account_id)}</td><td className="num">{l.debit ? num(l.debit, d) : ''}</td><td className="num">{l.credit ? num(l.credit, d) : ''}</td></tr>))}</tbody></table>
                     <div className="row between wrap small muted">
-                      <span>{t('Posted')} {new Date(e.created_at).toLocaleString()} · {people[e.created_by ?? ''] ?? t('System')}{e.approved_by ? ` · ${t('Approved by')} ${people[e.approved_by] ?? '…'}` : ''}</span>
+                      <span>{t('Posted')} {new Date(e.created_at).toLocaleString(dateLocale())} · {people[e.created_by ?? ''] ?? t('System')}{e.approved_by ? ` · ${t('Approved by')} ${people[e.approved_by] ?? '…'}` : ''}</span>
                       {e.source_type === 'manual' && s.can('finance.post') && <button className="ghost small" onClick={() => setReverse(e)}><RotateCcw size={15} />{t('Reverse')}</button>}
                     </div>
                   </td></tr>)}
@@ -982,7 +982,7 @@ function Periods() {
             <div key={p.key} className={`period ${c ? 'closed' : ''}`}>
               <div className="period-name">{new Date(p.y, p.m - 1, 1).toLocaleDateString(loc(lang), { month: 'long', year: 'numeric' })}</div>
               <div className="period-state">{c ? <><Lock size={15} />{t('Closed')}</> : p.current ? <><LockOpen size={15} />{t('In progress')}</> : <><LockOpen size={15} />{t('Open')}</>}</div>
-              {c && <div className="muted small">{people[c.closed_by] ?? '…'} · {new Date(c.closed_at).toLocaleDateString()}</div>}
+              {c && <div className="muted small">{people[c.closed_by] ?? '…'} · {new Date(c.closed_at).toLocaleDateString(dateLocale())}</div>}
               {!c && !p.current && s.can('finance.close') && <button className="small" onClick={async () => { const r = await approval.run(() => rpc('close_period', { p_tenant: tn.id, p_year: p.y, p_month: p.m }).then(() => true)); if (r) await load() }}>{t('Close period')}</button>}
               {c && s.role === 'owner' && <button className="ghost small" onClick={() => setReopen(p)}>{t('Reopen')}</button>}
             </div>)

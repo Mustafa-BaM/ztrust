@@ -3,7 +3,7 @@ import { useConfirm } from '../components/Confirm'
 import { QuickAdd } from '../components/QuickAdd'
 import { Statement } from '../components/Statement'
 import { Empty, Modal, useApproval } from '../components/ui'
-import { useName, useT } from '../lib/i18n'
+import { dateLocale, useName, useT } from '../lib/i18n'
 import { fmt, num, toMinor } from '../lib/money'
 import { useSession } from '../lib/session'
 import { fetchAll, parseError, rpc, supabase } from '../lib/supabase'
@@ -78,7 +78,7 @@ function Orders() {
             const got = (r.purchase_order_lines ?? []).reduce((a, l) => a + Number(l.received_qty), 0)
             return (
               <tr key={r.id} tabIndex={0} onClick={() => setOpen(r)} onKeyDown={(e) => { if (e.key === 'Enter') setOpen(r) }}>
-                <td className="mono">{r.number}</td><td>{r.suppliers?.name}</td><td>{new Date(r.created_at).toLocaleDateString()}</td>
+                <td className="mono">{r.number}</td><td>{r.suppliers?.name}</td><td>{new Date(r.created_at).toLocaleDateString(dateLocale())}</td>
                 <td><span className={`pill po-${r.status}`}>{t(STATUS[r.status])}</span></td>
                 <td className="num">{fmt(r.total, tn, lang)}</td><td className="num">{ordered ? `${Math.round((got / ordered) * 100)}%` : '—'}</td>
               </tr>)

@@ -3,7 +3,7 @@ import { Trash2 } from 'lucide-react'
 import { useConfirm } from '../../components/Confirm'
 import { fontStack } from '../../components/Receipt'
 import { askHub, autoPrint, choosePrinter, chosenPrinter, devicePrinter, setAutoPrint, useHub } from '../../lib/hub'
-import { useName, useT } from '../../lib/i18n'
+import { dateLocale, useName, useT } from '../../lib/i18n'
 import { receiptBitmap } from '../../lib/receiptCanvas'
 import { useSession } from '../../lib/session'
 import { supabase, uuid } from '../../lib/supabase'
@@ -149,7 +149,7 @@ export function DevicePrinter() {
           <div className="r-row"><span>{t('Paper')}</span><span>{ready?.width} mm</span></div>
           <div className="r-row"><span>{t('Cash drawer')}</span><span>{ready?.has_drawer ? t('Yes') : t('No')}</span></div>
           <hr />
-          <div className="r-center"><div>{new Date().toLocaleString()}</div></div>
+          <div className="r-center"><div>{new Date().toLocaleString(dateLocale())}</div></div>
         </div>
       </div>
     </div>

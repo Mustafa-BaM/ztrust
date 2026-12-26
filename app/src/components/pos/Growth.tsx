@@ -1,6 +1,6 @@
 import { Check, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { useName, useT } from '../../lib/i18n'
+import { dateLocale, useName, useT } from '../../lib/i18n'
 import { fmt, num, toMinor } from '../../lib/money'
 import { useSession } from '../../lib/session'
 import { parseError, rpc, supabase } from '../../lib/supabase'
@@ -113,7 +113,7 @@ export function IncomingOrders({ orders, tenant, onClose, onChanged, onPay }: {
         {orders.map((o) => (
           <div key={o.id} className="card incoming">
             <div className="row between"><b>#{o.number} · {o.source === 'qr' ? `${t('Table')} ${o.table_id ? tables[o.table_id] ?? '' : ''}` : t('Kiosk')}</b>
-              <span className="muted small">{new Date(o.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{o.name ? ` · ${o.name}` : ''}</span></div>
+              <span className="muted small">{new Date(o.created_at).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' })}{o.name ? ` · ${o.name}` : ''}</span></div>
             <ul className="plain-list">{o.lines.map((l, i) => <li key={i}>{Number(l.qty)}× {nameOf(l)}{l.note ? ` · ${l.note}` : ''}</li>)}</ul>
             {o.note && <p className="muted small">» {o.note}</p>}
             <div className="row between"><b>{fmt(o.total, tenant, lang)}</b>

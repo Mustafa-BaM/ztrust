@@ -50,6 +50,7 @@ export default function Join() {
   if (info === null) return (
     <div className="page center-card"><div className="card stack">
       <h1>{t('This invitation could not be opened')}</h1><p className="muted">{t('Check the connection and open the link again.')}</p>
+      <div className="row"><button className="primary" onClick={() => window.location.reload()}>{t('Try again')}</button><button className="ghost" onClick={home}>{t('Not now')}</button></div>
     </div></div>)
   if (info.status !== 'open') return (
     <div className="page center-card"><div className="card stack" id="join-closed">

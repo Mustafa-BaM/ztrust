@@ -93,7 +93,7 @@ export default function Subscription() {
     } catch (e) { setMsg({ ok: false, text: t(friendly((e as Error).message)) }) } finally { setBusy(null) }
   }
   async function cancel() {
-    setBusy('cancel'); try { await rpc('cancel_plan_request', { p_tenant: tn.id }); setMsg(null); await load() } catch (e) { setMsg({ ok: false, text: (e as Error).message }) } finally { setBusy(null) }
+    setBusy('cancel'); try { await rpc('cancel_plan_request', { p_tenant: tn.id }); setMsg(null); await load() } catch (e) { setMsg({ ok: false, text: t(friendly((e as Error).message ?? '')) }) } finally { setBusy(null) }
   }
 
   if (!st) return <div className="page"><h1>{t('Subscription')}</h1><p className="muted">{t('Loading…')}</p></div>
