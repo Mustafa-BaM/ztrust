@@ -158,7 +158,7 @@ Deploy the database to a cloud project with `npx supabase db push` **after revie
 
 Staff join with a link the owner or a manager makes in Settings → Staff (`create_staff_invite`): it works once, for 7 days, the database keeps only its fingerprint, and it needs no invitation e-mail and no edge function. A person who has no account yet still makes one, so with e-mail confirmation on the project must be able to send the confirmation e-mail (SMTP). Only roles that sell, serve or cook can be given on a link without an address; every other role must carry the person's e-mail, and that address must be confirmed before joining; open invitations count toward the package's number of users. For an invitation confirmed on another device, add `<app address>/join/*` to the allowed redirect addresses of the Supabase project (Authentication → URL configuration).
 
-Edge functions: `supabase functions deploy payment-webhook --no-verify-jwt` (set `PAYMENT_WEBHOOK_SECRET`); `.github/workflows/deploy-functions.yml` publishes all of them once the repository has the `SUPABASE_ACCESS_TOKEN` secret and the `SUPABASE_PROJECT_REF` variable.
+Edge functions: `supabase functions deploy payment-webhook --no-verify-jwt` (set `PAYMENT_WEBHOOK_SECRET`); `.github/workflows/deploy-functions.yml` publishes all of them once the repository has the `SUPABASE_ACCESS_TOKEN` secret (another project: also the variable `SUPABASE_PROJECT_REF`).
 
 ## Tests
 

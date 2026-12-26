@@ -3,6 +3,7 @@ import { LangPicker } from '../components/LangPicker'
 import AuthHero from '../components/AuthHero'
 import { Logo } from '../components/ui'
 import { useT } from '../lib/i18n'
+import { LEAKED, isLeaked } from '../lib/leaked'
 import { authMessage, isConfigured, legalReady, linkFailed, siteUrl, supabase } from '../lib/supabase'
 
 type Mode = 'signin' | 'signup' | 'forgot'
@@ -28,6 +29,8 @@ export default function Login({ notice }: { /** shown above the form, e.g. the i
     } else if (mode === 'signin') {
       const r = await supabase.auth.signInWithPassword({ email, password })
       if (r.error) setMsg({ ok: false, text: t(authMessage(r.error)), next: r.error.code === 'email_not_confirmed' ? 'resend' : r.error.code === 'invalid_credentials' ? 'reset' : undefined })
+    } else if (await isLeaked(password)) {
+      setMsg({ ok: false, text: t(LEAKED) })
     } else {
       const r = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: back } })
       // an address that already has an account: an error, or (with e-mail confirmation on) an "ok" with no identities and no e-mail sent

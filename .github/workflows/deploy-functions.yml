@@ -1,6 +1,6 @@
 # Publishes the server functions (the read API, the delivery and payment hooks, the webhook sender) to the Supabase project.
-# Needs one repository secret, SUPABASE_ACCESS_TOKEN (Supabase dashboard → Account → Access tokens),
-# and one repository variable, SUPABASE_PROJECT_REF (the project's reference, the first part of its address).
+# Needs one repository secret, SUPABASE_ACCESS_TOKEN (Supabase dashboard → Account → Access tokens).
+# For another project, set the repository variable SUPABASE_PROJECT_REF (the first part of the project's address).
 # Runs when a function changes on the deployed branch. The "Run workflow" button in the Actions tab shows only
 # when this file is also on the repository's default branch.
 # Every function here refuses a call without its own key: the two that use a shared secret answer 401 until that secret is set
@@ -17,11 +17,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-      PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+      PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF || 'xmjoqkuelerctfjqmsqo' }}
     steps:
       - name: Check the settings
         run: |
-          [ -n "$SUPABASE_ACCESS_TOKEN" ] && [ -n "$PROJECT_REF" ] || { echo "::error::Set the secret SUPABASE_ACCESS_TOKEN and the variable SUPABASE_PROJECT_REF (Settings → Secrets and variables → Actions)."; exit 1; }
+          [ -n "$SUPABASE_ACCESS_TOKEN" ] || { echo "::error::Set the secret SUPABASE_ACCESS_TOKEN (Settings → Secrets and variables → Actions)."; exit 1; }
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with: { version: latest }

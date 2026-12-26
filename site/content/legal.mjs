@@ -32,6 +32,7 @@ export default {
         ['What is kept on your device', [
           'The app keeps on your device what it needs to work: that you are signed in, your language and display choices, a copy of your catalogue, and sales made while offline until they are sent. We use no advertising cookies and no visitor tracking on the app or on this website.',
           'The app and this website load their fonts from Google Fonts, so your browser contacts Google when it opens them.',
+          'When you choose a new password, the app asks haveibeenpwned.com whether it is in public lists of leaked passwords. Only the first 5 of the 40 characters of a fingerprint of the password are sent, never the password.',
         ]],
         ['Who else handles the information', [
           'We use service providers to run Z Trust: Supabase (database, sign-in and file storage) and Cloudflare (delivery of the app and this website). They act on our instructions. Backup copies, when taken, are encrypted.',
@@ -123,6 +124,7 @@ export default {
         ['ما يُحفظ على جهازك', [
           'يحفظ التطبيق على جهازك ما يحتاجه ليعمل: أنك مسجّل الدخول، واختياراتك للغة والعرض، ونسخة من قائمة أصنافك، والمبيعات التي تمت بلا إنترنت إلى أن تُرسَل. لا نستخدم ملفات ارتباط إعلانية ولا تتبّعاً للزوار، لا في التطبيق ولا في هذا الموقع.',
           'يحمّل التطبيق وهذا الموقع خطوطهما من Google Fonts، فيتصل متصفحك بـGoogle عند فتحهما.',
+          'عند اختيار كلمة مرور جديدة، يسأل التطبيق موقع haveibeenpwned.com هل هي ضمن قوائم عامة لكلمات مرور مسرّبة. يُرسل أول 5 خانات فقط من 40 خانة من بصمة كلمة المرور، ولا تُرسل كلمة المرور نفسها أبداً.',
         ]],
         ['من يعالج المعلومات غيرنا', [
           'نستعين بمزوّدي خدمات لتشغيل «زد ترست»: Supabase (قاعدة البيانات وتسجيل الدخول وتخزين الملفات) وCloudflare (إيصال التطبيق وهذا الموقع). يعملون وفق تعليماتنا. النسخ الاحتياطية، عند أخذها، تكون مشفّرة.',

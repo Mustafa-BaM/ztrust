@@ -2,6 +2,7 @@ import { useState } from 'react'
 import AuthHero from '../components/AuthHero'
 import { Logo } from '../components/ui'
 import { useT } from '../lib/i18n'
+import { LEAKED, isLeaked } from '../lib/leaked'
 import { useSession } from '../lib/session'
 import { authMessage, supabase } from '../lib/supabase'
 
@@ -14,6 +15,7 @@ export default function NewPassword() {
   const [err, setErr] = useState<string | null>(null)
   async function save(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setErr(null)
+    if (await isLeaked(password)) { setBusy(false); setErr(t(LEAKED)); return }
     const r = await supabase.auth.updateUser({ password })
     setBusy(false)
     if (r.error) setErr(t(authMessage(r.error))); else s.passwordSet()

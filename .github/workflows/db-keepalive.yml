@@ -1,5 +1,5 @@
 # Keeps the free Supabase project awake (free projects pause after 7 days without database activity).
-# Uses only the public URL and publishable key, stored as repository variables.
+# Uses only the public URL and publishable key; needs no setting.
 # Scheduled workflows run only from the repository's default branch.
 name: db-keepalive
 on:
@@ -10,8 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Query the database through the public API
+        env:   # both are public (they are in the app itself); a repository variable of the same name takes their place
+          URL: ${{ vars.SUPABASE_URL || 'https://xmjoqkuelerctfjqmsqo.supabase.co' }}
+          KEY: ${{ vars.SUPABASE_ANON_KEY || 'sb_publishable_KGQveOKEMmALcDY8yxE1CA_sR7Cy2JX' }}
         run: |
-          [ -n "${{ vars.SUPABASE_URL }}" ] && [ -n "${{ vars.SUPABASE_ANON_KEY }}" ] || { echo "::error::Set the repository variables SUPABASE_URL and SUPABASE_ANON_KEY (Settings → Secrets and variables → Actions → Variables)."; exit 1; }
-          curl -fsS -X POST "${{ vars.SUPABASE_URL }}/rest/v1/rpc/menu_info" \
-            -H "apikey: ${{ vars.SUPABASE_ANON_KEY }}" -H "Content-Type: application/json" \
+          curl -fsS -X POST "$URL/rest/v1/rpc/menu_info" -H "apikey: $KEY" -H "Content-Type: application/json" \
             -d '{"p_slug":"keepalive","p_table":null}' -o /dev/null -w "HTTP %{http_code}\n"

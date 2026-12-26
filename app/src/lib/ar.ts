@@ -3142,4 +3142,6 @@ export const ar: Record<string, string> = {
   'This connection is not switched on for this installation yet, so nothing is sent or received. What you set up here is kept and starts working once it is on.': 'هذا الربط غير مفعّل على هذا النظام بعد، فلا يُرسل ولا يُستقبل أي شيء. ما تضبطه هنا محفوظ ويبدأ العمل فور التفعيل.',
   'Orders from delivery platforms do not arrive by themselves yet. Until this is switched on, enter them at the till with the platform as the channel.': 'طلبات منصات التوصيل لا تصل تلقائياً بعد. إلى أن يُفعّل الربط، أدخلها في شاشة البيع واختر المنصة كقناة.',
   'This role has more rights now. Ask for a new link made for your e-mail.': 'أصبحت لهذا الدور صلاحيات أكثر. اطلب رابطاً جديداً مخصصاً لبريدك الإلكتروني.',
+  // new passwords
+  'This password is in public lists of leaked passwords, so others may try it. Choose another one.': 'كلمة المرور هذه موجودة في قوائم عامة لكلمات مرور مسرّبة، وقد يجرّبها غيرك. اختر كلمة أخرى.',
 }
